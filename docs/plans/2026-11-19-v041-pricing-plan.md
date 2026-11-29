@@ -1032,6 +1032,9 @@ rests on S1, a proof, a review or Quinn.
     2. `entitlements` shows `four_weekly`, `trialing`.
     3. Quinn moves the trial end to **no closer than 24 hours away**, and within 3 days.
     4. Wait for the reminder at the scratch address, for **at most 30 minutes**.
+       *Added 2026-11-29 (T1f):* the reminder is sent only when the trial end, as just read from Stripe, is at
+       least an hour ahead (step 3's 24 hours satisfies it); if a promotion code was used at checkout, the
+       reminder carries the promotion line.
     5. **Quinn cancels immediately, whether or not the reminder came.** A reminder that did not arrive is
        recorded as a failed gate, never waited out.
     6. Read back `canceled` from Stripe and from `entitlements` before going on. If the read-back is not
