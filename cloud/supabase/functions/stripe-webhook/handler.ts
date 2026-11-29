@@ -55,10 +55,11 @@ export interface Deps {
   writeEntitlement: (accountId: string, row: EntitlementWrite, updatedAt: string) => Promise<void>;
   /**
    * `checkout.session.completed` and `invoice.payment_failed` carry a subscription id, not the
-   * subscription. `null` means Stripe answered 404 (no such subscription), which the handler logs
-   * by event type and ignores; a throw means the read failed (another status, the network, a body
-   * whose `object` is not "subscription"), and the handler answers 502 so Stripe redelivers. A
-   * `SubscriptionReadError` names the status for the log.
+   * subscription; `trial_will_end` carries a copy that can be stale, so the reminder reads afresh by
+   * the copy's id (D6, changed 2026-11-28). `null` means Stripe answered 404 (no such subscription),
+   * which the handler logs by event type and ignores; a throw means the read failed (another status,
+   * the network, a body whose `object` is not "subscription"), and the handler answers 502 so Stripe
+   * redelivers. A `SubscriptionReadError` names the status for the log.
    */
   fetchSubscription: (id: string) => Promise<Json | null>;
   /** The price catalog, every variable optional: an unset one matches no id, never a 500 (D2). */
@@ -106,9 +107,10 @@ const PLAN_WORDS: Record<PlanKey, string> = { yearly: "Yearly", four_weekly: "Ev
 
 /**
  * D6: the plan words and the amount from the catalog entry the price id matches; for an id the
- * catalog lacks, no plan words and the event's own price, through the same formatter. A price that
- * cannot be stated truthfully (not US dollars, say) is not guessed. Both mails (D6, D6b) say it
- * this way, so they cannot drift apart. `entry` is the matched catalog entry, or `null`.
+ * catalog lacks, no plan words and the subscription's own price (as read from Stripe, for both mails),
+ * through the same formatter. A price that cannot be stated truthfully (not US dollars, say) is not
+ * guessed. Both mails (D6, D6b) say it this way, so they cannot drift apart. `entry` is the matched
+ * catalog entry, or `null`.
  */
 function planWords(sub: Json, catalog: ResolvedCatalog): { what: string; entry: ResolvedEntry | null } {
   const price = sub?.items?.data?.[0]?.price ?? {};
@@ -136,23 +138,45 @@ function periodEndSeconds(sub: Json): number | null {
   return typeof sub?.current_period_end === "number" ? sub.current_period_end : null;
 }
 
-/** D6: the reminder before a trial's first charge. */
+/**
+ * The one sentence both mails (D6, D6b) add when a promotion code applies: the price they state is the
+ * plan's list price, and a subscriber with a code is charged less.
+ */
+const PROMOTION_LINE =
+  "A promotion code applies to this subscription, so you are charged less than the price above.";
+
+/**
+ * `true` when the subscription carries a discount: `discounts` a non-empty array (the pinned API
+ * version's shape, an array of ids), or the older `discount` a non-null object.
+ */
+function discounted(sub: Json): boolean {
+  return (Array.isArray(sub?.discounts) && sub.discounts.length > 0) ||
+    (typeof sub?.discount === "object" && sub.discount !== null);
+}
+
+/**
+ * D6: the reminder before a trial's first charge, built from the subscription as just read from
+ * Stripe (never the event's copy). The promotion line comes only with a discount; without one the
+ * text is the reminder's original, byte for byte.
+ */
 export function trialReminder(sub: Json, catalog: ResolvedCatalog, to: string): Mail {
   const { what } = planWords(sub, catalog);
+  const lines: (string | null)[] = [
+    "Your Knowlu free trial is ending.",
+    "",
+    `Your first charge is on ${chargeDate(sub.trial_end)}:`,
+    `${what}, ${catalog.words.tax}.`,
+    discounted(sub) ? PROMOTION_LINE : null,
+    "It renews automatically until you cancel.",
+    "",
+    // "Manage subscription" on one line: it is the button's exact name.
+    "To cancel before then, open Knowlu and go to Settings, then Membership, then",
+    "Manage subscription, or reply to this message and we will cancel it for you.",
+  ];
   return {
     to,
     subject: "Your Knowlu free trial is ending",
-    text: [
-      "Your Knowlu free trial is ending.",
-      "",
-      `Your first charge is on ${chargeDate(sub.trial_end)}:`,
-      `${what}, ${catalog.words.tax}.`,
-      "It renews automatically until you cancel.",
-      "",
-      // "Manage subscription" on one line: it is the button's exact name.
-      "To cancel before then, open Knowlu and go to Settings, then Membership, then",
-      "Manage subscription, or reply to this message and we will cancel it for you.",
-    ].join("\n"),
+    text: lines.filter((l) => l !== null).join("\n"),
   };
 }
 
@@ -170,16 +194,12 @@ export function subscribeConfirmation(sub: Json, catalog: ResolvedCatalog, to: s
   const dateLine = trial
     ? `Your first charge is on ${chargeDate(sub.trial_end)}, when your free trial ends.`
     : (end === null ? null : `Your next charge is on ${chargeDate(end)}.`);
-  const discounted = (Array.isArray(sub?.discounts) && sub.discounts.length > 0) ||
-    (typeof sub?.discount === "object" && sub.discount !== null);
   const lines: (string | null)[] = [
     `${started}. Keep this message: it is your confirmation.`,
     "",
     `Your plan: ${what}, ${catalog.words.tax}.`,
     dateLine,
-    discounted
-      ? "A promotion code applies to this subscription, so you are charged less than the price above."
-      : null,
+    discounted(sub) ? PROMOTION_LINE : null,
     "It renews automatically until you cancel.",
     entry?.key === "yearly" ? `${catalog.words.moneyBack}.` : null,
     "",
@@ -378,11 +398,20 @@ async function confirmSubscription(
   return json(200, { ...body, confirmed: true });
 }
 
+/** A reminder that arrives within the hour of the charge reminds nobody (D6, changed 2026-11-28). */
+const REMINDER_LEAD_SECONDS = 60 * 60;
+
 /**
- * D6: one reminder before a trial's first charge. Sent only while the subscription is trialing, not
- * set to cancel, and its trial ends in the future; a retry that arrives after the trial ended sends
- * nothing and is recorded. A failed send answers 502 and records nothing, so Stripe retries. Writes
- * no entitlement.
+ * D6: one reminder before a trial's first charge. **It decides on a fresh read of the subscription,
+ * never on the event's copy** (changed 2026-11-28): a trial ended by hand from the Dashboard or the
+ * CLI sends `trial_will_end` at once, and the event's copy still says `trialing` with the old trial
+ * end, so trusting it mailed a future date for a card already charged. Every decision and every word
+ * (the status, the cancel flag, the trial end, the price, the discount) comes from the read.
+ *
+ * No subscription id on the event, or a 404, is nothing to remind about: recorded, 200. A read that
+ * fails answers 502 and records nothing, so Stripe redelivers. Sent only while the read says trialing,
+ * not set to cancel, and the trial ends at least an hour from now; otherwise recorded and 200. A failed
+ * send answers 502 and records nothing, so Stripe retries. Writes no entitlement.
  */
 async function remindBeforeFirstCharge(
   event: Json,
@@ -391,12 +420,37 @@ async function remindBeforeFirstCharge(
   createdIso: string,
   deps: Deps,
 ): Promise<Response> {
-  const sub = event?.data?.object ?? {};
-  const willCharge = sub.status === "trialing" && sub.cancel_at_period_end !== true &&
-    typeof sub.trial_end === "number" && sub.trial_end > deps.nowSeconds();
-  if (!willCharge) {
+  const id = event?.data?.object?.id;
+  if (typeof id !== "string" || id === "") {
+    await deps.recordEvent(eventId, TRIAL_WILL_END, createdIso);
+    return json(200, { ignored: `no subscription on ${TRIAL_WILL_END}` });
+  }
+  let sub: Json | null;
+  try {
+    sub = await deps.fetchSubscription(id);
+  } catch (e) {
+    // As for the two other events that read: the type and the status (or "network") only, no id, no
+    // address, no error text. 502 and nothing recorded, so Stripe redelivers and the reminder is not lost.
+    console.error(
+      `stripe-webhook: ${TRIAL_WILL_END}: the subscription could not be read (${readFailure(e)})`,
+    );
+    return fail(502, "the subscription could not be read");
+  }
+  if (!sub) {
+    // The same one line as the other reads' 404: the type only.
+    console.error(`stripe-webhook: ${TRIAL_WILL_END}: Stripe has no such subscription`);
+    await deps.recordEvent(eventId, TRIAL_WILL_END, createdIso);
+    return json(200, { ignored: `no subscription on ${TRIAL_WILL_END}` });
+  }
+  if (sub.status !== "trialing" || sub.cancel_at_period_end === true || typeof sub.trial_end !== "number") {
     await deps.recordEvent(eventId, TRIAL_WILL_END, createdIso);
     return json(200, { ignored: "no charge is coming" });
+  }
+  const ahead = sub.trial_end - deps.nowSeconds();
+  if (ahead < REMINDER_LEAD_SECONDS) {
+    // Past, or within the hour: a trial being ended now can still read as trialing for a moment.
+    await deps.recordEvent(eventId, TRIAL_WILL_END, createdIso);
+    return json(200, { ignored: ahead > 0 ? "the charge is within the hour" : "no charge is coming" });
   }
   const to = await deps.accountEmail(accountId);
   if (!to) {

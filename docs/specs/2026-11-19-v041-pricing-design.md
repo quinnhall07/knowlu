@@ -231,6 +231,18 @@ not expired by the delete; a payment completed on it afterwards needs a refund b
 - **When it is sent.** Only while the subscription is `trialing`, is not set to cancel at period end, and
   has a `trial_end` still in the future. A retry that arrives after the trial ended sends nothing and is
   recorded.
+  *Changed 2026-11-28 (the founder's word):* the webhook decides on a fresh read of the subscription by the
+  event's subscription id, never on the event's copy: in the staging proof of 2026-11-27 a trial ended by
+  hand made Stripe send `trial_will_end` at once with a copy that still said `trialing` and the old trial end,
+  and the webhook mailed "Your first charge is on" that old date seconds after the card was charged. The
+  status, the cancel flag, the trial end, the price and the discount all come from the read.
+  *Changed 2026-11-28 (the founder's word):* the trial end must be at least an hour ahead
+  (`trial_end - now >= 3600`): a reminder within the hour of the charge reminds nobody, and a trial being
+  ended now can still read as `trialing` for a moment. Otherwise the event is recorded and answered 200.
+  *Changed 2026-11-28 (the founder's word):* no subscription id on the event, or Stripe's 404 on the read
+  (logged in D6b's one line, the event type only), is nothing to remind about: recorded, 200 `ignored`. Any
+  other failed read answers 502, mails and records nothing, and logs the event type and the status or
+  "network" only, as D6b's reads do, so Stripe redelivers.
 - **What it says.**
   - The plan's words and the amount, from the catalog entry the event's price id matches (D13), through the
     catalog's one formatter: "$84.37 once a year" or "$12.99 every 4 weeks" (r4).
@@ -245,6 +257,13 @@ not expired by the delete; a payment completed on it afterwards needs a refund b
 
   It never says "in 3 days". An unknown price id still gets the email, without plan words: skipping it
   would leave the first charge refundable under the terms' case (c).
+
+  *Changed 2026-11-28 (the founder's word):* when the subscription as read carries a discount (`discounts` a
+  non-empty array, or `discount` a non-null object), one line goes directly after the price line and before
+  "It renews automatically until you cancel.": "A promotion code applies to this subscription, so you are
+  charged less than the price above." It is D6b's sentence, one constant for both mails. Without a
+  discount the text does not change by a byte. The price, the id and the fallbacks above are the read's,
+  not the event's copy.
 - **If the email fails.** The webhook answers 502 and records nothing, so Stripe retries. The failure log
   names the account id only, as `billing-jobs` does (`billing-jobs/handler.ts:173-175`).
 
@@ -294,7 +313,8 @@ sends it on `checkout.session.completed`.
   or account). Any other failure of the read (another status, the network, a 2xx body whose `object` is not
   `subscription`) answers 502 and records nothing, so Stripe redelivers the event; the log names the event
   type and the status, or "network", only. This holds for `invoice.payment_failed` too, the other event that
-  reads the subscription.
+  reads the subscription. *Changed 2026-11-28 (the founder's word):* `trial_will_end` now reads it as well,
+  under the same rule, except that its 404 is recorded (D6).
 
 *Reasons:* the terms promise it. `webhook_events` removes duplicates, so no migration is needed.
 
@@ -1063,7 +1083,13 @@ the environment).
     already past;
   - a failed email gives 502, nothing is recorded, and the log names the account id only;
   - a duplicate event sends nothing;
-  - no entitlement is written.
+  - no entitlement is written;
+  - (*changed 2026-11-28*) it decides on the fresh read, not the event's copy: a copy still `trialing` 14
+    days out with a read `active` and its trial end past mails nothing and records; the date, the price and
+    the cancel flag are the read's; 3599 seconds ahead mails nothing, 3600 mails; no id on the event reads
+    nothing and records; a 404 records with one log line and no id; a 500, a 429 or a network error is 502
+    with nothing mailed or recorded, and the redelivery mails once; the promotion line comes for either
+    discount shape on the read, directly after the price line, and never for a discount on the copy alone.
 - The subscribe confirmation (D6b, added 2026-11-27): the four texts whole (trialing and active, each plan),
   the catalog's own words, an unknown id's fallback, the discount line, no date line without a date; sent
   once on `checkout.session.completed`, also when the write is stale, and never for another status, no

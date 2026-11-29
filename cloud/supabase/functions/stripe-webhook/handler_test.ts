@@ -757,6 +757,18 @@ function trialEvent(sub: Record<string, unknown> = {}, price: Record<string, unk
   };
 }
 
+/**
+ * `fetchSubscription` answering, for the event's own subscription id, a copy of `sub` (the event's
+ * object, by default): the reminder decides on this read, never on the event's copy (T1f). Every other
+ * id answers `null`. `reads` collects the ids asked for.
+ */
+function readAs(sub: unknown, reads: string[] = []): Deps["fetchSubscription"] {
+  return (id) => {
+    reads.push(id);
+    return Promise.resolve(id === "sub_1" ? structuredClone(sub) : null);
+  };
+}
+
 Deno.test("a_missing_price_setting_matches_nothing", async () => {
   const unset = catalogOf(TABLE, [priceVariable({ key: "yearly", cents: 8437 })]);
   const sub = (id: string) => ({ status: "active", items: { data: [{ price: { id } }] } });
@@ -785,7 +797,8 @@ Deno.test("a_missing_price_setting_matches_nothing", async () => {
       trialEvent(),
     ]
   ) {
-    const { deps, seen } = trialDeps({ catalog: unset });
+    // The reminder reads the subscription: the read is the event's own copy.
+    const { deps, seen } = trialDeps({ catalog: unset, fetchSubscription: readAs(trialEvent().data.object) });
     const res = await handle(await signed(event), deps);
     assertEquals(res.status, 200, event.type);
     if (event.type === "customer.subscription.updated") {
@@ -818,8 +831,9 @@ Deno.test("trial_will_end_sends_one_reminder", async () => {
     },
   ];
   for (const c of cases) {
-    const { deps, seen } = trialDeps({ catalog: c.catalog });
-    const res = await handle(await signed(trialEvent({}, c.price)), deps);
+    const event = trialEvent({}, c.price);
+    const { deps, seen } = trialDeps({ catalog: c.catalog, fetchSubscription: readAs(event.data.object) });
+    const res = await handle(await signed(event), deps);
     assertEquals(res.status, 200, c.amount);
     assertEquals(seen.mails.length, 1, "one reminder");
     assertEquals(seen.emailsAskedFor, ["acc-1"], "the account's own address, by its id");
@@ -840,17 +854,13 @@ Deno.test("trial_will_end_sends_one_reminder", async () => {
 });
 
 Deno.test("an_unknown_price_still_gets_its_reminder", async () => {
-  const { deps, seen } = trialDeps();
-  const res = await handle(
-    await signed(
-      trialEvent({}, {
-        id: "price_unknown",
-        unit_amount: 1500,
-        recurring: { interval: "month", interval_count: 2 },
-      }),
-    ),
-    deps,
-  );
+  const event = trialEvent({}, {
+    id: "price_unknown",
+    unit_amount: 1500,
+    recurring: { interval: "month", interval_count: 2 },
+  });
+  const { deps, seen } = trialDeps({ fetchSubscription: readAs(event.data.object) });
+  const res = await handle(await signed(event), deps);
   assertEquals(res.status, 200);
   assertEquals(seen.mails.length, 1);
   const text = seen.mails[0].text;
@@ -870,8 +880,10 @@ Deno.test("no_reminder_for_a_subscription_that_will_not_charge", async () => {
       ["no trial end", { trial_end: null }],
     ] as const
   ) {
-    const { deps, seen } = trialDeps();
-    const res = await handle(await signed(trialEvent(sub)), deps);
+    // The event's copy and the read say the same: the read decides (T1f).
+    const event = trialEvent(sub);
+    const { deps, seen } = trialDeps({ fetchSubscription: readAs(event.data.object) });
+    const res = await handle(await signed(event), deps);
     assertEquals(res.status, 200, name);
     assertEquals(seen.mails, [], `${name}: nothing sent`);
     assertEquals(seen.recorded, ["evt_trial_1"], `${name}: the event is recorded`);
@@ -885,6 +897,7 @@ Deno.test("a_failed_reminder_is_retried_by_stripe", async () => {
   console.error = (...a: unknown[]) => void logged.push(a.map(String).join(" "));
   try {
     const { deps, seen } = trialDeps({
+      fetchSubscription: readAs(trialEvent().data.object),
       sendEmail: () => Promise.reject(new Error("mail to a@example.invalid refused")),
     });
     const res = await handle(await signed(trialEvent()), deps);
@@ -909,6 +922,7 @@ Deno.test("a_reminder_sent_but_not_recorded_is_not_retried", async () => {
   console.error = (...a: unknown[]) => void logged.push(a.map(String).join(" "));
   try {
     const { deps, seen } = trialDeps({
+      fetchSubscription: readAs(trialEvent().data.object),
       recordEvent: () => Promise.reject(new Error("database down for a@example.invalid")),
     });
     const res = await handle(await signed(trialEvent()), deps).catch((e) => e as Response);
@@ -1306,7 +1320,10 @@ Deno.test("no_confirmation_on_any_other_event", async () => {
     trialEvent(),
   ];
   for (const event of events) {
-    const { deps, seen } = confirmDeps(activeSub(28 * DAY));
+    // The reminder reads its own subscription (T1f): for the trial event, the read is its trialing copy.
+    const { deps, seen } = event.type === "customer.subscription.trial_will_end"
+      ? confirmDeps(activeSub(28 * DAY), { fetchSubscription: readAs(trialEvent().data.object) })
+      : confirmDeps(activeSub(28 * DAY));
     const res = await handle(await signed(event), deps);
     assertEquals(res.status, 200, event.type);
     const body = await res.json();
@@ -1527,4 +1544,226 @@ Deno.test("a_failed_subscription_read_is_502_and_stripe_redelivers", async () =>
       );
     }
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// T1f (the founder's word, 2026-11-28): the reminder decides on a fresh read of the subscription,
+// never on the event's copy, and names a promotion code when one applies.
+
+const PROMOTION =
+  "A promotion code applies to this subscription, so you are charged less than the price above.";
+const TRIAL_TYPE = "customer.subscription.trial_will_end";
+
+/** The event's copy as the staging proof saw it: still `trialing`, the old trial end 14 days out. */
+function staleTrialEvent() {
+  return trialEvent({ trial_end: T + 14 * DAY });
+}
+
+Deno.test("a_trial_ended_by_hand_gets_no_reminder", async () => {
+  // The proof's case: the event's copy says trialing, 14 days out; Stripe says active now, the trial
+  // end in the past (the card was charged when the trial was ended).
+  const reads: string[] = [];
+  const now = { ...trialEvent().data.object, status: "active", trial_end: T - 60 };
+  const { deps, seen } = trialDeps({ fetchSubscription: readAs(now, reads) });
+  const res = await handle(await signed(staleTrialEvent()), deps);
+  assertEquals(res.status, 200);
+  assertEquals(await res.json(), { ignored: "no charge is coming" });
+  assertEquals(reads, ["sub_1"], "the event's own subscription id is read");
+  assertEquals(seen.mails, [], "nothing mailed");
+  assertEquals(seen.recorded, ["evt_trial_1"], "the event is recorded");
+  assertEquals(seen.written, []);
+});
+
+Deno.test("the_reminders_date_comes_from_the_read", async () => {
+  const read = { ...trialEvent().data.object, trial_end: T + 5 * DAY };
+  const { deps, seen } = trialDeps({ fetchSubscription: readAs(read) });
+  const res = await handle(await signed(staleTrialEvent()), deps);
+  assertEquals(res.status, 200);
+  assertEquals(seen.mails.length, 1);
+  const text = seen.mails[0].text;
+  assert(text.includes(`Your first charge is on ${chargeDate(T + 5 * DAY)}:`), text);
+  assert(!text.includes(chargeDate(T + 14 * DAY)), `never the event's date: ${text}`);
+  // And the price is the read's too: the event's copy carries the yearly price, the read 4-weekly.
+  const fourWeekly = trialEvent({}, FOUR_WEEKLY_PRICE).data.object;
+  const second = trialDeps({ fetchSubscription: readAs(fourWeekly) });
+  await handle(await signed(trialEvent()), second.deps);
+  assertEquals(second.seen.mails.length, 1);
+  assert(
+    second.seen.mails[0].text.includes("Knowlu, Every 4 weeks, $12.99 every 4 weeks"),
+    second.seen.mails[0].text,
+  );
+  assert(!second.seen.mails[0].text.includes("Yearly"), second.seen.mails[0].text);
+});
+
+Deno.test("no_reminder_within_the_hour_of_the_charge", async () => {
+  for (
+    const [ahead, mailed] of [[3599, false], [3600, true], [3601, true], [0, false], [1, false]] as const
+  ) {
+    const read = { ...trialEvent().data.object, trial_end: T + ahead };
+    // The event's copy is three days out: only the read can put the charge within the hour.
+    const { deps, seen } = trialDeps({ fetchSubscription: readAs(read) });
+    const res = await handle(await signed(trialEvent()), deps);
+    assertEquals(res.status, 200, `${ahead}s ahead`);
+    assertEquals(seen.mails.length, mailed ? 1 : 0, `${ahead}s ahead`);
+    assertEquals(seen.recorded, ["evt_trial_1"], `${ahead}s ahead: recorded`);
+    if (mailed) assert(seen.mails[0].text.includes(chargeDate(T + ahead)), seen.mails[0].text);
+  }
+});
+
+Deno.test("a_read_set_to_cancel_gets_no_reminder", async () => {
+  const read = { ...trialEvent().data.object, cancel_at_period_end: true };
+  const { deps, seen } = trialDeps({ fetchSubscription: readAs(read) });
+  // The event's copy says it is not set to cancel.
+  const res = await handle(await signed(trialEvent({ cancel_at_period_end: false })), deps);
+  assertEquals(res.status, 200);
+  assertEquals(seen.mails, []);
+  assertEquals(seen.recorded, ["evt_trial_1"]);
+  // And the other way: a read still trialing for a copy that says canceled is mailed.
+  const back = trialDeps({ fetchSubscription: readAs(trialEvent().data.object) });
+  await handle(await signed(trialEvent({ status: "canceled", cancel_at_period_end: true })), back.deps);
+  assertEquals(back.seen.mails.length, 1, "the read decides, either way");
+});
+
+Deno.test("no_subscription_id_on_the_trial_event_reads_nothing", async () => {
+  for (const id of [undefined, "", 42, null, { id: "sub_1" }]) {
+    const reads: string[] = [];
+    const { deps, seen } = trialDeps({ fetchSubscription: readAs(trialEvent().data.object, reads) });
+    const out: { res?: Response } = {};
+    const logged = await logsOf(async () => {
+      out.res = await handle(await signed(trialEvent({ id })), deps);
+    });
+    const at = JSON.stringify(id) ?? "absent";
+    assertEquals(out.res?.status, 200, at);
+    assertEquals(await out.res?.json(), { ignored: `no subscription on ${TRIAL_TYPE}` }, at);
+    assertEquals(reads, [], `${at}: nothing read`);
+    assertEquals(seen.mails, [], `${at}: nothing mailed`);
+    assertEquals(seen.emailsAskedFor, [], at);
+    assertEquals(seen.recorded, ["evt_trial_1"], `${at}: recorded`);
+    assertEquals(logged, [], at);
+  }
+});
+
+Deno.test("a_404_on_the_reminders_read_is_recorded_and_ignored", async () => {
+  const { deps, seen } = trialDeps({ fetchSubscription: () => Promise.resolve(null) });
+  const out: { res?: Response } = {};
+  const logged = await logsOf(async () => {
+    out.res = await handle(await signed(trialEvent()), deps);
+  });
+  assertEquals(out.res?.status, 200);
+  assertEquals(await out.res?.json(), { ignored: `no subscription on ${TRIAL_TYPE}` });
+  assertEquals(logged, [`stripe-webhook: ${TRIAL_TYPE}: Stripe has no such subscription`]);
+  for (const never of ["acc-1", "sub_", "evt_", "@"]) {
+    assert(!logged[0].includes(never), `never "${never}": ${logged[0]}`);
+  }
+  assertEquals(seen.mails, []);
+  assertEquals(seen.emailsAskedFor, []);
+  assertEquals(seen.recorded, ["evt_trial_1"], "recorded: nothing to remind about");
+  assertEquals(seen.written, []);
+});
+
+Deno.test("a_failed_reminder_read_is_502_and_stripe_redelivers", async () => {
+  const failures: [string, () => Promise<never>, string][] = [
+    ["a 500", () => Promise.reject(new SubscriptionReadError(500)), "(500)"],
+    ["a 429", () => Promise.reject(new SubscriptionReadError(429)), "(429)"],
+    [
+      "a network error",
+      () =>
+        Promise.reject(
+          new TypeError("error sending request for url (https://api.stripe.com/v1/subscriptions/sub_1)"),
+        ),
+      "(network)",
+    ],
+  ];
+  for (const [name, failing, named] of failures) {
+    const recorded = new Set<string>();
+    let readWorks = false;
+    const works = readAs(trialEvent().data.object);
+    const { deps, seen } = trialDeps({
+      seenEvent: (id) => Promise.resolve(recorded.has(id)),
+      recordEvent: (id) => (recorded.add(id), seen.recorded.push(id), Promise.resolve()),
+      fetchSubscription: (id) => readWorks ? works(id) : failing(),
+    });
+    const out: { res?: Response } = {};
+    const logged = await logsOf(async () => {
+      out.res = await handle(await signed(trialEvent()), deps);
+    });
+    assertEquals(out.res?.status, 502, name);
+    assertEquals(seen.mails, [], `${name}: nothing mailed`);
+    assertEquals(seen.emailsAskedFor, [], `${name}: no address read`);
+    assertEquals(seen.recorded, [], `${name}: nothing recorded, so Stripe redelivers`);
+    assertEquals(seen.written, [], name);
+    assertEquals(
+      logged,
+      [`stripe-webhook: ${TRIAL_TYPE}: the subscription could not be read ${named}`],
+      name,
+    );
+    for (const never of ["acc-1", "sub_", "evt_", "@", "https", "error sending"]) {
+      assert(!logged[0].includes(never), `${name}: never "${never}": ${logged[0]}`);
+    }
+
+    // Stripe's redelivery, with the read working again: mailed once and recorded.
+    readWorks = true;
+    const again = await handle(await signed(trialEvent()), deps);
+    assertEquals(again.status, 200, name);
+    assertEquals(await again.json(), { reminded: true }, name);
+    assertEquals(seen.mails.length, 1, `${name}: mailed on the redelivery`);
+    assertEquals(seen.recorded, ["evt_trial_1"], name);
+    const third = await handle(await signed(trialEvent()), deps);
+    assertEquals(await third.json(), { duplicate: "evt_trial_1" }, name);
+    assertEquals(seen.mails.length, 1, `${name}: never again`);
+  }
+});
+
+Deno.test("the_reminder_names_a_promotion_code_from_the_read", async () => {
+  const shapes: [string, Record<string, unknown>][] = [
+    ["a non-empty discounts array", { discounts: ["di_test_1"] }],
+    ["a discount object", { discount: { id: "di_test_2", object: "discount" } }],
+  ];
+  for (const [name, over] of shapes) {
+    const read = { ...trialEvent().data.object, ...over };
+    const { deps, seen } = trialDeps({ fetchSubscription: readAs(read) });
+    const res = await handle(await signed(trialEvent()), deps);
+    assertEquals(res.status, 200, name);
+    assertEquals(seen.mails.length, 1, name);
+    const text = seen.mails[0].text;
+    assertEquals(
+      text,
+      [
+        "Your Knowlu free trial is ending.",
+        "",
+        `Your first charge is on ${chargeDate(T + 3 * DAY)}:`,
+        "Knowlu, Yearly, $84.37 once a year, plus tax where it applies.",
+        PROMOTION,
+        "It renews automatically until you cancel.",
+        "",
+        "To cancel before then, open Knowlu and go to Settings, then Membership, then",
+        "Manage subscription, or reply to this message and we will cancel it for you.",
+      ].join("\n"),
+      name,
+    );
+    assert(!text.includes("di_"), `no id: ${text}`);
+  }
+  // Without a discount on the read, no line: an empty array and a null discount, or neither field.
+  for (const over of [{ discounts: [], discount: null }, {}]) {
+    const { deps, seen } = trialDeps({ fetchSubscription: readAs({ ...trialEvent().data.object, ...over }) });
+    await handle(await signed(trialEvent()), deps);
+    assertEquals(seen.mails.length, 1);
+    assert(!seen.mails[0].text.includes("promotion code"), seen.mails[0].text);
+    assertEquals(seen.mails[0], trialReminder(trialEvent().data.object, deps.catalog, "a@example.invalid"));
+  }
+  // A discount on the event's copy alone adds nothing: the read has none.
+  for (const over of shapes.map(([, o]) => o)) {
+    const { deps, seen } = trialDeps({ fetchSubscription: readAs(trialEvent().data.object) });
+    await handle(await signed(trialEvent(over)), deps);
+    assertEquals(seen.mails.length, 1);
+    assert(!seen.mails[0].text.includes("promotion code"), seen.mails[0].text);
+  }
+});
+
+Deno.test("the_promotion_sentence_is_one_constant_for_both_mails", async () => {
+  const text = await Deno.readTextFile(new URL("./handler.ts", import.meta.url));
+  assertEquals(text.split(PROMOTION).length - 1, 1, "the sentence is written once in handler.ts");
+  const withCode = { ...trialEvent().data.object, discounts: ["di_test_1"] };
+  assert(trialReminder(withCode, catalogOf(), "a@example.invalid").text.includes(`\n${PROMOTION}\n`));
+  assert(subscribeConfirmation(withCode, catalogOf(), "a@example.invalid").text.includes(`\n${PROMOTION}\n`));
 });
