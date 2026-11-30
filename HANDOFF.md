@@ -73,6 +73,11 @@ older under `docs/` is history or design authority from the previous repository 
     are logged with a request path that holds an id, in the billing functions T1d did not touch). Finding 3 (the
     wrong reminder after a trial is ended by hand) is fixed by T1f and proven on staging. Findings
     1, 2 and 10 are fixed by T1c, T1d and T1e, 5 is in "What remains" above, and 6 to 8 are observations.
+  - **First in v0.4.2 (Quinn, 2026-11-30), none of it holding the v0.4.1 tag:** (a) the webhook's guard against a
+    second subscription (the note's D5, known limits: two requests in the same instant, or a second checkout in
+    the seconds between paying and the webhook's write), with its own design note because it cancels and refunds;
+    until it ships, a duplicate is refunded by hand; (b) finding 4, a way to choose a plan again inside the app
+    after a membership ends; (c) finding 9, the billing functions' logs without the request path.
   - **Owed by a date (Quinn, 2026-11-30):** the yearly renewal notice the terms promise ("Before the yearly plan
     renews, between 15 and 45 days ahead", `site/terms.html`) is not built. It stays out of v0.4.1 and goes in the
     v0.5.0 billing lane (the note's §7), live by **2027-06-30** at the latest. The first one is due 45 days before
