@@ -19,6 +19,9 @@ in one file, `cloud/supabase/functions/_shared/price_catalog.ts`, and nowhere el
   with `rule: "stay"` (they keep it until they cancel) or `rule: "move"` with `noticeDays`
   (`billing-jobs` emails them `noticeDays` before a renewal, then moves them to the key's selling price
   for that renewal). `noticeDays` runs from `MOVE_NOTICE_MIN_DAYS` (7) to `MOVE_NOTICE_MAX_DAYS` (24).
+  **For the yearly plan, never less than 16** (Quinn, 2026-11-30): the terms promise a yearly subscriber the
+  amount 15 to 45 days before a renewal. Nothing in the code refuses a shorter notice yet; that check is owed
+  with the yearly renewal notice (`HANDOFF.md`).
 - `TERMS_VERSION`: the version of the terms page that states the selling prices.
 - The variable that holds an entry's Stripe price id is derived, never written:
   `STRIPE_PRICE_<KEY>_<CENTS>`, the key in capitals. Today they are `STRIPE_PRICE_FOUR_WEEKLY_1299` and

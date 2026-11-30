@@ -76,7 +76,9 @@ older under `docs/` is history or design authority from the previous repository 
   - **Owed by a date (Quinn, 2026-11-30):** the yearly renewal notice the terms promise ("Before the yearly plan
     renews, between 15 and 45 days ahead", `site/terms.html`) is not built. It stays out of v0.4.1 and goes in the
     v0.5.0 billing lane (the note's §7), live by **2027-06-30** at the latest. The first one is due 45 days before
-    the first yearly renewal, which is a year after the first yearly checkout at the least.
+    the first yearly renewal, which is a year after the first yearly checkout at the least. With it comes the
+    catalog's check that a yearly `move` gives at least 16 days' notice (Quinn, 2026-11-30); until then the
+    runbook states the floor (`docs/reference/price-change.md`).
   - **Production:** read 2026-11-21 (read-only, on Quinn's word): 42 of 42 migrations present, 2 accounts, billing
     functions last deployed 2026-10-20. The lane's ledger records no production deploy since. The lane's production
     steps (§8 C of the plan) have not run.
