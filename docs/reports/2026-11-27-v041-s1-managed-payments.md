@@ -123,3 +123,26 @@ Observed:
 
 Left behind by the addendum: nothing on the machine and no account on staging; the sandbox holds the cancelled
 subscriptions and a switched-off promotion code.
+
+## Addendum, 2026-11-30: the trial reminder reads Stripe first (T1f)
+
+Finding 3 went to the founder with one more gap (a subscriber with a promotion code was told the list price was coming),
+and the founder ruled to fix both. T1f built it (the design note's D6, dated additions). It was proven on staging through
+the API and the Stripe CLI, on two scratch accounts that each held a trialing sandbox subscription made by a real checkout.
+
+| Step | What was done | Result |
+|---|---|---|
+| a | The trial ended by hand (its end set to now) on the subscription with no code | pass: Stripe sent its trial-ending event 4 seconds later with a copy that still said trialing, its trial end 11 days out; the webhook recorded the event and mailed nothing; entitlement active |
+| b | The trial end moved to two days out on the subscription with a 100%-off promotion code | pass: the event came about two minutes later; one mail, "Your Knowlu free trial is ending", with the first charge's date, the price line, the promotion line directly after it, the renewal line and how to cancel |
+| c | That subscription cancelled in Stripe's portal (two presses), then its trial end moved out and back to two days | not exercised: the cancel set cancel-at-period-end, the field the reminder checks; no trial-ending event arrived in the three and a half minutes before the next step, so nothing reached the webhook and nothing was mailed. The rule rests on its unit test |
+| d | The cancel undone and the trial end set 30 minutes out | pass: the event came about four minutes later, its copy 26 minutes from the trial's end; recorded; no mail |
+| e | `DELETE /account` for both accounts | pass: 200 each; account rows and logins gone |
+
+Observed:
+- After a trial is ended by hand, Stripe's event still carries the stale copy, as on 2026-11-27. The read the webhook made
+  seconds later already saw the subscription active, which is what the fix depends on.
+- Stripe's trial-ending event arrived 4 seconds, two minutes and four minutes after the change that caused it.
+- The two addresses received one reminder between them across all five steps.
+
+Left behind by this addendum: nothing on the machine and no account on staging; the sandbox holds the two cancelled
+subscriptions and a switched-off promotion code.

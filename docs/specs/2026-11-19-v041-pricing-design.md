@@ -1205,6 +1205,7 @@ These stay in the v0.5.0 billing lane or later:
 - **C8**, the confirmation email. *Changed 2026-11-27:* built in this lane (D6b).
 - **C10's yearly half**, the yearly renewal notice. It must land before the first yearly renewal, which
   comes no sooner than a year and 14 days after the first yearly checkout. (Its price-change half is D14.)
+  *Ruled 2026-11-30 (the founder's word):* it stays out of v0.4.1 and is live by 2027-06-30 at the latest.
 - **C12**, refunds and disputes in the webhook.
 - **C13**, closing an account, and the shutdown.
 - **C15** and **C16**.
