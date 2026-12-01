@@ -6,8 +6,9 @@ description: >-
   and the check scripts that drive them. Use for layout, styling, copy, view rendering from the surface JSON, and small interaction
   changes. Do not use for anything that changes what the read model computes (engine/src/surface.rs),
   for Tauri command behavior, or for vault writes; use contract-engineer or the main session. Use instead of impeccable:* agents in this repo.
+  The dispatch may pass effort:'medium' for an edit that is copy or styling only.
 model: claude-opus-5-5
-effort: medium
+effort: high
 tools: Read, Grep, Glob, Edit, Write, Bash
 ---
 

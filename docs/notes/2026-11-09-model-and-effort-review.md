@@ -4,8 +4,11 @@ Status: adopted 2026-11-09 on Quinn's word, with the goal stated as performance 
 smarter decisions, a more helpful development partner, not fewer tokens. Supersedes
 `2026-09-29-model-and-effort-hierarchy.md`.
 
-Superseded in part on 2026-12-01 by `2026-12-01-model-and-effort-lowest-cost.md`: the map below, and
-everything here about `planner` and `debugger` following the session. No agent follows the session now.
+Superseded in part on 2026-12-01 by `2026-12-01-model-and-effort-lowest-cost.md`: the map (except the
+row for an agent with no model of its own), the reasons given for the settings that note changes, and
+everything about `planner` and `debugger` following the session. How settings resolve, the
+measurements, and the main session's switch when Fable runs out still hold. The Limits estimate was
+made on the old map.
 
 Benchmark figures were fetched on 2026-11-09 from Anthropic's model pages and third-party leaderboards;
 re-check before quoting. Usage figures come from this repository's own Claude Code transcripts,

@@ -13,7 +13,7 @@ description: >-
   rule changes to CLAUDE.md or VISION.md (Quinn's), for the privacy page's wording without reviewer
   and Quinn, or for code.
 model: claude-sonnet-5-5
-effort: medium
+effort: high
 tools: Read, Grep, Glob, Edit, Write, Bash
 ---
 

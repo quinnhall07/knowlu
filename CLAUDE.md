@@ -128,10 +128,11 @@ safer; each agent's `description:` says when. Rationale: `docs/notes/2026-12-01-
 | Agent | Model, effort | Use for |
 |---|---|---|
 | `planner` / `debugger` | Opus, xhigh | specs and plans / root cause |
-| `implementer` / `test-writer` / `console-ui` | Opus, medium | specified feature tasks off the contract list / the failing test / `app/static`, `site/` |
+| `implementer` | Opus, medium | specified feature tasks off the contract list |
+| `test-writer` / `console-ui` | Opus, high | the failing test / `app/static`, `site/` |
 | `integrator` / `cloud-engineer` / `reviewer` | Opus, high | the merge train / `cloud/` / pre-push review, and spec/plan review |
 | `contract-engineer` / `contract-reviewer` | Opus, xhigh | the contract list / contract-list diffs |
-| `researcher` / `docs-keeper` | Sonnet, high / Sonnet, medium | read-only gap research / HANDOFF, docs/reference, ledgers |
+| `researcher` / `docs-keeper` | Sonnet, high | read-only gap research (Opus when a money, legal, privacy or contract-list decision rests on it) / HANDOFF, docs/reference, ledgers |
 | `explorer` / `mechanical` | Sonnet, medium | read-only search, before editing / specified edits |
 
 **The contract list** — no agent but `contract-engineer` edits it:
@@ -144,12 +145,15 @@ Is a design choice open, the cause unknown, or more than about three files touch
 first)? Fully specified and checked by the compiler or a test (Opus `medium`; Sonnet `medium` when the
 plan writes the code out in full)? Read-only (Sonnet: `high` for research, `medium` for a lookup)? An
 agent with no type runs Opus at `xhigh` unless the dispatch passes an `effort`, and a plugin agent can
-follow the session onto Fable, so pass every dispatch the `model` and `effort` these questions give.
+follow the session onto Fable, so give those two kinds the `model` and `effort` these questions give. A
+typed agent runs at what its file names: change that at dispatch only where its `description:` says
+to, or to step up after a failure.
 The main session orchestrates; it edits only what fits on one screen. Use the closest agent rather than
 inventing one. Subagents don't see the conversation: give them the goal, the files and the
 constraints. Anything `mechanical`, `test-writer`, `console-ui`, `implementer` or `docs-keeper` changed
 goes through `reviewer` before a push. Two failed attempts means one level up, effort before model,
-never straight to `max`; `max`, and Fable for any delegated agent, are Quinn's call.
+never straight to `max`; `max`, and Fable for any delegated agent, are Quinn's call. `researcher`'s
+step up is Opus at `high`, taken the first time a review finds a wrong fact built on its findings.
 When the plan's Fable allowance runs out, Claude Code asks whether to switch the session to the default
 model. That is Opus 5.5, which runs at `xhigh` here; no agent changes with it.
 
