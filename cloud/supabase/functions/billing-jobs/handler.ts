@@ -142,6 +142,10 @@ function priceNotice(
   };
 }
 
+/** The move's own refusals. Their words are this file's (a plan key at most), so the run's log keeps
+ * them; any other error is logged by its name alone (v0.4.2, finding 9 of the S1 report). */
+class MoveRefused extends Error {}
+
 /**
  * D14, for one subscription already read: notice, mark, change, in that order. Returns the entry the
  * subscription pays from its next renewal on when it was moved, `null` when it was not due.
@@ -160,8 +164,8 @@ async function moveIfDue(s: Subscriber, sub: Json, nowMs: number, deps: Deps): P
   // its consent row records, so the move waits until the subscription is active. A cut moves it.
   // Asked before the selling price id is needed, so an unset one never fails a trial it would skip.
   if (selling && sub.status === "trialing" && selling.cents > kept.cents) return null;
-  if (!selling || selling.priceId === null) throw new Error(`no selling price for ${kept.key}`);
-  if (typeof item?.id !== "string") throw new Error("the subscription has no item id");
+  if (!selling || selling.priceId === null) throw new MoveRefused(`no selling price for ${kept.key}`);
+  if (typeof item?.id !== "string") throw new MoveRefused("the subscription has no item id");
 
   const path = `/v1/subscriptions/${encodeURIComponent(s.subscription_id)}`;
   // The mark names this renewal and the price it moves to, so a later change of either is noticed
@@ -225,9 +229,17 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
         reminded++;
       }
     } catch (e) {
-      // Never an email address or a token: only the account id, and either the thrown Response's
-      // status or the error's own string.
-      console.error(`billing-jobs: ${s.account_id}: ${e instanceof Response ? e.status : String(e)}`);
+      // Never an email address, a token or an id of Stripe's: only the account id, and the thrown
+      // Response's status, the move's own words, or the error's name. Never another error's message:
+      // a network error's names the URL, and the URL names the subscription.
+      const what = e instanceof Response
+        ? e.status
+        : e instanceof MoveRefused
+        ? e.message
+        : e instanceof Error
+        ? e.name
+        : "error";
+      console.error(`billing-jobs: ${s.account_id}: ${what}`);
       failed++;
     }
   }

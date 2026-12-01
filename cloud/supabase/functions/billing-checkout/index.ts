@@ -60,7 +60,7 @@ Deno.serve(async (req) => {
       // T1b: this customer's open Checkout Sessions, from the start each round, through the same GET helper.
       listOpenCheckouts: (customer) =>
         stripeGetFrom(stripeKey, globalThis.fetch)(openCheckoutsPath(customer)),
-      // T1b: the path carries the session id, so a refusal is thrown before `stripePostFrom` logs it.
+      // T1b: the path carries the session id, so a refusal is thrown before `stripePostFrom` reads it.
       expireCheckout: (id) =>
         stripePostFrom(stripeKey, unloggedRefusals(globalThis.fetch, "an expire"))(
           `/v1/checkout/sessions/${encodeURIComponent(id)}/expire`,

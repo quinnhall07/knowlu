@@ -64,8 +64,8 @@ const LIST_UNENDING = "the payment provider's list of open checkout pages did no
 
 /**
  * T1b: a `fetch` for `stripePostFrom` when the path carries an id that must not be logged.
- * `stripePostFrom` logs the path and Stripe's body of a refused call, and `_shared/stripe.ts` does not
- * change in this lane (note D7), so a non-2xx is thrown here, before that helper reads it, and logged
+ * `stripePostFrom` logged the path and Stripe's body of a refused call when T1b was written (since
+ * v0.4.2 it logs neither), so a non-2xx is thrown here, before that helper reads it, and logged
  * by its status alone. A 2xx passes through untouched.
  */
 export function unloggedRefusals(fetchImpl: typeof fetch, label: string): typeof fetch {

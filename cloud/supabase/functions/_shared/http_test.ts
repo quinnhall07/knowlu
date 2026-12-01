@@ -61,3 +61,25 @@ Deno.test("asResponse() passes a thrown Response through and hides anything else
   assertEquals(hidden.status, 500);
   assertEquals(await hidden.json(), { error: "internal error" });
 });
+
+Deno.test("asResponse() logs an unhandled error by its name, never its message", async () => {
+  // v0.4.2, finding 9 of the S1 report: a network error's message names the URL, and a URL can
+  // name a Stripe event, price or subscription id; a parse error's quotes the body it choked on.
+  const logged: string[] = [];
+  const original = console.error;
+  console.error = (...a: unknown[]) => void logged.push(a.map(String).join(" "));
+  let res: Response;
+  try {
+    res = asResponse(
+      new TypeError(
+        "error sending request for url (https://x.supabase.co/rest/v1/webhook_events?event_id=eq.evt_1Invented)",
+      ),
+    );
+  } finally {
+    console.error = original;
+  }
+  assertEquals(res.status, 500);
+  assertEquals(await res.json(), { error: "internal error" });
+  assertEquals(logged, ["unhandled: TypeError"]);
+  for (const l of logged) assertEquals(l.includes("evt_") || l.includes("://"), false, l);
+});
