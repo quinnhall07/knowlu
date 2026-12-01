@@ -1138,3 +1138,41 @@ fn a_skipped_view_transition_leaves_no_unhandled_rejection() {
     let finished = apply.find("t.finished.then(").expect("the transition's finish takes the vt class off");
     assert!(start < ready && start < finished, "both promises are the started transition's: {apply}");
 }
+
+/// Review M2 (v0.4.2 smalls): a page that names what it now shows (Lock in after Start next) changes the address through
+/// the router, `KnowluRouter.replace(route)`. It calls `history.replaceState`, which fires no hashchange, so nothing
+/// remounts, and the router's argument follows it, so `arg()` answers the page now shown and a later `go()` to
+/// that route finds nothing to change. A route for another page is a real route change, so it goes there instead.
+#[test]
+fn the_router_replaces_the_address_and_keeps_its_argument() {
+    let router = code_of("js/router.js");
+    let replace = fn_body(&router, "replace: function (");
+    let parsed = replace.find("var r = parse(target);").expect("the route is read as the address would be");
+    let other = replace.find("if (r.name !== NAME) { go(route); return; }").expect("another page is a real route change");
+    let addr = replace.find("history.replaceState(null, \"\", target);").expect("the address is replaced in place");
+    let kept = replace.find("ARG = r.arg;").expect("the router's argument follows the address");
+    assert!(parsed < other && other < addr && addr < kept, "read, then replaced, then kept: {replace}");
+    for no in ["location.hash", "change(", "mount(", "pushState"] {
+        assert!(!replace.contains(no), "replace neither remounts nor pushes ({no}): {replace}");
+    }
+    assert!(read("js/router.js").contains("KnowluRouter.replace(route)"), "the header names replace");
+}
+
+/// Review M1 and M3 (v0.4.2 smalls): `KnowluFmt.parse` reads a UTC stamp (`journal::now_ts`'s `...SS.mmmZ`, or one with
+/// an offset) as an instant, by one strict pattern tried after the local STAMP. So "Read 7:30 PM" and a source's Since
+/// are said from the stamps the engine and the app write, and anything else (a hand-edited "Aug 27") is still null,
+/// never V8's lenient guess. The DOM check is `scripts/ui-fixture/checks/t17.py`.
+#[test]
+fn fmt_parse_reads_a_utc_stamp_by_a_strict_pattern() {
+    let fmt = code_of("js/fmt.js");
+    assert!(
+        fmt.contains(r"var INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;"),
+        "fmt.js holds the one instant pattern"
+    );
+    let parse = fn_body(&fmt, "function parse(");
+    let stamp = parse.find("STAMP.exec(s)").expect("the local stamp first");
+    let instant = parse.find("if (INSTANT.test(s)) {").expect("then the instant pattern");
+    assert!(stamp < instant, "a local stamp is read first: {parse}");
+    assert!(parse.contains("return isNaN(d.getTime()) ? null : { d: d, time: true };"), "an instant that does not exist is null: {parse}");
+    assert_eq!(parse.matches("new Date(s)").count(), 1, "the one lenient parse sits behind INSTANT: {parse}");
+}

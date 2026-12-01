@@ -387,11 +387,12 @@
   /* ---- source issues: an open heads-up for a source in trouble (S.issues_panel.sources), its title, the note's
      first line and since when (its since, the note's opened_at), read from the read model ---- */
   /* "Since 9:02 AM" today, else "Since Thu Aug 27, 5 AM", in local time: since is a UTC stamp (journal::now_ts), a
-     local one or a bare day; "" when it does not parse (H-17) */
+     local one or a bare day, read by fmt.js alone; "" when fmt.js cannot read it (H-17, review M1) */
   function sinceText(x) {
-    var p = KnowluFmt.parse(x), d = p ? p.d : (x ? new Date(x) : null);
-    if (!d || isNaN(d.getTime())) { return ""; }
-    if (p && !p.time) { return "Since " + KnowluFmt.date(d); }
+    var p = KnowluFmt.parse(x);
+    if (!p) { return ""; }
+    var d = p.d;
+    if (!p.time) { return "Since " + KnowluFmt.date(d); }
     return "Since " + (KnowluFmt.day(d) === "Today" ? "" : KnowluFmt.date(d) + ", ") + KnowluFmt.clock(d);
   }
   function issueRowHtml(r) {

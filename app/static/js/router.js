@@ -10,6 +10,8 @@
    KnowluRouter.view()                  the fixed route name now showing (telemetry's view, never a slug: I9)
    KnowluRouter.arg()                   the slug or section now showing
    KnowluRouter.go(route)               go to "tasks", "class/<slug>", "settings/data", ...
+   KnowluRouter.replace(route)          the page now showing names a new arg ("lockin/<id>"): the address is replaced in
+                                        place, nothing remounts, and arg() answers the new one; another page's route is go()
    KnowluRouter.start(center)           boot's, in the console only
 
    A route with no registered page (a placeholder's) leaves #center empty and throws nothing. Every lookup by a name
@@ -125,6 +127,15 @@
     view: view,
     arg: function () { return ARG; },
     go: go,
+    /* the page now showing names what it shows: the address is replaced in place (no hashchange, so no remount, and no
+       history entry) and the router's arg follows it; a route for another page is a real route change (review M2) */
+    replace: function (route) {
+      var target = "#" + String(route || "home");
+      var r = parse(target);
+      if (r.name !== NAME) { go(route); return; }
+      history.replaceState(null, "", target);
+      ARG = r.arg;
+    },
     start: function (center) {
       if (CENTER) { return; }
       CENTER = center;

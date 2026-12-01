@@ -9,7 +9,8 @@
      no time          Fri Nov 20              (Today / Tomorrow for those two days)
      a window         Wed Nov 18, 4:30 to 6:30 PM     (today: 4:30 to 6:30 PM, no date)
    A bare "weekday + number" is never produced. lead() is the lead card's and Lock in's form: Due tonight, 11:59 PM.
-   Input: a Date, a number of ms, "YYYY-MM-DD" (a day) or "YYYY-MM-DDTHH:MM" (local, as the read model writes it).
+   Input: a Date, a number of ms, "YYYY-MM-DD" (a day) or "YYYY-MM-DDTHH:MM" (local, as the read model writes it), or a
+   UTC stamp "YYYY-MM-DDTHH:MM:SS.mmmZ" (or with an offset), the instant shown in local time. Nothing looser is read.
    "Now" is the read model's S.now (note D5): the state the poll last painted, else the machine's clock.
      KnowluFmt.parse(x) -> {d, time} or null      KnowluFmt.now() -> Date
      KnowluFmt.clock(d) "4:30 PM"   .date(d) "Wed Nov 18"   .day(x) "Today" / "Tomorrow" / "Yesterday" / the date
@@ -30,15 +31,21 @@
   var WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   var MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   var STAMP = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2})?)?$/;
+  /* a UTC stamp (journal::now_ts's "...SS.mmmZ", or an offset): that instant, said in local time (review M1, M3) */
+  var INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
   var SLOT = /^c([1-9]|1[0-6])$/;
 
   function parse(x) {
     if (x == null || x === "") { return null; }
     if (x instanceof Date) { return { d: x, time: true }; }
     if (typeof x === "number") { return { d: new Date(x), time: true }; }
-    var m = STAMP.exec(String(x));
-    if (!m) { return null; }
-    return { d: new Date(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 0, m[5] ? +m[5] : 0), time: !!m[4] };
+    var s = String(x), m = STAMP.exec(s);
+    if (m) { return { d: new Date(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 0, m[5] ? +m[5] : 0), time: !!m[4] }; }
+    if (INSTANT.test(s)) {
+      var d = new Date(s);
+      return isNaN(d.getTime()) ? null : { d: d, time: true };
+    }
+    return null;
   }
   function state() { return window.KnowluData ? window.KnowluData.state() : null; }
   function now() {

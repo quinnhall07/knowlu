@@ -21,7 +21,8 @@ no account.
 
 Checks, for every size (820x600, 1280x800) x theme x text size: no console or page error, no horizontal scroll, only
 #center scrolls, then each case's own assertions (CASES; on t17-sources the source heads-up's row ends with Since and
-its opened_at in local 12-hour time, H-17); the full interaction runs at 1280x800 light and 820x600 dark
+its opened_at in local 12-hour time, H-17, and fmt.js reads a UTC stamp as its instant and a non-stamp as nothing, review
+M1 and M3); the full interaction runs at 1280x800 light and 820x600 dark
 larger. The setup and owed cases hold the launch's account_status answer (HOLD_ACCOUNT) until the check releases it, so
 the first open is seen to wait for the account check (M10; review M2: KnowluAccount.after, however long it takes). The
 mail sheet names #sheet and nests no dialog of its own (review M9). Shots go to target/ui-shots/t17-<case>-<w>x<h>-<theme>-<text>.png (never committed). Exit 1 on any failure.
@@ -291,6 +292,14 @@ def check_sources(page, full, need):
     lines = page.evaluate("() => Array.from(document.querySelectorAll('#set-src-issues li .st-hint')).map(p => p.textContent)")
     need(lines == ["Knowlu has found no mail in your Gmail for a week.", want], "the heads-up's lines are its text, then %r: %s" % (want, lines))
     need(bool(lines) and re.match(r"^Since (\w{3} \w{3} \d{1,2}, )?\d{1,2}(:\d{2})? (AM|PM)$", lines[-1] or ""), "Since is in 12-hour form: %s" % lines[-1:])
+    # review M1, M3: fmt.js reads a UTC stamp (now_ts's .mmmZ, a bare Z, an offset) as that instant, and nothing looser
+    fmt = page.evaluate("""(xs) => xs.map(x => { const p = KnowluFmt.parse(x); return p ? [p.d.getTime(), p.time] : null; })""",
+                        [OPENED_AT, FETCHED_AT, "2026-08-28T15:00:00+02:00", "Aug 27", "2026-08-27 10:00 GMT"])
+    utc = page.evaluate("(xs) => xs.map(x => new Date(x).getTime())", [OPENED_AT, FETCHED_AT, "2026-08-28T13:00:00Z"])
+    need(fmt[:3] == [[utc[0], True], [utc[1], True], [utc[2], True]], "a UTC stamp parses as its instant: %s" % fmt[:3])
+    need(fmt[3:] == [None, None], "a string that is no stamp parses as nothing, never a guessed date: %s" % fmt[3:])
+    read = page.evaluate("(x) => KnowluFmt.read(x)", "2026-08-28T13:00:00.000Z")
+    need(read.startswith("Read "), "a grades fetched_at in now_ts's form says when it was read: %r" % read)
     need(not page.evaluate("() => Array.from(document.querySelectorAll('[data-section=\"sources\"] [data-start]')).some(b => b.disabled)"), "nothing is owed: every start control is free")
     if not full:
         return
