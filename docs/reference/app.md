@@ -4,19 +4,19 @@ Moved verbatim out of `CLAUDE.md` on 2026-09-29 so the file every session loads 
 `CLAUDE.md` keeps the rules; this file keeps the reference. Recount before quoting a number.
 
 - `app/src/commands.rs` computes nothing itself; every vault write goes through the engine's `write`
-  with `console_ctx(vault)` (`via: "dashboard"`; the actor is the vault's own token, read from `config/actor.yaml` on every write, and a bad file is the command's named `error` with nothing written). **Tauri commands, recounted 2026-11-21 by the same script (v0.4.1 added `account::checkout_offer` to both lists, one command in two windows: 72 / 30 / 91; the 2026-10-21 count was 71 / 29 / 90); earlier, 2026-10-03 (email forwarding: ten `mail::` commands; the 2026-10-01 recount gave 60 / 29 / 79; the 2026-09-30 recount, M2 editing after Gmail connect and M1 grades merged in, gave 59 / 29 / 78; the
+  with `console_ctx(vault)` (`via: "dashboard"`; the actor is the vault's own token, read from `config/actor.yaml` on every write, and a bad file is the command's named `error` with nothing written). **Tauri commands, recounted 2026-12-01 by the same script (v0.4.2's F-24 added `open_folder::open_vault_folder` to the console list only: 73 / 30 / 92); earlier, 2026-11-21 (v0.4.1 added `account::checkout_offer` to both lists, one command in two windows: 72 / 30 / 91; the 2026-10-21 count was 71 / 29 / 90); earlier, 2026-10-03 (email forwarding: ten `mail::` commands; the 2026-10-01 recount gave 60 / 29 / 79; the 2026-09-30 recount, M2 editing after Gmail connect and M1 grades merged in, gave 59 / 29 / 78; the
   merge-time recount gave 54 / 29 / 73, the 2026-09-29 one 47 / 29 / 66)** (by script,
   over the two `generate_handler!` lists in `app/src/main.rs`; C3′ added none):
-  the console window registers **72** (the 2026-10-21 recount, **71**, was by the same script when L7, carrying L4, merged into p3-registrar: L4 added `account::privacy_status` and `account::accept_privacy` to the console list, where the L4 branch alone counted 68 / 29 / 87; on 2026-10-20 main's runtime removal took out the four `inference` commands and the UA registrar added three `registrar::` ones, `open_registrar_window`, `capture_registrar` and `close_registrar_window`; the earlier build-up: email forwarding added the ten `mail::` commands; phase 2 added `answer_card`, `commitment_proposals`,
+  the console window registers **73** (2026-12-01; 72 on 2026-11-21; the 2026-10-21 recount, **71**, was by the same script when L7, carrying L4, merged into p3-registrar: L4 added `account::privacy_status` and `account::accept_privacy` to the console list, where the L4 branch alone counted 68 / 29 / 87; on 2026-10-20 main's runtime removal took out the four `inference` commands and the UA registrar added three `registrar::` ones, `open_registrar_window`, `capture_registrar` and `close_registrar_window`; the earlier build-up: email forwarding added the ten `mail::` commands; phase 2 added `answer_card`, `commitment_proposals`,
   `commitments_confirm`, `your_week`, `preview_window`; M1 added `grades::grades_status`,
   `grades_connect`, `grades_refresh`, `grades_forget`; Gmail connect added `account::google_status`,
   `account::google_connect` and `account::google_disconnect`; M2 added `set_body`, `profile`, `set_preferences`, `set_interests` and
   `dropped_events`; events added `remove_lane_date`), the vault-less picker/wizard window **30**
   (C2's hand-off H9 phase (a) added `account::google_connect_url`, `account::google_connected`,
   `account::open_external`; C1b's H1 removed `account::sign_up` and `account::sign_in` with the
-  password and added `account::google_sign_in` to both lists) — **91** distinct (2026-11-21; the two lists share 11 names). Commands live
+  password and added `account::google_sign_in` to both lists) — **92** distinct (2026-12-01; the two lists share 11 names). Commands live
   beside the module they serve (`commands.rs`, `week.rs`, `onboarding.rs`, `account.rs`,
-  `report.rs`, `lms_link.rs`, `mail.rs`, `registrar.rs`), never all in one file. **Thirteen** mutate notes (`set_fields`, `set_body`, `set_preferences`, `set_interests`,
+  `report.rs`, `lms_link.rs`, `mail.rs`, `registrar.rs`, `grades.rs`, `open_folder.rs`), never all in one file. **Thirteen** mutate notes (`set_fields`, `set_body`, `set_preferences`, `set_interests`,
   `create_task`, `delete_note`, `decide`, `answer_card`, `commitments_confirm`, `close_info`,
   `open_issue`, `resolve_issue`, `sync` — the last applies another desktop's writes through `write`
   and can file a `kind: amend` card); `set_fields` edits a commitment's `kind`/`level` only as
@@ -24,6 +24,13 @@ Moved verbatim out of `CLAUDE.md` on 2026-09-29 so the file every session loads 
   without writing a note; `ui_event` writes the `state/events-ui/` ledger; everything else touches
   app data, `profiles.json`, the clipboard, the process or the updater — never a note. Recount
   before quoting a number.
+- **Settings' Open folder** (v0.4.2, F-24; console list only). `open_folder::open_vault_folder` takes
+  no argument from the page: the folder is `ConsoleState::vault`. It answers `{ok: true, error: null}`,
+  or `{ok: false, error}` with a fixed sentence when the path is not an existing folder (checked
+  before the opener, and again inside it, since the `"open"` verb on a file would run the file) or
+  when `ShellExecuteW` returns 32 or less. It opens by `ShellExecuteW` alone (no `explorer.exe`, no
+  child process, no shell string) and shares nothing with `account.rs`'s browser opener; the tray's
+  *Open vault folder* still spawns `explorer.exe` with the path. It writes nothing.
 - **The UA registrar (commitment model phase 3; spec `docs/specs/2026-09-26-commitment-model-phase3-design.md`).**
   Three console commands in `app/src/registrar.rs`, none in the wizard's list. `open_registrar_window`
   opens `lms_link`'s incognito, capability-less sign-in window on the school's registrar
