@@ -1,5 +1,5 @@
 import { assertEquals } from "@std/assert";
-import { asResponse, fail, json, methodNotAllowed, readJson, subPath } from "./http.ts";
+import { asResponse, fail, json, methodNotAllowed, readJson, readJsonObject, subPath } from "./http.ts";
 
 Deno.test("json() sets the status, the body and one content type", async () => {
   const r = json(200, { a: 1 });
@@ -51,6 +51,33 @@ Deno.test("readJson() refuses a body that is not JSON with 400, not 500", async 
   } catch (e) {
     if (!(e instanceof Response)) throw e;
     assertEquals(e.status, 400);
+  }
+});
+
+Deno.test("readJsonObject() refuses JSON that is not an object with 400, and passes an object through", async () => {
+  const post = (body: string) => new Request("http://127.0.0.1:1/", { method: "POST", body });
+  for (const body of ["null", "[]", "[{}]", '"text"', "5", "true"]) {
+    try {
+      await readJsonObject(post(body));
+      throw new Error(`readJsonObject accepted ${body}`);
+    } catch (e) {
+      if (!(e instanceof Response)) throw e;
+      assertEquals(e.status, 400, body);
+      assertEquals(await e.json(), { error: "body must be a JSON object" }, body);
+    }
+  }
+  assertEquals(await readJsonObject(post('{"a":1}')), { a: 1 });
+  assertEquals(await readJsonObject(post("{}")), {});
+  // `readJson`'s own refusals are unchanged: 400 for text that is not JSON, 413 over the cap.
+  const refusals = [["{oh no", 1 << 20, 400], ['{"s":"xxxxxxxxxxxxxxxxxxxx"}', 16, 413]] as const;
+  for (const [body, limit, status] of refusals) {
+    try {
+      await readJsonObject(post(body), limit);
+      throw new Error(`readJsonObject accepted ${body}`);
+    } catch (e) {
+      if (!(e instanceof Response)) throw e;
+      assertEquals(e.status, status, body);
+    }
   }
 });
 
