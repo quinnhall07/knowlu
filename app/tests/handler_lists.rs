@@ -126,6 +126,19 @@ fn the_console_list_names_the_two_privacy_commands_and_the_wizard_list_neither()
     }
 }
 
+/// v0.4.2 (F-24): Settings' *Open folder* is in the console's list only. The wizard has no vault to
+/// open.
+#[test]
+fn the_console_list_names_open_vault_folder_and_the_wizard_list_does_not() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("main.rs");
+    let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let lists = handler_lists(&src);
+    let console = list_with(&lists, "commands::state");
+    let wizard = list_with(&lists, "onboarding::finish_onboarding");
+    assert!(console.iter().any(|n| n == "open_folder::open_vault_folder"), "the console list must name open_folder::open_vault_folder");
+    assert!(!wizard.iter().any(|n| n == "open_folder::open_vault_folder"), "the wizard list must not name open_folder::open_vault_folder");
+}
+
 #[test]
 fn the_parser_reads_a_list_by_its_names() {
     let text = "x.invoke_handler(tauri::generate_handler![a::one, b::two,\n c::three])\n\
