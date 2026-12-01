@@ -72,7 +72,8 @@ it, never compiled; bumping it means changing the version and the hash together.
 
 A price change needs no release: `.github/workflows/site.yml` (run by hand, from `main` only) publishes
 `site\` alone, restoring the latest Release's installer and `latest.json` first; the steps are in
-`docs/reference/price-change.md`.
+`docs/reference/price-change.md`. (Not yet: until v0.4.2 gives `site.yml` its own environment, GitHub refuses it
+from `main`, and a page change ships with a release; `HANDOFF.md` §1.)
 
 Locally, run only `.\scripts\release.ps1 -DryRun`. It builds and bundles a throwaway installer,
 prints `UNSIGNED:` for every file because a laptop holds no signing profile and no updater key,

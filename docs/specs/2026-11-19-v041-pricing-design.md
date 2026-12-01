@@ -714,6 +714,8 @@ it on that price's `KEPT` entry. v0.4.1 builds both rules and uses neither.
     credential's OIDC trust (`release.yml:144-156`), so `site.yml`'s permissions are exactly `contents: read`
     and `actions: read`, never `id-token: write`, and a test pins that. A deployment rule on the `release`
     environment that admits only tags would refuse `site.yml`, which runs from `main` (r5 round 2: N3);
+    *Marker 2026-12-01:* that rule exists and refused the first run; Quinn ruled `site.yml` gets its own `site`
+    environment in v0.4.2 (`HANDOFF.md` §1).
   - before deploying, it puts that Release's installer, and its `latest.json` when the Release carries one
     (`release.yml:310`), into `site/releases/`, and copies the installer to `Knowlu-setup.exe` as
     `release.ps1:297` does; a missing installer stops it;

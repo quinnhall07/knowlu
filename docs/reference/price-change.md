@@ -35,7 +35,8 @@ in one file, `cloud/supabase/functions/_shared/price_catalog.ts`, and nowhere el
 - `.github/workflows/site.yml` exists on `main`.
   *2026-12-01:* it exists but cannot start yet. The `release` environment admits only `v*` tags and
   `site.yml` runs from `main`, so GitHub rejects the run before its first step (`HANDOFF.md` §1). Until that
-  is fixed, step 5's two page runs cannot start and a changed page reaches knowlu.com only with a release.
+  is fixed, step 5's two page runs cannot start, a changed page reaches knowlu.com only with a release, and the
+  Recovery below is the hand restore alone.
 - `site/privacy.html` on `main` equals the latest Release's. Check it as `site.yml` does:
   `git diff <tag> main -- site/privacy.html` prints nothing, where `<tag>` is
   `gh release view --json tagName --jq .tagName`. A privacy bump merged before its release makes
@@ -157,7 +158,7 @@ differs from the Release tag's. It restores the Release's versioned installer, `
   installer files are in the same `releases/` folder, `Knowlu-setup.exe` and the versioned
   `*-setup.exe` (the names `site.yml` restores into `site/releases/`).
 
-If the installer or `latest.json` is gone, recover by the rule below: `site.yml` again (the hand
+If the installer or `latest.json` is gone, recover by the rule below: `site.yml` again (not before v0.4.2: it cannot start yet, see step 0; the hand
 restore only if `site.yml` cannot run), **never by re-running a tag's `publish` job**.
 
 ### 7. Afterwards
@@ -184,7 +185,7 @@ projects. A removal never deployed leaves the entry live; a variable unset befor
 (in git it holds `.gitkeep`). A hand `wrangler pages deploy site` takes the installer and `latest.json` off
 knowlu.com.
 
-- Run `site.yml` again, on Quinn's word; or
+- Run `site.yml` again (not before v0.4.2: it cannot start yet, see step 0), on Quinn's word; or
 - **only if `site.yml` cannot run**, restore by hand, on Quinn's word. First compare `main`'s
   `site/privacy.html` with the latest Release's tag's (`git diff <tag> main -- site/privacy.html`) and
   **stop if they differ**. Then download the latest Release's assets into a `main` checkout's
