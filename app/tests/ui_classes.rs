@@ -231,8 +231,8 @@ fn class_page_lists_its_own_done_rows() {
     let row = fn_body(&page, "function doneRowHtml(");
     assert!(row.contains("h(k.title)") && row.contains("KnowluFmt.done(k.when)"), "the title through h(), when by the one date rule: {row}");
     assert!(row.contains("KnowluKit.doneMarkHtml(k.course)"), "the kit's done mark, in the class's colour: {row}");
-    // A close's id is a journal record's, never a note's: the row carries no data-id, so it opens nothing and is
-    // never observed (I9).
+    // A close's id is its note's, but the class page's done list is read-only: the row carries no data-id, so it
+    // opens nothing and is never observed (I9).
     for no in ["data-undo-close", "data-ck", "set_fields", "data-open", "data-id", "data-det"] {
         assert!(!row.contains(no), "a done row is read-only ({no}): {row}");
     }
