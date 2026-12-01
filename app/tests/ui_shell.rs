@@ -1113,6 +1113,19 @@ fn now_moves_between_revisions() {
     assert!(start.contains("KnowluData.onPoll(drawClock)"), "the band's clock redraws on every poll");
 }
 
+/// S-04 (v0.4.2, H-15): the band's clock is drawn on every poll and every new revision, but rebuilt only when its
+/// text changed: an unchanged minute returns before `#clock` is touched. The DOM check is `checks/t05.py`.
+#[test]
+fn the_clock_is_rebuilt_only_when_its_text_changes() {
+    let shell = code_of("js/shell.js");
+    let draw = fn_body(&shell, "function drawClock(");
+    let same = draw.find("if (key === CLOCK) { return; }").expect("an unchanged text returns early");
+    let keep = draw.find("CLOCK = key;").expect("the text drawn is kept");
+    let clear = draw.find("c.textContent = \"\"").expect("a changed text rebuilds #clock");
+    assert!(same < keep && keep < clear, "the early return comes before #clock is touched: {draw}");
+    assert!(shell.contains("var CLOCK = null;"), "the clock starts with nothing drawn");
+}
+
 /// S-01 (v0.4.2, H-12): a route change that starts while the last one's view transition is not yet ready skips that
 /// transition, and its `ready` promise rejects. The router handles `ready` as well as `finished`, so overlapping
 /// route changes leave no unhandled rejection. The DOM check is `scripts/ui-fixture/run.py` (the shell's checks).

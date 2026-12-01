@@ -7,6 +7,7 @@ check sets window.__fixture.now (serve.py's stub then answers `state` with that 
 through KnowluData.refresh(). It reuses the t08-day and t11-calendar envelopes; it makes none of its own.
 
   Home (t08-day, now 09:00; ABC 101 10:10 to 11:00, Shift 16:30 to 18:00):
+    - 09:00 -> 09:00: a poll with the same minute leaves the band's clock as it was, the same two nodes (S-04);
     - 09:00 -> 09:01: the band's clock and the aside's now mark read 9:01 AM, the mark is the same node (no redraw),
       the revision on screen is the same, and no KnowluData.on listener ran;
     - 09:01 -> 11:30: the clock reads 11:30 AM, ABC 101 is past ("1 earlier"), Shift is next with the now mark above
@@ -88,6 +89,12 @@ def home(page, base, fails):
     if p["clock"] != "Fri Aug 28 9 AM" or p["now"] != "9 AM" or p["next"] != "10:10" or p["before"] != "10:10":
         fails.append("Home at 09:00: %s" % p)
     rev = p["rev"]
+    # S-04: a poll whose minute is unchanged leaves the band's clock as it is (the same two nodes), not rebuilt
+    page.evaluate("() => { window.__t05clock = Array.from(document.getElementById('clock').children); }")
+    tick(page, "2026-08-28T09:00")
+    kept = page.evaluate("() => { const k = Array.from(document.getElementById('clock').children); return k.length === 2 && k.every((c, i) => c === window.__t05clock[i]); }")
+    if not kept:
+        fails.append("a poll with the same minute rebuilt the band's clock (new nodes)")
     page.evaluate("() => { window.__t05mark = document.querySelector('#ha-sched .ha-now'); }")
     tick(page, "2026-08-28T09:01")
     p = page.evaluate(HOME)
