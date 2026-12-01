@@ -61,9 +61,11 @@ export async function readJson<T>(req: Request, limit = 1 << 20): Promise<T> {
  * The one `catch` every `index.ts` uses. A thrown `Response` is the handler's own answer and goes
  * back verbatim; **anything else becomes a bare 500**, because a stray error's message can carry a
  * connection string, a key or a row of somebody's data and an edge function's body is public.
+ * The log gets the error's name only, for the same reason: a network error's message names the URL
+ * (which can hold a Stripe id) and a parse error's quotes the body (v0.4.2, finding 9 of the S1 report).
  */
 export function asResponse(e: unknown): Response {
   if (e instanceof Response) return e;
-  console.error("unhandled:", e instanceof Error ? e.message : String(e));
+  console.error("unhandled:", e instanceof Error ? e.name : typeof e);
   return fail(500, "internal error");
 }

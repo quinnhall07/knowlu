@@ -345,6 +345,17 @@ Deno.test("the_moves_own_refusals_keep_their_fixed_words_in_the_log", async () =
   assertEquals(seen.posts, []);
 });
 
+Deno.test("the_moves_missing_item_id_keeps_its_fixed_words_in_the_log", async () => {
+  // The move's second refusal: a priced item with no id. Its sentence is logged, and nothing is posted.
+  const s = onOld(1, 12);
+  delete (s.sub.items.data[0] as { id?: string }).id;
+  const { deps, seen } = fakes([s.row], { sub_1: s.sub }, { catalog: MOVE10() });
+  const { out: res, logged } = await errorLines(() => handle(jobReq(), deps));
+  assertEquals(await res.json(), { reminded: 0, moved: 0, failed: 1 });
+  assertEquals(logged, ["billing-jobs: acc-1: the subscription has no item id"]);
+  assertEquals(seen.posts, []);
+});
+
 Deno.test("the_cancel_path_names_settings_and_membership", async () => {
   const { deps, seen } = fakes([row(1, { started_at: DUE })], {
     sub_1: stripeSub(1, { price: idOf("four_weekly", 1299) }),
