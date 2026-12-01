@@ -1235,6 +1235,8 @@ and answered the same day.
 *Marker 2026-11-30:* item 13 was answered on 2026-11-27. Item 10 is settled: the staging proof of 2026-11-27
 found Managed Payments in effect, and the published terms and privacy page name Link. **Items 11 and 12 are
 still open** and are asked before §4's step 10b.
+*Marker 2026-12-01:* Quinn answered yes to items 11 and 12 on 2026-11-30, before step 10b ran. Nothing here is
+still open; v0.4.1 was tagged on 2026-12-01.
 
 1. **Answered 2026-11-20: yes.** Amendment 2026-11-10 goes to `main`, with Amendment 2026-11-17, signed by
    Quinn on 2026-11-20 (PR #83), recording the 2026-11-17 rulings and rulings (6) to (10). T1a waits until

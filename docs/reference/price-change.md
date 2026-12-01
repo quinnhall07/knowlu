@@ -33,6 +33,9 @@ in one file, `cloud/supabase/functions/_shared/price_catalog.ts`, and nowhere el
 ### 0. Before anything
 
 - `.github/workflows/site.yml` exists on `main`.
+  *2026-12-01:* it exists but cannot start yet. The `release` environment admits only `v*` tags and
+  `site.yml` runs from `main`, so GitHub rejects the run before its first step (`HANDOFF.md` §1). Until that
+  is fixed, step 5's two page runs cannot start and a changed page reaches knowlu.com only with a release.
 - `site/privacy.html` on `main` equals the latest Release's. Check it as `site.yml` does:
   `git diff <tag> main -- site/privacy.html` prints nothing, where `<tag>` is
   `gh release view --json tagName --jq .tagName`. A privacy bump merged before its release makes
