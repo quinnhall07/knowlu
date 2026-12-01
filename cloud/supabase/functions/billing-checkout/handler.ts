@@ -17,7 +17,7 @@
  * (`_shared/price_catalog.ts`, note D13), handed in resolved through `Deps`.
  */
 import { requireUser, VerifyToken } from "../_shared/auth.ts";
-import { fail, json, methodNotAllowed, readJson } from "../_shared/http.ts";
+import { fail, json, methodNotAllowed, readJsonObject } from "../_shared/http.ts";
 import { StripePost } from "../_shared/stripe.ts";
 import {
   offer,
@@ -269,7 +269,7 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
   const user = await requireUser(req, deps.verify);
   if (req.method === "GET") return json(200, offer(deps.catalog));
 
-  const body = await readJson<{ plan?: unknown; amount_cents?: unknown; terms_version?: unknown }>(req);
+  const body = await readJsonObject<{ plan?: unknown; amount_cents?: unknown; terms_version?: unknown }>(req);
 
   // D3, the three checks that read only the request, before any read or write.
   if (typeof body.plan === "string" && RETIRED_PLANS.includes(body.plan)) {
