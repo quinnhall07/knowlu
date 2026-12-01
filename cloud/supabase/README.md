@@ -16,7 +16,7 @@ supabase db push --include-all                  # when a new file sorts before o
 supabase functions deploy <name> --project-ref <the STAGING ref>
 ```
 
-Production is linked only in a scratch copy of `cloud/supabase`, made for one push by the main session on
+Production is linked only in a scratch copy of `cloud/supabase`, made for one push by a maintainer on
 Quinn's word and removed afterwards. A working checkout or a worktree is never linked to production.
 
 Secrets are set by Quinn, from a value they produce, and are never printed:
@@ -186,6 +186,23 @@ Order, per project:
   selling price for that renewal with no proration. A failed notice changes nothing. A `trialing`
   subscription is not moved to a dearer price until it is active; a cut moves it.
 - **Deploy all three together.** `billing-jobs` imports `chargeDate` from `stripe-webhook/handler.ts`.
+  `account` holds the delete's Stripe reads (`account/stripe_delete.ts`) and is deployed with them when it, or a `_shared`
+  module it imports, changes.
+- **A refund by hand.** No code turns a refund into a change of access, and a refund in Stripe does not end a
+  subscription. Every refund is made on Quinn's word, in this order: refund the charge in Stripe; settle what
+  happens to the subscription, as below; read back Stripe and `entitlements`.
+  - *The yearly money-back, and the terms' case (d):* the terms end access the day of the refund. Cancel that
+    subscription **immediately**, not at its period's end, and read back `canceled` from both.
+  - *The terms' cases (a) to (c):* the terms do not end access. Ask the student whether they are keeping Knowlu,
+    and cancel immediately only if they are not. Under (a) the subscription should already be cancelled: read it back.
+  - *A second subscription on one account* (case (b); the open-page rule's limit above): refund and cancel
+    immediately the one the student does not want; if they do not say, the one whose id is not the account's stored
+    `stripe_subscription_id`. `entitlements` must then show the kept subscription's id and a live status. The
+    webhook writes that row from the newest event of any of the account's subscriptions, so the cancel can leave it
+    `canceled`. If it does, add one new metadata key to the kept subscription in Stripe, never editing or removing
+    `account_id`: the update event writes the row again. Read back once more. If the row still reads `canceled`,
+    stop: write to the student that day and take it to Quinn. This repair is read from the code and has not been
+    run; the webhook guard planned for v0.4.2 replaces it.
 - **Changing a price** is the written procedure in `docs/reference/price-change.md`.
 
 ## Testing

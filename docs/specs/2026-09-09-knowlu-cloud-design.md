@@ -1509,7 +1509,7 @@ T0r and S1 (its D7) record it before any page says it.
 - **Quinn's words.** VISION's One edition line (`VISION.md:153-154`, which still names $9.99, a 6-month
   term and a 75% Pell price), its pilot paragraph's "discounted" (`:234`) and Launch's "$9.99" (`:236`);
   CLAUDE.md's Direction line (`CLAUDE.md:199`). The pricing note's §8 item 13 asks for them before the
-  tag.
+  tag. *(marker 2026-11-30: done 2026-11-27; both files state the signed prices.)*
 - **Documents.** `HANDOFF.md` §1's billing lines, which still place billing in v0.5.0 (`:24-26`), and the
   runbook of *Reading (7)*, by `docs-keeper` with the lane.
 

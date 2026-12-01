@@ -219,6 +219,8 @@ and creates no session. A customer created in this request has no pages and is n
 - Two checkouts in parallel would otherwise give two trials and two subscriptions. Account deletion sets
   only the one stored id to cancel at period end (`account/handler.ts:88-94`), so the second would bill a
   deleted account. The app asks before opening checkout; this is the server's backstop.
+  *(Marker 2026-11-30: since T1d the delete lists the customer's subscriptions and sets every one that can
+  still charge to cancel, not only the stored one, `account/stripe_delete.ts`.)*
 
 *Known limits:* a deleted account's address can trial again on a new account. Two requests in the same
 instant, or a second checkout opened in the seconds between paying and the webhook's write, can still give
@@ -508,6 +510,10 @@ which D6b now builds):
 - *A year for someone else*. The amendment has the gift year (ruling 9), and R3 says to keep it if the
   amendment has it. These terms still leave it out until the gift lane ships, because terms must not
   promise a checkout that does not exist. Amendment 2026-11-17's (10) settles this (§8 item 7).
+
+*Marker 2026-11-30:* the terms as published (version 2026-11-21) do carry the yearly renewal notice, the
+disputed-charge sentence and the closing and shutdown paragraphs: they were published ahead of the code on
+purpose. This release builds none of the three. `HANDOFF.md` says how each is kept until it has code.
 
 *What it adds.*
 - A new section, *Emails about your subscription*, naming the trial reminder (D6) and the annual reminder
@@ -1226,6 +1232,9 @@ Item numbers are r3's, so the plan's Q-numbers still hold. r4 marked three items
 
 **Still open:** 10, 11, 12 and 13. Items 2, 4, 8, 14 and 15 were answered on 2026-11-21, and item 16 was added
 and answered the same day.
+*Marker 2026-11-30:* item 13 was answered on 2026-11-27. Item 10 is settled: the staging proof of 2026-11-27
+found Managed Payments in effect, and the published terms and privacy page name Link. **Items 11 and 12 are
+still open** and are asked before §4's step 10b.
 
 1. **Answered 2026-11-20: yes.** Amendment 2026-11-10 goes to `main`, with Amendment 2026-11-17, signed by
    Quinn on 2026-11-20 (PR #83), recording the 2026-11-17 rulings and rulings (6) to (10). T1a waits until

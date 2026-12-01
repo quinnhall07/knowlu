@@ -212,6 +212,8 @@ below is from that run.
   once when a trial was ended from the Dashboard or the CLI, and Knowlu mailed "Your first charge is
   on <the old date>" seconds after the card was charged. It takes a staff action to cause it, so end a
   trial by hand only on an account whose mail can be discarded; the report lists it as open.
+  *(2026-11-30: fixed by task T1f. The webhook now reads the subscription before it mails, and a trial
+  ended by hand got no reminder on staging; the report's second addendum.)*
 - **A Stripe list that names an unknown customer answered HTTP 400, code `resource_missing`.** Only
   `DELETE /account` treats that as nothing to cancel (since task T1d). `billing-checkout`'s list of a
   customer's open pages stops with a 502 on any list failure, so a checkout for a customer Stripe does

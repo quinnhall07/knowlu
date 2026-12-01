@@ -1012,6 +1012,9 @@ rests on S1, a proof, a review or Quinn.
 - [ ] **10.** Set `STRIPE_PRICE_FOUR_WEEKLY_1299` and `STRIPE_PRICE_YEARLY_8437` on production, and deploy
       the three functions (and `account`, if T5b ran) from the merge SHA. Quinn reads the endpoint's
       deliveries since the deploy: every one is 2xx.
+      *Added 2026-11-30 (T1d):* deploy `account` too, from the merge SHA, whether or not T5b ran: T1d changed
+      how an account delete reads Stripe. T5b did not run (T0 found no account that is not Quinn's), so
+      step 12 applies, unless step 7's re-count finds one.
 - [ ] **10b. The pre-tag live proof**, on a fresh production scratch account (an address Quinn supplies;
       sign-in by emailed code; `POST /account/consent` with the 18+ attestation and the new versions):
   - The `monthly` and "2026-09-10" POST answers **409 with D3's exact sentence** in `error`. The tester

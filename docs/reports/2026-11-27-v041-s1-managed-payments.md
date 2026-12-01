@@ -21,6 +21,10 @@ other key the form sends is accepted. So Managed Payments is in effect in the sa
 Stripe's page. Task T1c removes the key; it is built and reviewed and waits for the founder's yes. Everything below ran on
 that build.
 
+*Added 2026-11-30:* the founder ruled on D8 on 2026-11-27, the evening of this report: no `custom_text` under Managed
+Payments (the design note's D8, dated change), and T1c merged into the lane that day. Finding 1's "D8 needs the
+founder's ruling" is closed by it.
+
 What Stripe's page states by itself (first subscription): "14 days free"; "Then $12.99 every 4 weeks starting <date>" or
 "Then $84.37 per year starting <date>"; a tax line ("Enter address to calculate", then the figure); "Total due today $0.00";
 a required checkbox agreeing to the seller's Terms of Service and Privacy Policy; the button "Start trial"; "By subscribing,
