@@ -199,4 +199,4 @@ them with `model: 'opus'`.
 and $12.99 every 4 weeks or $84.37 a year, no free tier; every judgment runs in our cloud; CI builds and signs every release;
 the vault stays plain text on the student's machine and is created by the app; portal credentials
 never leave the device — fetch on device, think in the cloud.** Streams and their order are in
-`HANDOFF.md` §2.
+`HANDOFF.md` §2; the release order to v0.5.0 is in `docs/plans/2026-11-21-v04x-to-v050-roadmap.md`.

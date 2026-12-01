@@ -87,8 +87,12 @@ older under `docs/` is history or design authority from the previous repository 
   - **Production:** read 2026-11-21 (read-only, on Quinn's word): 42 of 42 migrations present, 2 accounts, billing
     functions last deployed 2026-10-20. The lane's ledger records no production deploy since. The lane's production
     steps (§8 C of the plan) have not run.
-- **Versions from here (Quinn, 2026-11-20):** point releases v0.4.1 to v0.4.9, then **v0.5.0**, the fully usable
-  product with the new sell-first onboarding; **v0.6.0** is Ask. The roadmap that plans them (draft r3, `docs/plans/2026-11-21-v04x-to-v050-roadmap.md`, PR #86) is unmerged and waits on Quinn's read.
+- **Versions from here (Quinn, 2026-11-21; it replaces the note of 2026-11-20):** twenty-four releases, v0.4.1 to
+  v0.4.23, then **v0.5.0**, the fully usable product with the new sell-first onboarding; **v0.6.0** is Ask. Their order
+  is the roadmap, `docs/plans/2026-11-21-v04x-to-v050-roadmap.md` (draft r3; merged to main on Quinn's word
+  2026-11-30, PR #86). The merge signs nothing: the roadmap's amendment drafts stay unsigned and its list of open
+  decisions stays Quinn's. v0.4.2 opens with the three items under "First in v0.4.2" below, ahead of the roadmap's
+  own v0.4.2 contents.
 - **Small items for a point release:** `app/static/js/router.js:93` handles the view transition's `t.finished` but
   not `t.ready` (an unhandled rejection under overlapping route changes; fix: `t.ready.catch(function () {})`).
   From the ledger: the Done tab shows the engine's `closed_this_week` verbatim (approval cards counted as tasks,
