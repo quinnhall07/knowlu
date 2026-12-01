@@ -19,7 +19,9 @@ but it is still answered by a person.
 
 The person responsible for security at Knowlu decides whether an incident is a **breach** (information
 about a student reached someone who should not have had it). The decision is written down with the time
-it was made. **That time starts every clock below** ("after we determine it"). The decision is never put
+it was made. **That time starts the privacy page's 45 days** ("after we determine it"). When each state's clock starts
+(discovery, reason to believe, or determination) is **[unverified]**. Until it is checked, every state clock
+counts from the time in the opening record. The decision is never put
 off to wait for more facts: if it is not yet known, the record says "not yet determined" and why, and is
 reread at the end of each day.
 
@@ -27,8 +29,12 @@ reread at the end of each day.
 
 1. Write the opening record (below): the time, who reported it and how, what is known.
 2. Stop the exposure: revoke or rotate the key or session involved, take the path offline, or lock the
-   account. A step is taken now and explained later.
-3. Keep evidence: logs, the report itself and the state of what was exposed. Do not delete anything to tidy.
+   account involved (one of ours, or a student's that is doing active harm, as the terms'
+   *Ending it* allows). A student's account is locked, never closed or purged, and the student is told.
+   A step is taken now and explained later.
+3. Keep evidence: logs, the report itself, and a description of what was exposed (which tables, how many rows,
+   from when to when), never a copy of student data. Do not delete anything to tidy. The retention limits
+   the privacy page states still apply.
 
 ## The first day
 
@@ -44,8 +50,11 @@ reread at the end of each day.
 - The promise to students: the shortest time the law where they live requires, never later than 45 days
   after we determine the breach. Notice says what happened, what was in it and what to do about it.
 - Colorado, Florida and Washington require **30 days** (audit, citing the PRC 50-state survey, 2026 edition).
-- Alabama's limit is **45 days** (audit). Alabama also requires reasonable security (Ala. Code section
-  8-38-3) and notice to the attorney general above 1,000 residents (audit).
+- Alabama's limit is **45 days**, with notice to the attorney general above 1,000 residents (audit, gap 7). The
+  audit also names Alabama's reasonable-security duty (Ala. Code section 8-38-3). It wrote that when the business
+  was assumed to be in Alabama, and since KNOWLU LLC is in Kentucky, the spec puts the security duty under
+  Kentucky (spec section 8, item 7). Whether the Alabama duty reaches a Kentucky LLC holding Alabama residents'
+  information is **[unverified]**.
 - Some states say only "without unreasonable delay" (the privacy page). **[unverified]** which states, and
   what that means in days; until checked, treat it as the shortest clock and send notice as soon as the
   facts are in.
@@ -55,15 +64,18 @@ reread at the end of each day.
 - Attorney-general notices: the only threshold the sources give is Alabama's (above 1,000 residents).
   Every other state's attorney-general notice, its threshold and its form are **[unverified]**. For each
   state with an affected student the record lists whether a notice is owed, with the source checked.
-- If students in several states are affected, the earliest deadline governs all of them, which is what
-  the page's words already say.
+- If students in several states are affected, the earliest deadline governs all of them. This is stricter than the
+  page, which promises each student the shortest clock for their own state.
+- The audit sends breach clocks by state, and the Alabama § 8-38 programme, to the lawyer (audit section 6), and
+  the spec sends the 45-day promise for everyone with them (spec section 8, item 7). Every figure in this
+  section is the audit's reading until the lawyer has read it.
 
 ## What is recorded, and where
 
 One written record per incident, started in the first hour and kept private, never in the public
 repository: the reporter, the time reported, the time determined, the systems and data reached, the
-students affected by state, every action with its time, each notice sent (to whom, when, from which
-address) and the lessons. How long a closed record is kept is not decided here. The storage place is [the business mailbox, Quinn's to
+students affected by state, every action with its time, each notice sent (to which group and how many, or to which attorney general;
+when; from which address) and the lessons. How long a closed record is kept is not decided here. The storage place is [the business mailbox, Quinn's to
 name] and its shared drive, once they exist. Until then, the record is a file outside the repository,
 named by date.
 
@@ -81,19 +93,22 @@ No secret, token, password or student content goes into the record; it names the
 ## The three addresses and the mail rule
 
 `support@`, `security@` and `hello@` (privacy page) move to one business mailbox, [the business mailbox,
-Quinn's to name]. All three stay in use as published; they become aliases of it. Until the mailbox
+Quinn's to name]. All three stay in use as published; they become aliases of it. Mail to security@ reaches the person responsible for security directly, as
+the page promises, and does not wait on whoever reads support@ and hello@. If the new mailbox is not hosted
+where the privacy page says (Cloudflare's routing, a mailbox Google hosts), the page changes first, in a
+release, under the Contract workflow, and the move waits for that release to deploy. Until the mailbox
 exists, the current forwarding stays, and the pilot's first student waits for it (the roadmap's owed list: a
 business mailbox before the first pilot student).
 
 **Rule for keeping mail.** The person who answers support@ and hello@ owns it:
 
 1. deletes a waitlist address once its invite is sent, or its owner asks to come off the list;
-2. uses waitlist addresses for nothing but the invite;
+2. uses waitlist addresses for nothing but the invite.
 
 ## Owed by Quinn
 
 - Make the business mailbox and name it here in place of "[the business mailbox, Quinn's to name]".
-- Move the three addresses onto it.
+- Move the three addresses onto it, once the privacy page names where its mail is kept.
 - Say who the person responsible for security is, and who answers support@ and hello@, in the private
   record, not in this file.
 - Take the **[unverified]** points to the lawyer (spec section 8, item 7).
