@@ -215,6 +215,36 @@ fn class_due_rows_use_the_one_check_and_open_details() {
     assert!(css.contains("@container cp (min-width: 1000px)"), "the columns open from 1000px of page");
 }
 
+/// F-19 (v0.4.2): a class's page shows its own done list, under its open rows in Due (the roadmap's
+/// "Due with its done list"). The rows are `S.closed_this_week`'s whose `course` matches this class
+/// the engine's way (`KnowluCourses.match`, as Due's own rows), in the engine's order; each is a done
+/// mark in the class's colour, the note's title through `h()` and when it closed by the one date rule.
+/// The list is read-only: Undo stays on Tasks > Done, so the page still writes nothing of its own.
+/// With no close for the class, nothing is drawn.
+#[test]
+fn class_page_lists_its_own_done_rows() {
+    let page = class_js();
+    let rows = fn_body(&page, "function doneRows(");
+    assert!(rows.contains("Array.isArray(st.closed_this_week) ? st.closed_this_week : []"), "the rows are S.closed_this_week: {rows}");
+    assert!(rows.contains("KnowluCourses.match(k.course)") && rows.contains("entry.slug === SLUG"), "matched to this class the engine's way: {rows}");
+    assert!(!rows.contains(".sort(") && !rows.contains("k.path") && !rows.contains("status"), "the engine's order and its own choice of rows: {rows}");
+    let row = fn_body(&page, "function doneRowHtml(");
+    assert!(row.contains("h(k.title)") && row.contains("KnowluFmt.done(k.when)"), "the title through h(), when by the one date rule: {row}");
+    assert!(row.contains("KnowluKit.doneMarkHtml(k.course)"), "the kit's done mark, in the class's colour: {row}");
+    // A close's id is a journal record's, never a note's: the row carries no data-id, so it opens nothing and is
+    // never observed (I9).
+    for no in ["data-undo-close", "data-ck", "set_fields", "data-open", "data-id", "data-det"] {
+        assert!(!row.contains(no), "a done row is read-only ({no}): {row}");
+    }
+    let list = fn_body(&page, "function doneListHtml(");
+    assert!(list.contains("if (!rows.length) { return \"\"; }"), "no close, no list: {list}");
+    assert!(list.contains("rows.map(doneRowHtml).join(\"\")"), "every row: {list}");
+    let due = fn_body(&page, "function dueHtml(");
+    let at = due.find("doneListHtml(").expect("Due draws the done list");
+    assert!(at < due.find("FOOT_HTML").unwrap(), "under the open rows, above the foot: {due}");
+    assert!(fn_body(&page, "function draw(").contains("doneRows(ST)"), "draw reads the class's closes");
+}
+
 /// Review I1: "No scores" is said only of an S.grades entry, or of a source that is available and
 /// connected. A class with no entry while grades cannot be read draws nothing in the list, and on its
 /// page a blank Grade line over one line pointing to Settings > Sources ("Connect Blackboard to see

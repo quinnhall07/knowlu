@@ -5,7 +5,9 @@
                  entry shows its slug and an ink mark.
      Due         that class's open rows of S.list.rows (matched the engine's way, KnowluCourses.match), soonest first
                  (M7), each with the kit's check, its name (opens Details), its minutes and its due. The line: how many
-                 and the next one ("2 · next tonight 11:59 PM", "0").
+                 and the next one ("2 · next tonight 11:59 PM", "0"). Under them, the class's done list (F-19): the rows
+                 of S.closed_this_week whose course matches this class, in the engine's order, each a done mark in the
+                 class's colour, its title and when it closed; read-only (Undo is Tasks > Done's), nothing when none.
      Grade       the class's S.grades entry as text through KnowluFmt.grade ("95.2% A", "No scores"), when it was read,
                  and Hide; a press on the figure (or Breakdown) opens the breakdown in the right panel: every entry in
                  the engine's order, read-only, and a foot that says where the number came from, with Refresh.
@@ -220,8 +222,27 @@
       '<span class="cp-dmin">' + h(KnowluFmt.minutes((Number(r.hours) || 0) * 60)) + "</span>" +
       '<span class="cp-ddue">' + h(KnowluFmt.due(r.due)) + "</span></li>";
   }
-  function dueHtml(rows) {
-    return (rows.length ? '<ul class="cp-dl" aria-label="Due" data-rows>' + rows.map(dueRowHtml).join("") + "</ul>" : "") + FOOT_HTML;
+  /* that class's closes this week, as the engine sends them (closed tasks only, in the order of each latest close) */
+  function doneRows(st) {
+    var closed = st && Array.isArray(st.closed_this_week) ? st.closed_this_week : [];
+    return closed.filter(function (k) {
+      var entry = KnowluCourses.match(k.course);
+      return entry ? entry.slug === SLUG : (k.course != null && k.course === SLUG);
+    });
+  }
+  function doneRowHtml(k) {
+    var slot = KnowluCourses.slot(KnowluCourses.match(k.course));
+    return '<li class="cp-dr cp-dd' + (slot ? " " + h(slot) : "") + '">' +
+      KnowluKit.doneMarkHtml(k.course) +
+      '<span class="cp-dnm">' + h(k.title) + "</span>" +
+      '<span class="cp-ddue">' + h(KnowluFmt.done(k.when)) + "</span></li>";
+  }
+  function doneListHtml(rows) {
+    if (!rows.length) { return ""; }
+    return '<h3 class="cp-dh">Done this week</h3><ul class="cp-dl" aria-label="Done this week">' + rows.map(doneRowHtml).join("") + "</ul>";
+  }
+  function dueHtml(rows, done) {
+    return (rows.length ? '<ul class="cp-dl" aria-label="Due" data-rows>' + rows.map(dueRowHtml).join("") + "</ul>" : "") + doneListHtml(done) + FOOT_HTML;
   }
 
   /* ---- Meets ---- */
@@ -269,7 +290,7 @@
     drawHead();
     var rows = ST ? dueRows(ST) : [];
     $("cp-due-fig").textContent = ST ? dueFig(rows) : "";
-    $("cp-due").innerHTML = (ST ? dueHtml(rows) : "");
+    $("cp-due").innerHTML = (ST ? dueHtml(rows, doneRows(ST)) : "");
     drawGrade();
     drawMeets();
   }
