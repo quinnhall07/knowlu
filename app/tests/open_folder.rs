@@ -1,11 +1,11 @@
 //! Settings' *Open folder* (v0.4.2, F-24): `open_folder::open_vault_folder` opens the profile's own
 //! vault folder in the system file manager and nothing else. It takes no path from the page; the
 //! path is `ConsoleState::vault`. Every test here drives the testable core with a recording opener,
-//! or the real opener only on paths it must refuse, so no test ever opens a window on the desktop.
+//! or the real opener's guard on its own, so no test reaches `ShellExecuteW` or opens a window.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use knowlu::open_folder::{open_vault_folder_with, shell_open_folder};
+use knowlu::open_folder::{existing_folder, open_vault_folder_with};
 use knowlu::state::ConsoleState;
 
 fn scratch(name: &str) -> PathBuf {
@@ -52,8 +52,8 @@ fn a_vault_folder_that_is_gone_is_refused_and_nothing_is_opened() {
 #[test]
 fn a_vault_path_that_is_a_file_is_refused_and_nothing_is_opened() {
     let root = scratch("file");
-    let file = root.join("not-a-folder.cmd");
-    std::fs::write(&file, "echo no\n").unwrap();
+    let file = root.join("not-a-folder.txt");
+    std::fs::write(&file, "no\n").unwrap();
     let cs = ConsoleState::open(file.clone(), root.join("appdata"));
     let seen = RefCell::new(Vec::new());
     let env = open_vault_folder_with(&cs, recorder(&seen));
@@ -73,17 +73,39 @@ fn an_opener_failure_is_the_commands_error() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The real opener checks for itself, before `ShellExecuteW` is reached: a file or a missing path is
-/// an `Err` and nothing is launched. (It is never called here on a real folder: that would open a
-/// window on a live desktop.)
+/// The real opener's guard, on its own: a file or a missing path is an `Err`. The test calls the
+/// guard, never `shell_open_folder` itself, so no test can reach `ShellExecuteW` even if the guard
+/// were to regress; the source pin below holds the guard first in both opener bodies.
 #[test]
-fn the_system_opener_refuses_anything_but_an_existing_folder() {
+fn the_openers_guard_refuses_anything_but_an_existing_folder() {
     let root = scratch("system");
-    let file = root.join("not-a-folder.cmd");
-    std::fs::write(&file, "echo no\n").unwrap();
-    assert!(shell_open_folder(&file).is_err(), "a file must be refused before ShellExecuteW");
-    assert!(shell_open_folder(&root.join("missing")).is_err(), "a missing path must be refused before ShellExecuteW");
+    let file = root.join("not-a-folder.txt");
+    std::fs::write(&file, "no\n").unwrap();
+    assert!(existing_folder(&root).is_ok(), "an existing folder passes the guard");
+    assert!(existing_folder(&file).is_err(), "a file must be refused before ShellExecuteW");
+    assert!(existing_folder(&root.join("missing")).is_err(), "a missing path must be refused before ShellExecuteW");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A relative `--vault` (`state::resolve_vault` can return one) reaches the opener absolute, so
+/// `ShellExecuteW` never resolves it against some other current directory. The folder is relative to
+/// the package root, the integration tests' working directory, inside the workspace's ignored target/.
+#[test]
+fn a_relative_vault_reaches_the_opener_absolute() {
+    let rel = PathBuf::from(format!("../target/qo-open-folder-rel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&rel);
+    std::fs::create_dir_all(&rel).unwrap();
+    let appdata = scratch("rel");
+    let cs = ConsoleState::open(rel.clone(), appdata.join("appdata"));
+    let seen = RefCell::new(Vec::new());
+    let env = open_vault_folder_with(&cs, recorder(&seen));
+    let _ = std::fs::remove_dir_all(&rel);
+    let _ = std::fs::remove_dir_all(&appdata);
+    assert_eq!(env, serde_json::json!({ "ok": true, "error": null }));
+    let seen = seen.borrow();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].is_absolute(), "the opener is handed an absolute path: {}", seen[0].display());
+    assert_eq!(seen[0], std::path::absolute(&rel).unwrap());
 }
 
 /// Source pins: the folder opens through `ShellExecuteW`, never through `explorer.exe`, a child
@@ -94,6 +116,15 @@ fn the_module_opens_by_shell_execute_and_takes_no_path_from_the_page() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("open_folder.rs");
     let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     assert!(src.contains("ShellExecuteW("), "the folder opens through ShellExecuteW");
+    // Both opener bodies begin with the guard, and the guard comes before the shell call.
+    let guard = "existing_folder(dir)?;";
+    assert_eq!(src.matches(guard).count(), 2, "both shell_open_folder bodies start with {guard}");
+    assert!(src.find(guard).unwrap() < src.find("ShellExecuteW(").unwrap(), "{guard} must come before ShellExecuteW(");
+    for body_at in src.match_indices("pub fn shell_open_folder(").map(|(i, _)| i) {
+        let body = &src[body_at..];
+        let first = body[body.find('{').unwrap() + 1..].trim_start();
+        assert!(first.starts_with(guard), "a shell_open_folder body must start with {guard}");
+    }
     for banned in ["\"explorer.exe\"", "Command::new", "\"cmd", "account::"] {
         assert!(!src.contains(banned), "open_folder.rs must not use {banned}");
     }

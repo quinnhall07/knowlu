@@ -39,34 +39,54 @@ pub fn open_vault_folder_with(cs: &ConsoleState, opener: impl FnOnce(&Path) -> R
     }
 }
 
+/// The opener's guard: `Ok` only for an existing folder. Both `shell_open_folder` bodies begin with
+/// it, so `ShellExecuteW`'s `"open"` verb, which would *run* a file, is never handed one; tests call it
+/// on its own and never reach the shell call.
+pub fn existing_folder(dir: &Path) -> Result<(), String> {
+    if dir.is_dir() { Ok(()) } else { Err(FOLDER_MISSING.to_string()) }
+}
+
 /// Opens `dir` in the system file manager by `ShellExecuteW`'s `"open"` verb. Refuses anything that
 /// is not an existing folder before the call, so this function on its own can open nothing else.
 /// Success is a return value above 32, as the Win32 documentation defines it.
+///
+/// The call is made on a thread of its own with COM initialised as a single-threaded apartment
+/// (`COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE`), as the `ShellExecuteW` documentation asks,
+/// because the shell may hand the folder to a COM extension (a cloud-sync folder, say) that needs an
+/// STA; the async command's worker thread may already be in the multithreaded apartment.
 #[cfg(windows)]
 pub fn shell_open_folder(dir: &Path) -> Result<(), String> {
-    if !dir.is_dir() {
-        return Err(FOLDER_MISSING.to_string());
-    }
+    existing_folder(dir)?;
     use std::os::windows::ffi::OsStrExt;
     use windows::core::{w, PCWSTR};
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
-    // SAFETY: `wide` is a null-terminated UTF-16 path kept alive across the call by this binding;
-    // `w!("open")` is a static null-terminated literal; the parameters and the working directory are
-    // `None`, which the "open" verb on a folder does not read.
-    let result = unsafe { ShellExecuteW(None, w!("open"), PCWSTR(wide.as_ptr()), None, None, SW_SHOWNORMAL) };
-    let code = result.0 as isize;
+    let code = std::thread::spawn(move || {
+        // SAFETY: a fresh thread, so this is its first COM call; it is balanced by `CoUninitialize`
+        // below only when it succeeded, as the COM rules require.
+        let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+        // SAFETY: `wide` is a null-terminated UTF-16 path owned by this closure and alive across the
+        // call; `w!("open")` is a static null-terminated literal; the parameters and the working
+        // directory are `None`, which the "open" verb on a folder does not read.
+        let result = unsafe { ShellExecuteW(None, w!("open"), PCWSTR(wide.as_ptr()), None, None, SW_SHOWNORMAL) };
+        if init.is_ok() {
+            // SAFETY: pairs the successful `CoInitializeEx` above, on the same thread.
+            unsafe { CoUninitialize() };
+        }
+        result.0 as isize
+    })
+    .join()
+    .map_err(|_| "Windows could not open the folder.".to_string())?;
     if code > 32 { Ok(()) } else { Err(format!("Windows could not open the folder (code {code}).")) }
 }
 
 /// Knowlu is Windows-only; elsewhere the opener refuses rather than guess at a file manager.
 #[cfg(not(windows))]
 pub fn shell_open_folder(dir: &Path) -> Result<(), String> {
-    if !dir.is_dir() {
-        return Err(FOLDER_MISSING.to_string());
-    }
+    existing_folder(dir)?;
     Err("opening a folder is only supported on Windows".to_string())
 }
 
