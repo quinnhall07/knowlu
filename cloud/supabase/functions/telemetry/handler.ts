@@ -14,7 +14,7 @@
  * SPAN 101" is somebody's timetable.
  */
 import { requireUser, VerifyToken } from "../_shared/auth.ts";
-import { fail, json, methodNotAllowed, readJson } from "../_shared/http.ts";
+import { fail, json, methodNotAllowed, readJsonObject } from "../_shared/http.ts";
 import { EVENT_VERDICTS } from "../_shared/judge_validate.ts";
 
 /** `engine/src/uievents.rs`'s `ACTIONS`, in its order. `app/tests/telemetry.rs` pins the two lists
@@ -160,7 +160,7 @@ function dedupeBy<T>(rows: T[], key: (row: T) => string): T[] {
 export async function handle(req: Request, deps: Deps): Promise<Response> {
   if (req.method !== "POST") return methodNotAllowed(["POST"]);
   const user = await requireUser(req, deps.verify);
-  const body = await readJson<{ events?: unknown; corrections?: unknown }>(req);
+  const body = await readJsonObject<{ events?: unknown; corrections?: unknown }>(req);
   if (body.events !== undefined && !Array.isArray(body.events)) {
     throw fail(400, "events must be an array");
   }

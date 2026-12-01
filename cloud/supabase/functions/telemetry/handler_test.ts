@@ -264,6 +264,23 @@ Deno.test("corrections must be an array when present", async () => {
   assertEquals(res.status, 400);
 });
 
+// v0.4.2 (found on staging 2026-12-01): a JSON `null` body read `body.events` off null and answered
+// 500. Any body that is not a JSON object is a bad request, refused before anything is saved.
+Deno.test("a body that is not a JSON object is 400, not 500, and saves nothing", async () => {
+  for (const body of [null, [], "text", 5, true]) {
+    let saves = 0;
+    const res = await handle(req(body), {
+      ...base,
+      saveEvents: () => (saves++, Promise.resolve()),
+      saveCorrections: () => (saves++, Promise.resolve()),
+    }).catch((e) => e as Response);
+    assert(res instanceof Response, `${JSON.stringify(body)}: ${res}`);
+    assertEquals(res.status, 400, JSON.stringify(body));
+    assertEquals(await res.json(), { error: "body must be a JSON object" }, JSON.stringify(body));
+    assertEquals(saves, 0, JSON.stringify(body));
+  }
+});
+
 // Fix round 1, item 4: `ms` must be a sane, non-negative duration — at most one day.
 Deno.test("ms outside a sane range is refused", async () => {
   const res = await handle(

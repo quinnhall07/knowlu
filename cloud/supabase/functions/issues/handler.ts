@@ -1,5 +1,5 @@
 import { requireUser, VerifyToken } from "../_shared/auth.ts";
-import { fail, json, methodNotAllowed, readJson } from "../_shared/http.ts";
+import { fail, json, methodNotAllowed, readJsonObject } from "../_shared/http.ts";
 import { scrub, scrubJson } from "../_shared/scrub.ts";
 
 const MAX_BODY = 8192;
@@ -31,7 +31,7 @@ function checkPayload(v: unknown): Record<string, unknown> {
 export async function handle(req: Request, deps: Deps): Promise<Response> {
   if (req.method !== "POST") return methodNotAllowed(["POST"]);
   const user = await requireUser(req, deps.verify);
-  const b = await readJson<{
+  const b = await readJsonObject<{
     body?: string;
     payload?: unknown;
     app_version?: unknown;

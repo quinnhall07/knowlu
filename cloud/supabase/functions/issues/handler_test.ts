@@ -88,6 +88,22 @@ Deno.test("a payload that is not an object is refused", async () => {
   assertEquals(res.status, 400);
 });
 
+// v0.4.2 (found on staging 2026-12-01): a JSON `null` body read `b.body` off null and answered 500.
+// Any body that is not a JSON object is a bad request, refused before anything is saved.
+Deno.test("a body that is not a JSON object is 400, not 500, and saves nothing", async () => {
+  for (const body of [null, [], "the run list says amber", 5, true]) {
+    let saves = 0;
+    const res = await handle(post(body), {
+      ...base,
+      save: () => (saves++, Promise.resolve("id-1")),
+    }).catch((e) => e as Response);
+    assert(res instanceof Response, `${JSON.stringify(body)}: ${res}`);
+    assertEquals(res.status, 400, JSON.stringify(body));
+    assertEquals(await res.json(), { error: "body must be a JSON object" }, JSON.stringify(body));
+    assertEquals(saves, 0, JSON.stringify(body));
+  }
+});
+
 // Fix round 1, item 7: the pins.
 Deno.test("GET is 405 with an exact allow header", async () => {
   const res = await handle(
