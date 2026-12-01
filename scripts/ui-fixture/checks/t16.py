@@ -6,7 +6,7 @@
 The state envelopes are derived from base-courses-{today,all}.json (which make_base_courses.py builds from the
 engine), copied unchanged: Settings reads no state of its own. The other answers are the app's commands, staged as
 each command answers (app/src: account_status, get_settings, settings_context, grades_status, mail_status,
-delete_my_data) and as the engine's profile read answers (engine/src/profile.rs's Profile): invented values only, no
+delete_my_data, open_vault_folder) and as the engine's profile read answers (engine/src/profile.rs's Profile): invented values only, no
 name, no real path, no account.
 
   t16-settings   a signed-in member: a mailbox connected, a saved sign-in still to delete, interests editable
@@ -18,8 +18,9 @@ error; the mount reads get_settings, settings_context, account_status, grades_st
 google_status exactly once (the Sources section, T17, on Settings mount; the frame itself never); every T16 section is drawn, in order; Membership names
 the entitlement and no price, and never a renewal (review I2); an account with no subscription reads No
 subscription, never Active, and has no Manage subscription (review I1); the rows show the staged answers. Then, at 1280x800 light and 820x600 dark larger:
-Appearance's three preferences take at once; Hide grades saves through set_settings; preferences save with expected,
-then Undo; Delete my data's two steps and the forwarding sentence; #settings/data shows Data and privacy. Shots go to
+Appearance's three preferences take at once; Hide grades saves through set_settings; Open folder (v0.4.2 F-24) calls
+open_vault_folder with no argument, says a refusal in the Vault row's note and nothing on success; preferences save
+with expected, then Undo; Delete my data's two steps and the forwarding sentence; #settings/data shows Data and privacy. Shots go to
 target/ui-shots/t16-*.png (never committed). Exit 1 on any failure.
 """
 import argparse
@@ -82,12 +83,14 @@ MAIL_ONE = {"ok": True, "error": None, "keep_session": True, "profile_delete_pen
 MAIL_NONE = {"ok": True, "error": None, "keep_session": True, "profile_delete_pending": False, "mailboxes": []}
 ACCOUNT_NONE = dict(ACCOUNT_MEMBER, status="none", plan=None, current_period_end=None)
 DELETE_REFUSED = {"ok": False, "error": "Knowlu could not reach its service, so nothing was deleted."}
+OPEN_OK = {"ok": True, "error": None}
+OPEN_MISSING = {"ok": False, "error": "Knowlu can't find this profile's folder. It may have been moved, renamed or deleted."}
 
 SETS = {
     "t16-settings": {"account_status": ACCOUNT_MEMBER, "get_settings": SETTINGS, "settings_context": CONTEXT, "grades_status": GRADES,
-                     "profile": PROFILE, "mail_status": MAIL_ONE, "delete_my_data": DELETE_REFUSED},
+                     "profile": PROFILE, "mail_status": MAIL_ONE, "delete_my_data": DELETE_REFUSED, "open_vault_folder": OPEN_MISSING},
     "t16-local": {"account_status": ACCOUNT_LOCAL, "get_settings": SETTINGS_BARE, "settings_context": CONTEXT,
-                  "profile": PROFILE_LOCKED, "mail_status": MAIL_NONE},
+                  "profile": PROFILE_LOCKED, "mail_status": MAIL_NONE, "open_vault_folder": OPEN_OK},
     "t16-none": {"account_status": ACCOUNT_NONE, "get_settings": SETTINGS, "settings_context": CONTEXT, "grades_status": GRADES,
                  "profile": PROFILE, "mail_status": MAIL_NONE},
 }
@@ -238,6 +241,22 @@ def common(page, need, answers):
     need(page.input_value("#set-int-strong") == "\n".join(prefs["strong"]), "the interests lists")
 
 
+def open_folder(page, need, said):
+    """Press Open folder: one open_vault_folder call with no argument; the Vault row's note says `said` (a refusal, in
+    the error style) or nothing (a success: the folder's window is the answer, never a toast)."""
+    shown_before = len(page.evaluate("() => Array.from(document.querySelectorAll('#toasts .toast'))"))
+    need(shown(page, "#set-vault-open") and text_of(page, "#set-vault-open") == "Open folder", "Open folder in the Vault row")
+    page.click("#set-vault-open")
+    page.wait_for_timeout(150)
+    sent = [c["args"] for c in calls(page, "open_vault_folder")]
+    need(sent == [{}], "Open folder calls open_vault_folder once, with no argument: %s" % sent)
+    note = text_of(page, "#set-vault-note") or ""
+    bad = page.evaluate("() => document.getElementById('set-vault-note').classList.contains('st-bad')")
+    need(note == said and bad == bool(said), "the Vault row's note: %r (error style %s)" % (note, bad))
+    toasts = len(page.evaluate("() => Array.from(document.querySelectorAll('#toasts .toast'))"))
+    need(toasts == shown_before, "Open folder raises no toast")
+
+
 def check_settings(page, full, need):
     a = answers_of("t16-settings")
     common(page, need, a)
@@ -271,6 +290,8 @@ def check_settings(page, full, need):
     r = page.evaluate(root)
     need((r["text"] == "larger") == (flip == "larger") and r["keep"][2] == flip, "Text size takes at once: %s" % r)
     page.check('input[name="st-text"][value="%s"]' % ("larger" if was["text"] == "larger" else "default"))
+    # Open folder: open_vault_folder with no argument; the refusal is the command's sentence, in the row's note.
+    open_folder(page, need, a["open_vault_folder"]["error"])
     # Hide grades: set_settings {grades_hidden: true}.
     page.click("#set-grades-hide-in")
     page.wait_for_timeout(150)
@@ -318,6 +339,7 @@ def check_local(page, full, need):
     need((text_of(page, "#set-bdir") or "") == "Not set", "no backup folder")
     if not full:
         return
+    open_folder(page, need, "")
     page.click("#set-delete-1")
     need(SENTENCE not in (text_of(page, "#set-delete-note") or ""), "no forwarding sentence with no mailbox")
 

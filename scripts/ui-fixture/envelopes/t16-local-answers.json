@@ -27,6 +27,10 @@
   "ok": true,
   "profile_delete_pending": false
  },
+ "open_vault_folder": {
+  "error": null,
+  "ok": true
+ },
  "profile": {
   "error": null,
   "ok": true,

@@ -52,6 +52,10 @@
   "ok": true,
   "profile_delete_pending": true
  },
+ "open_vault_folder": {
+  "error": "Knowlu can't find this profile's folder. It may have been moved, renamed or deleted.",
+  "ok": false
+ },
  "profile": {
   "error": null,
   "ok": true,
