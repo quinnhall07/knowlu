@@ -4,6 +4,11 @@ Planner, 2026-11-17. **Size: Contract** (the privacy page, money, and `app/src/a
 Status: revision 3, the final text pass, answering review r2 (`docs/reports/2026-11-17-legal-pages-review-r2.md`)
 on top of r1. There is no further review round. Not legal advice; section 8 is what a lawyer checks.
 
+*Marker 2026-11-30:* this note places the billing lane, and the terms that describe it, in v0.5.0 (D1, §5).
+Quinn's ruling of 2026-11-19 moved pricing to v0.4.1 (`docs/specs/2026-11-19-v041-pricing-design.md`,
+*Authority*). For billing and those terms, read v0.4.1 where this note says v0.5.0; its other v0.5.0 items
+are unchanged.
+
 ### What changed in the final pass (r3)
 
 Each of review r2's decisions is written in as a provisional default. Quinn's further answers of
