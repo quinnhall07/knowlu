@@ -337,13 +337,40 @@ fn delete_stays_free_while_owed() {
     assert!(!js.contains("data-start"), "the frame draws no start control: those are the sources' and Status's (T17, T19)");
 }
 
+/// v0.4.2 F-24: the Vault row's *Open folder* sits beside the path, with Copy, and calls `open_vault_folder` with no
+/// argument (the command opens the folder the console was launched on; the page never sends a path). A refusal is the
+/// command's own sentence, said in the row's note in the error style (`st-bad`), never a toast; a press clears the
+/// last one first, and a success says nothing (the folder's window is the answer).
+#[test]
+fn the_vault_row_opens_its_folder_and_says_a_refusal_in_the_row() {
+    let js = js();
+    let html = fn_body(&js, "function computerHtml(");
+    let at = html.find("id=\"set-vault\"").expect("the Vault row");
+    let row = &html[at..at + html[at..].find("</li>").expect("the Vault row ends")];
+    assert!(row.contains("<button class=\"obtn\" type=\"button\" id=\"set-vault-open\">Open folder</button>"), "Open folder is a quiet button in the Vault row: {row}");
+    assert!(row.contains("<p class=\"st-hint\" id=\"set-vault-note\" role=\"status\"></p>"), "the row has its own note, like Profile name's: {row}");
+    let open = row.find("id=\"set-vault-open\"").unwrap();
+    let path = row.find("id=\"set-vault-path\"").unwrap();
+    let copy = row.find("id=\"set-vault-copy\"").unwrap();
+    assert!(path < open && open < copy, "beside the path, before Copy: {row}");
+    let click = fn_body(&js, "function onClick(");
+    let at = click.find("closest(\"#set-vault-open\")").expect("onClick handles #set-vault-open");
+    let arm = &click[at..at + click[at..].find("return;\n").expect("the arm ends")];
+    assert!(arm.contains("KnowluData.call(\"open_vault_folder\", {})"), "the command, with no argument: {arm}");
+    assert!(arm.contains("say(byId(\"set-vault-note\"), \"\")"), "a press clears the last refusal: {arm}");
+    assert!(arm.contains("say(byId(\"set-vault-note\"), KnowluKit.refusal(r), true)"), "a refusal is said in the row, in the error style: {arm}");
+    assert!(arm.contains("!r || !r.ok"), "only a refusal is said: {arm}");
+    assert!(!arm.contains("KnowluKit.toast("), "the row says it, not a toast: {arm}");
+    assert!(!arm.contains("CONTEXT") && !arm.contains("vault:") && !arm.contains("path"), "the page sends no path: {arm}");
+}
+
 /// The `set-*` half of `every_control_this_task_added_is_in_the_markup_and_named_by_the_page` (plan §7): each control is
 /// in the markup and named by the code that binds it, and no id is drawn twice.
 #[test]
 fn every_settings_control_is_in_the_markup_and_named_by_the_page() {
     let raw = read(JS);
     let js = strip_comments(&raw);
-    for id in ["set-account-state", "set-portal", "set-delete-1", "set-delete-2", "set-delete-note", "set-name-save", "set-vault-copy", "set-switch", "set-bdir-pick", "set-backup-now", "set-autostart-in", "set-diag-copy", "set-prefs-cancel", "set-int-cancel"] {
+    for id in ["set-account-state", "set-portal", "set-delete-1", "set-delete-2", "set-delete-note", "set-name-save", "set-vault-copy", "set-vault-open", "set-vault-note", "set-switch", "set-bdir-pick", "set-backup-now", "set-autostart-in", "set-diag-copy", "set-prefs-cancel", "set-int-cancel"] {
         assert!(js.contains(&format!("id=\"{id}\"")), "the markup has #{id}");
         let named = js.matches(&format!("byId(\"{id}\")")).count() + js.matches(&format!("closest(\"#{id}\")")).count();
         assert!(named >= 1, "the code names #{id} (byId or closest)");

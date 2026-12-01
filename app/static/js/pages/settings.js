@@ -116,8 +116,8 @@
     return '<section class="st-sec" data-section="computer" aria-labelledby="st-h-computer"><h2 class="st-h" id="st-h-computer" tabindex="-1">This computer</h2><ul class="st-rows">' +
       '<li class="st-row" id="set-name"><div class="st-l"><label class="st-n" for="set-name-in">Profile name</label><p class="st-hint" id="set-name-note" role="status"></p></div>' +
       '<div class="st-c st-wide"><input class="field" type="text" id="set-name-in" autocomplete="off"><button class="tbtn" type="button" id="set-name-save">Save</button></div></li>' +
-      '<li class="st-row" id="set-vault"><div class="st-l"><p class="st-n">Vault</p><p class="st-hint st-path" id="set-vault-path"></p></div>' +
-      '<div class="st-c"><button class="obtn" type="button" id="set-vault-copy">Copy</button><button class="obtn" type="button" id="set-switch">Switch profile…</button></div></li>' +
+      '<li class="st-row" id="set-vault"><div class="st-l"><p class="st-n">Vault</p><p class="st-hint st-path" id="set-vault-path"></p><p class="st-hint" id="set-vault-note" role="status"></p></div>' +
+      '<div class="st-c"><button class="obtn" type="button" id="set-vault-open">Open folder</button><button class="obtn" type="button" id="set-vault-copy">Copy</button><button class="obtn" type="button" id="set-switch">Switch profile…</button></div></li>' +
       '<li class="st-row" id="set-backup"><div class="st-l"><p class="st-n">Backup folder</p><p class="st-hint st-path" id="set-bdir"></p></div>' +
       '<div class="st-c"><button class="obtn" type="button" id="set-bdir-pick">Choose…</button><button class="obtn" type="button" id="set-backup-now">Back up now</button></div></li>' +
       '<li class="st-row" id="set-autostart"><div class="st-l"><p class="st-n" id="set-autostart-l">Start with Windows</p></div>' +
@@ -467,6 +467,14 @@
     if (t.closest("#set-name-save")) {
       KnowluData.call("set_profile_name", { name: byId("set-name-in").value }).then(function (r) {
         say(byId("set-name-note"), r && r.ok ? "Saved" : KnowluKit.refusal(r), !(r && r.ok));
+      });
+      return;
+    }
+    /* the command opens the folder this console was launched on: the page sends no path; a success says nothing */
+    if (t.closest("#set-vault-open")) {
+      say(byId("set-vault-note"), "");
+      KnowluData.call("open_vault_folder", {}).then(function (r) {
+        if (!r || !r.ok) { say(byId("set-vault-note"), KnowluKit.refusal(r), true); }
       });
       return;
     }
