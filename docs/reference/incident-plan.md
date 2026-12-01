@@ -63,8 +63,7 @@ reread at the end of each day.
 One written record per incident, started in the first hour and kept private, never in the public
 repository: the reporter, the time reported, the time determined, the systems and data reached, the
 students affected by state, every action with its time, each notice sent (to whom, when, from which
-address) and the lessons. A closed record is kept for at least as long as the longest clock above and
-until the lawyer list item says otherwise. The storage place is [the business mailbox, Quinn's to
+address) and the lessons. How long a closed record is kept is not decided here. The storage place is [the business mailbox, Quinn's to
 name] and its shared drive, once they exist. Until then, the record is a file outside the repository,
 named by date.
 
@@ -74,27 +73,22 @@ No secret, token, password or student content goes into the record; it names the
 
 - **Students affected:** by email to the address on the account, from [the business mailbox, Quinn's
   to name], with what happened, what was in it and what to do about it, and the address a person
-  reads for replies. A student with no usable address is told on the page or in the app.
+  reads for replies.
 - **Attorneys general:** where a law asks (see the clocks), in the form that state asks for.
   **[unverified]** beyond Alabama.
 - **Reporters of a way in:** answered by a person at security@, whether or not it was an incident.
-- Services we use are asked to preserve their logs; which ones is read from the privacy page's list of
-  companies.
 
 ## The three addresses and the mail rule
 
 `support@`, `security@` and `hello@` (privacy page) move to one business mailbox, [the business mailbox,
 Quinn's to name]. All three stay in use as published; they become aliases of it. Until the mailbox
-exists, the current forwarding stays, and the pilot's first student waits for it (roadmap section 7:
-a business mailbox before the first pilot student).
+exists, the current forwarding stays, and the pilot's first student waits for it (the roadmap's owed list: a
+business mailbox before the first pilot student).
 
 **Rule for keeping mail.** The person who answers support@ and hello@ owns it:
 
 1. deletes a waitlist address once its invite is sent, or its owner asks to come off the list;
 2. uses waitlist addresses for nothing but the invite;
-3. deletes a student's mail when they ask, as the privacy page promises.
-
-The retention periods for other mail are those the privacy page states; this page adds none.
 
 ## Owed by Quinn
 
