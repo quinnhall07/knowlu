@@ -425,7 +425,21 @@ fact. The settings panel is an **overlay** over a running console, and nothing i
 
 - **Answers:** what got finished, and did I do it or did the system?
 - **Computed by:** `surface::closed_this_week → state.closed_this_week`, from the journal —
-  `progress → 100`, `status → done|archived`, or `op: delete`, last 7 days.
+  `progress → 100`, `status → done|archived`, or `op: delete`, last 7 days. One row per note, in
+  the order of each note's latest close.
+- **Tasks only** (v0.4.2, S-02/H-13/F-19): a closing record's path is followed through any later
+  `move` or `delete` of a listed note, and the note is read where it lives now. It is listed only
+  when it sits under `tasks/` or `archive/`, is a task by `ids::kind_for` (never an approval card, a
+  commitment, an issue, info, a grade or a course) and reads as a `Task`; a note that cannot be read
+  there is not listed.
+- **Re-opened tasks drop out:** a later `status → active` record takes the row off until the note
+  closes again (then it is listed at that later close), and so does a `tasks/` note that reads
+  `status: active` now, set back by hand. Nothing in `archive/` counts as open.
+- **Row shape:** `id` (the closing record's, or `null`), `title` (the note's own, as an open row
+  carries it: the file stem when it has none), `course` (the note's `course:`; the key is left out
+  when the note has none or it is blank, so a class page can filter its own done list), `mark`,
+  `when` (the latest close, vault-local `YYYY-MM-DD HH:MM`), `path` (where the note was when it
+  first closed this week) and `undo`.
 - **Marks:** `me` (actor `quinn`) · `agent` (actor `agent:*`) · `lapsed` (note carries
   `status: lapsed`).
 - **`undo`** (lane O1): true on a row whose latest close is `agent:knowlu.completion`'s `status: done`
