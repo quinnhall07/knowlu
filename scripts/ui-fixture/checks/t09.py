@@ -16,7 +16,8 @@ there is not the due order), runs `knowlu-engine surface` with the oracle's pins
 For every size x theme x text size: no console or page error, no horizontal scroll, only #center scrolls; the sidebar
 steps aside; the queue from the chosen id is Home's order (Do today, then Recommended), walked to the end with Done and
 Start next, each Done the kit's set_fields {progress: 100, status: "done"}; the beat shows what is left, the finished
-one and the next, with Start next in the next class's colour; Undo puts the assignment back; Hide time hides the clock
+one and the next, with Start next in the next class's colour; after Start next the address is #lockin/<the id now
+shown>, replaced in place with no remount and no new history entry (S-03); Undo puts the assignment back; Hide time hides the clock
 and keeps its place; the closing page lists what was done with Home; End goes Home; nothing is written to storage.
 After each step the new primary control holds the focus (review M2). The break is driven by moving the page's clock
 (review M5). Playwright's page.clock conflicts with the harness's frozen Date: installed before load, the harness's
@@ -117,7 +118,11 @@ PROBE = """() => {
     home: !!document.querySelector('#center .lk-home[href="#home"]'),
     end: !!document.querySelector('#center a[href="#home"].lk-end'),
     storage: Object.keys(localStorage).sort(),
-    sets: window.__fixture.calls.filter(c => c.cmd === 'set_fields').map(c => c.args)
+    sets: window.__fixture.calls.filter(c => c.cmd === 'set_fields').map(c => c.args),
+    hash: location.hash,
+    sameRoot: !!lk && lk === window.__lkRoot,
+    hist: history.length,
+    histBefore: window.__lkHist
   };
 }"""
 
@@ -234,12 +239,18 @@ def walk(page, env, fails, size, theme, text, deep):
             if i == 0:
                 page.wait_for_timeout(450)  # the beat's arrival (opacity, --med) has settled
                 shots.append(shot(page, "beat", size, theme, text))
+            page.evaluate("() => { window.__lkRoot = document.querySelector('#center .lk'); window.__lkHist = history.length; }")
             page.click("#center [data-lk-next]")
             page.wait_for_selector("#center .lk[data-mode='focus']", timeout=3000)
             focus_is(page, "#center .lk-acts [data-lk-done]", fails, "after Start next")
             q = page.evaluate(PROBE)
             if q["id"] != nxt["id"]:
                 fails.append("Start next opened %s, want %s" % (q["id"], nxt["id"]))
+            # S-03: the address names the assignment now shown, replaced in place: no remount, no new history entry
+            if q["hash"] != "#lockin/" + nxt["id"]:
+                fails.append("after Start next the address is %r, want #lockin/%s" % (q["hash"], nxt["id"]))
+            if not q["sameRoot"] or q["hist"] != q["histBefore"]:
+                fails.append("Start next remounted the page (same root %s) or added a history entry (%s -> %s)" % (q["sameRoot"], q["histBefore"], q["hist"]))
             if q["place"] != "%d of %d today" % (i + 2, len(want)):
                 fails.append("the place reads %r" % q["place"])
         else:

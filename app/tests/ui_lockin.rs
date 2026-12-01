@@ -68,6 +68,20 @@ fn lockin_done_is_check() {
     assert!(unmount.contains("clearInterval(TIMER)"), "the clock stops with the page: {unmount}");
 }
 
+/// S-03 (v0.4.2, H-14): after Start next the address names the assignment now shown, so a reload or a copied address
+/// opens on it, not on the one just finished. It is replaced in place with `history.replaceState`: a hash change would
+/// reach the router's hashchange and remount the page, losing the queue, the clock and the beat's Undo.
+#[test]
+fn start_next_puts_the_shown_assignment_in_the_address() {
+    let js = lockin_js();
+    let next = fn_body(&js, "function next(");
+    let mode = next.find("MODE = \"focus\"").expect("Start next moves to the next assignment");
+    let addr = next.find("history.replaceState(null, \"\", \"#lockin/\" + encodeURIComponent(QUEUE[POS].id));").expect("the address names the assignment now shown");
+    assert!(mode < addr, "the address follows the move: {next}");
+    assert!(!js.contains("location.hash =") && !js.contains("location.hash="), "Lock in never sets location.hash: a hash change remounts the page");
+    assert!(!js.contains("pushState"), "the address is replaced, never pushed: Back leaves Lock in");
+}
+
 /// DESIGN.md "Lock in", A8, D6: the page hides the sidebar on its own route and scales by one unit
 /// held between .7 and 1.25; a finished assignment's mark fills with its class colour, never gray;
 /// the soft field and the filled controls come from the slot table (`--soft`, `--do-bg`, `--nx-bg`).

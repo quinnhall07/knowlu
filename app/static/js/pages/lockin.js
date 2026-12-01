@@ -8,7 +8,8 @@
                  Undo is the one Undo, so the kit shows no Done toast), from Done or the ring;
                  a refused check stays on the assignment. Then the beat: what is left, the finished one (checked, with
                  Undo, the kit's uncheck), the next one, and Start next in the next class's colour. It waits for Start
-                 next. With nothing left, the closing page: what was done, the time focused, Home.
+                 next, which puts the new assignment's id in the address (#lockin/<id>, by history.replaceState, so
+                 the page is not remounted). With nothing left, the closing page: what was done, the time focused, Home.
      The clock   25 minutes of focus, then "Break ready" and Break now; a 5-minute break with Skip break; Hide time
                  hides the figure and keeps its place. The clock, the break, the beat and the closing page are the
                  page's own: nothing is stored, nothing is sent but the check.
@@ -261,6 +262,8 @@
   function next() {
     if (MODE !== "beat") { return; }
     MODE = "focus";
+    /* the address names what shows now, replaced in place: a hash change would remount the page (S-03) */
+    history.replaceState(null, "", "#lockin/" + encodeURIComponent(QUEUE[POS].id));
     say(QUEUE[POS].title);
     draw();
     focusOn(".lk-acts [data-lk-done]");
