@@ -99,7 +99,7 @@ subject = "Your Knowlu sign-in code"
 content_path = "./supabase/templates/magic_link.html"
 
 # `verify_jwt = false` on every function, and it is not laxity. Each handler verifies the bearer
-# token itself and answers 401 or 402 in OUR shape — the shape `_shared/entitlement.ts` promises C2
+# token itself and answers 401, 402 or 503 in OUR shape — the shape `_shared/entitlement.ts` promises C2
 # and the app's `account.rs` parses. Supabase's gateway rejection is a different body with a
 # different status, so leaving the gate to it would make the contract untestable. `stripe-webhook`
 # has no JWT at all: it is authenticated by its signature.

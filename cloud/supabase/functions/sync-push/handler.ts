@@ -13,7 +13,8 @@ import {
  * `POST /sync-push`'s refusals, by status, so a status is never read as a guess:
  * - **400** a malformed row, an unknown field, a bad path, a hash that is not its body's, or a push
  *   that is not a JSON object.
- * - **401 / 402** the gate — no session, or no active entitlement. Thrown, never returned.
+ * - **401 / 402 / 503** the gate — no session, no active entitlement, or the auth service could not
+ *   check the session. Thrown, never returned.
  * - **403** the account's ceiling: this push, added to what the account already holds, is over
  *   `sync_limits.ceiling`. Not a transport failure and not something a retry fixes.
  * - **405** the wrong method.

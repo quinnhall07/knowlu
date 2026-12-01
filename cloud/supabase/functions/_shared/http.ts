@@ -4,7 +4,7 @@
  * `deno test` run this whole codebase with `--allow-read` and nothing else.
  *
  * Failures are thrown as `Response` objects rather than as errors with codes. That is the contract
- * `_shared/entitlement.ts` promises C2 (`throws a Response`, 401 or 402), and it means a handler's
+ * `_shared/entitlement.ts` promises C2 (`throws a Response`, 401, 402 or 503), and it means a handler's
  * happy path reads straight down with no error plumbing in it.
  */
 

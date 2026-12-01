@@ -113,17 +113,58 @@ function authUnavailable(why: string): Response {
 }
 
 /**
+ * The auth error codes that mean "this token is not valid", on a 401 or 403 from `/auth/v1/user`:
+ * `no_authorization` (401, no usable bearer), `bad_jwt` (the signature does not verify or the token
+ * has expired), `user_not_found`, `session_not_found` (signed out or revoked), `session_expired` and
+ * `user_banned`. A 400 is signed out only with `bad_jwt` (a signed token whose `sub` is not a UUID).
+ */
+const SIGNED_OUT_CODES = new Set([
+  "no_authorization",
+  "bad_jwt",
+  "user_not_found",
+  "session_not_found",
+  "session_expired",
+  "user_banned",
+]);
+
+/**
+ * The auth server's error code on a refusal, or `null` when it carries none. Every GoTrue error
+ * names one: the `x-sb-error-code` header, `error_code` in the older body shape
+ * (`{code:403,error_code,msg}`), or a string `code` in the 2024-01-01 shape (`{code,message}`). The
+ * API gateway's and a WAF's refusals carry none. Reads the body under the caller's timer.
+ */
+async function authErrorCode(res: Response): Promise<string | null> {
+  const header = res.headers.get("x-sb-error-code");
+  if (header) {
+    await res.body?.cancel().catch(() => {});
+    return header;
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(await res.text());
+  } catch {
+    return null;
+  }
+  if (typeof body !== "object" || body === null) return null;
+  const { error_code, code } = body as { error_code?: unknown; code?: unknown };
+  if (typeof error_code === "string") return error_code;
+  if (typeof code === "string") return code;
+  return null;
+}
+
+/**
  * GoTrue's `/auth/v1/user` with the caller's own token: this is what verifies a session.
  *
  * **Three answers (H-11).** The user, for a 2xx carrying one. `null`, meaning "this token is not
- * valid", for exactly the two statuses GoTrue uses for that: **401** (no usable bearer:
- * `no_authorization`, a token with no `sub`) and **403** (`bad_jwt`: the signature does not verify
- * or the token has expired; `user_not_found`; `session_not_found`: the session was signed out or
- * revoked). Everything else **throws a 503 `Response`** (`AUTH_UNAVAILABLE`): a 5xx, a 429, any
- * other status, a network error, no answer within `timeoutMs`, or a 2xx with no user in it. Those
- * say nothing about the token, and reading them as `null` would tell the desktop its session was
- * revoked when the auth service only stumbled. `requireUser` lets the throw pass, so every function
- * answers it as it answers its other thrown `Response`s.
+ * valid", only for a **401 or 403 whose auth error code is one of `SIGNED_OUT_CODES`**, or a **400
+ * `bad_jwt`**: the status alone is not enough, because the API gateway answers 401 with no code
+ * for a wrong, rotated or disabled service key, and a WAF can answer 403, and neither says anything
+ * about the student's token. Everything else **throws a 503 `Response`** (`AUTH_UNAVAILABLE`): a
+ * 401/403/400 without such a code, a 5xx, a 429, any other status, a network error, no answer
+ * within `timeoutMs`, or a 2xx with no user in it. Those say nothing about the token, and reading
+ * them as `null` would tell the desktop its session was revoked when the service only stumbled.
+ * `requireUser` lets the throw pass, so every function answers it as it answers its other thrown
+ * `Response`s.
  */
 export async function authGetUser(
   rest: Rest,
@@ -142,12 +183,17 @@ export async function authGetUser(
     } catch (e) {
       throw authUnavailable(ctl.signal.aborted ? "timed out" : e instanceof Error ? e.name : "unknown error");
     }
-    if (res.status === 401 || res.status === 403) {
-      await res.body?.cancel();
-      return null;
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
+      const code = await authErrorCode(res);
+      const signedOut = code !== null && SIGNED_OUT_CODES.has(code) &&
+        (res.status !== 400 || code === "bad_jwt");
+      if (signedOut) return null;
+      throw authUnavailable(
+        ctl.signal.aborted ? "timed out" : `HTTP ${res.status} without a signed-out auth error code`,
+      );
     }
     if (!res.ok) {
-      await res.body?.cancel();
+      await res.body?.cancel().catch(() => {});
       throw authUnavailable(`HTTP ${res.status}`);
     }
     let body: unknown;

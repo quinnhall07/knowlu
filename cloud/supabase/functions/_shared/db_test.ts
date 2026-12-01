@@ -48,11 +48,14 @@ Deno.test("a single short page makes exactly one request", async () => {
 
 // ---- H-11: `authGetUser` tells "this token is not valid" from "the auth service could not say" ----
 //
-// GoTrue's `GET /auth/v1/user` answers 401 for a missing or unusable bearer and 403 (`bad_jwt`,
-// `user_not_found`, `session_not_found`) for a token that does not verify, has expired, or names a
-// user or session that no longer exists. Those two, and only those, are "signed out". A 5xx, a 429,
-// a network error, a timeout or a 2xx with no user in it is the service failing, and the function
-// answers 503 so the desktop keeps its session and its cached entitlement.
+// GoTrue's `GET /auth/v1/user` answers 401 `no_authorization` for a missing bearer and 403 (`bad_jwt`,
+// `user_not_found`, `session_not_found`, `user_banned`) for a token that does not verify, has expired,
+// or names a user or session that no longer exists; 400 `bad_jwt` for a signed token whose `sub` is
+// not a UUID. Every one carries an auth error code (the `x-sb-error-code` header, or `error_code` /
+// a string `code` in the body). Only those statuses WITH one of those codes are "signed out": the
+// API gateway's own 401 (a wrong, rotated or disabled service key) and a WAF's 403 carry no code,
+// and are the service failing. So are a 5xx, a 429, a network error, a timeout or a 2xx with no
+// user in it; the function answers 503 so the desktop keeps its session and its cached entitlement.
 
 const TOKEN = "header.payload.signature-under-test";
 
@@ -119,13 +122,100 @@ Deno.test("a 401 from GoTrue is a token that is not valid: null, so requireUser 
   assertEquals(await authGetUser(rest, TOKEN), null);
 });
 
-Deno.test("a 403 from GoTrue (bad_jwt, user_not_found, session_not_found) is not valid either", async () => {
-  for (const code of ["bad_jwt", "user_not_found", "session_not_found"]) {
+Deno.test("a 403 from GoTrue (bad_jwt, user_not_found, session_not_found, ...) is not valid either", async () => {
+  for (const code of ["bad_jwt", "user_not_found", "session_not_found", "session_expired", "user_banned"]) {
     const rest = authRest(() =>
       Promise.resolve(Response.json({ code: 403, error_code: code, msg: "x" }, { status: 403 }))
     );
     assertEquals(await authGetUser(rest, TOKEN), null, code);
   }
+});
+
+Deno.test("GoTrue's 2024-01-01 body shape (a string code) reads as signed out too", async () => {
+  const rest = authRest(() =>
+    Promise.resolve(Response.json({ code: "session_not_found", message: "x" }, { status: 403 }))
+  );
+  assertEquals(await authGetUser(rest, TOKEN), null);
+});
+
+Deno.test("the x-sb-error-code header alone is enough, whatever the body", async () => {
+  const rest = authRest(() =>
+    Promise.resolve(new Response("not json", { status: 403, headers: { "x-sb-error-code": "bad_jwt" } }))
+  );
+  assertEquals(await authGetUser(rest, TOKEN), null);
+});
+
+Deno.test("a 400 bad_jwt (a signed token whose sub is not a UUID) is a token that is not valid", async () => {
+  const rest = authRest(() =>
+    Promise.resolve(Response.json({ code: 400, error_code: "bad_jwt", msg: "x" }, { status: 400 }))
+  );
+  assertEquals(await authGetUser(rest, TOKEN), null);
+});
+
+Deno.test("the gateway's 401 for a bad service key is an outage, never every student signed out", async () => {
+  const bodies = [
+    '{"message":"Invalid API key","hint":"Double check your Supabase `anon` or `service_role` API key."}',
+    '{"message":"Legacy API keys are disabled","hint":"x"}',
+    '{"message":"No API key found in request","hint":"x"}',
+  ];
+  for (const body of bodies) {
+    const rest = authRest(() => Promise.resolve(new Response(body, { status: 401 })));
+    const logged = await assertUnavailable(rest);
+    assert(logged.some((l) => l.includes("401")), "the status is logged");
+    assert(!logged.some((l) => l.includes("API key")), "no upstream body");
+  }
+});
+
+Deno.test("a 401 or 403 with no auth error code, or one that is not a sign-out code, is a 503", async () => {
+  const replies: [number, string][] = [
+    [403, "<html>blocked</html>"],
+    [403, "{}"],
+    [401, '{"code":401,"msg":"x"}'],
+    [403, '{"code":403,"error_code":"unexpected_failure","msg":"x"}'],
+    [401, '{"code":"over_request_rate_limit","message":"x"}'],
+    [400, '{"code":400,"error_code":"validation_failed","msg":"x"}'],
+    [403, '"bad_jwt"'],
+  ];
+  for (const [status, body] of replies) {
+    const rest = authRest(() => Promise.resolve(new Response(body, { status })));
+    await assertUnavailable(rest);
+  }
+});
+
+Deno.test("a sign-out reply whose body stalls past the limit is a 503 named as a timeout", async () => {
+  const rest: Rest = {
+    url: "https://example.invalid",
+    serviceKey: "test-service-key",
+    fetch: (_input: string | URL | Request, init?: RequestInit) =>
+      Promise.resolve(new Response(stallingBody(init?.signal), { status: 403 })),
+  };
+  const logged = await assertUnavailable(rest, 5);
+  assert(logged.some((l) => l.includes("timed out")), "a timeout is named as one");
+});
+
+/** A body that never sends a byte, and errors with an `AbortError` when `signal` aborts. */
+function stallingBody(signal?: AbortSignal | null): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      signal?.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")));
+    },
+  });
+}
+
+Deno.test("a 2xx whose body stalls past the limit is a 503 named as a timeout", async () => {
+  const rest: Rest = {
+    url: "https://example.invalid",
+    serviceKey: "test-service-key",
+    fetch: (_input: string | URL | Request, init?: RequestInit) =>
+      Promise.resolve(new Response(stallingBody(init?.signal), { status: 200 })),
+  };
+  const logged = await assertUnavailable(rest, 5);
+  assert(logged.some((l) => l.includes("timed out")), "a timeout is named as one");
+});
+
+Deno.test("an email that is present but not a string reads as email null", async () => {
+  const rest = authRest(() => Promise.resolve(Response.json({ id: "acc-1", email: 5 })));
+  assertEquals(await authGetUser(rest, TOKEN), { id: "acc-1", email: null });
 });
 
 Deno.test("a 5xx or a 429 from GoTrue is the service failing: 503, never a signed-out answer", async () => {
@@ -197,7 +287,9 @@ Deno.test("requireUser passes the 503 through unchanged, so every function answe
 });
 
 Deno.test("requireUser still answers 401 when GoTrue says the token is not valid", async () => {
-  const rest = authRest(() => Promise.resolve(new Response("{}", { status: 403 })));
+  const rest = authRest(() =>
+    Promise.resolve(Response.json({ code: 403, error_code: "bad_jwt", msg: "x" }, { status: 403 }))
+  );
   const req = new Request("http://127.0.0.1:1/", { headers: { authorization: `Bearer ${TOKEN}` } });
   try {
     await requireUser(req, (t) => authGetUser(rest, t));
