@@ -175,12 +175,12 @@ older under `docs/` is history or design authority from the previous repository 
 - **Evening additions on `main` (pushed with the rest):** the C1 plan amendments `39c7a52` and `234c28b`, the
   review report's execution rulings `823fb83`, this HANDOFF. `main` and `origin/main` agree.
 - **Cut day happened, then Quinn asked for a reset.** They quit the old Knowlu, disabled the cloud
-  routine, onboarded with the new build into `C:\Users\danie\Knowlu\Vault` (profile "Vault",
-  `profile_a95daa1d40`), pressed *Run now* — and the first slot exposed the onboarding gaps recorded
+  routine, onboarded with the new build into the default vault folder (profile "Vault"),
+  pressed *Run now* — and the first slot exposed the onboarding gaps recorded
   in spec §11a (R-OB-1…4): coursework skipped as unmapped, every task course-less, four past-due
   imports. **They asked to reset and re-onboard once C1's wizard carries those rulings.** The reset
   (move the vault, `profiles.json` and `profiles\` into `%LOCALAPPDATA%\knowlu-pre-cut-2026-09-09\attempt-1\`,
-  delete the two `knowlu/profile_a95daa1d40/*` credentials, remove the autostart entry, copy the
+  delete that profile's two `knowlu/<profile_id>/*` credentials, remove the autostart entry, copy the
   `19a1a8d` build over `%LOCALAPPDATA%\Programs\Knowlu\`) **was run on 2026-09-09 after they quit
   Knowlu: `%LOCALAPPDATA%\knowlu\` is empty, `%USERPROFILE%\Knowlu\` holds only `Backups\`, the
   installed build is `19a1a8d`, and the next launch opens the wizard.** Nothing is scheduled: the
@@ -190,7 +190,7 @@ older under `docs/` is history or design authority from the previous repository 
   root `today.md`; the engine writes `state/today.md`, so the first draft (`f8649d5`) would have run a
   slot at every launch. Fixed test-first in `19a1a8d` (the C2 plan review caught it). The installed
   build predates both commits; install `19a1a8d` with the reset.
-- **The old repo `quinn-ops`** (`C:\Users\danie\GitHub\quinn-ops`) is now inert (no task, no routine,
+- **The old repo `quinn-ops`** (beside this one on the same machine) is now inert (no task, no routine,
   no running app) but still Quinn's old vault. **Do not build, run or edit anything there** except the
   archive step.
 - **Tooling on this laptop:** as before (Rust 1.98 GNU host + WinLibs 16.1.0-r4 MSVCRT, tauri-cli
@@ -226,7 +226,7 @@ above); the clean-tree run at `2c76305` is recorded in the session-5 ledger.
 `main`'s CI is green since #39. No lane PR merges over a red check without Quinn's word. The branch stays the
 base every lane below waits for.
 
-**The two signed edits of 2026-10-16 (the record of their signature):** Quinn signed Amendments 2026-10-16 (the 6-month price) and 2026-10-16b (the pilot does not pay; the quiet-release gate) on 2026-10-16, in the Levitetz seed grant session. Their text in `docs/specs/2026-09-09-knowlu-cloud-design.md` and their two `VISION.md` markers (the price line; the pilot paragraph's quiet-release sentence) were applied to the repository on 2026-10-20, on branch `docs/cloud-amendments-1016-1018`. The L8 spec names both amendments as its authority. Their authority lines cite this paragraph, because the funding note that holds the rulings is private.
+**The two signed edits of 2026-10-16 (the record of their signature):** Quinn signed Amendments 2026-10-16 (the 6-month price) and 2026-10-16b (the pilot does not pay; the quiet-release gate) on 2026-10-16, in a seed grant session. Their text in `docs/specs/2026-09-09-knowlu-cloud-design.md` and their two `VISION.md` markers (the price line; the pilot paragraph's quiet-release sentence) were applied to the repository on 2026-10-20, on branch `docs/cloud-amendments-1016-1018`. The L8 spec names both amendments as its authority. Their authority lines cite this paragraph, because the funding note that holds the rulings is private.
 
 **Files this section cites that were not committed (2026-10-18 check, `git cat-file -e 0930c67:<path>`).** Untracked:
 `docs/notes/2026-10-16-grades-score-not-captured.md`, `docs/specs/2026-10-06-first-day-event-allowance-design.md`,
@@ -726,7 +726,7 @@ a spend is asked at the time.
 ## 5. Standing rules (the short list; `CLAUDE.md` has the rest)
 
 - **Never touch `quinn-ops`** except the archive step. Never run any engine binary with `--vault`
-  pointing at a real vault (Quinn's is `C:\Users\danie\Knowlu\Vault` now); tests use fixtures and
+  pointing at a real vault (Quinn's is the default vault folder now); tests use fixtures and
   temp copies.
 - **No secret ever enters this repo, a log, a commit message, a fixture, a prompt or a test name.**
 - **0 warnings is part of green**; the gate line `warnings: N accepted (.rsrc), N tallies, N other`
