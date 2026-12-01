@@ -50,6 +50,22 @@ Deno.test("nothing private, plaintext, bare or malformed is ever fetched", async
   }
 });
 
+// v0.4.2: a JSON `null` body read `body.url` off null and answered 500. A body that is not a JSON
+// object names no URL, so it gets the same 400 as one with no URL in it.
+Deno.test("a body that is not a JSON object is 400, not 500, and nothing is fetched", async () => {
+  for (const body of ["null", "[]", '"https://calendar.example.edu/e.ics"', "5"]) {
+    let fetched = false;
+    const handler = eventsHandler(OK, () => {
+      fetched = true;
+      return Promise.resolve("");
+    });
+    const response = await handler(new Request("http://127.0.0.1/events", { method: "POST", body }));
+    assertEquals(response.status, 400, body);
+    assertEquals(await response.json(), { error: "not a fetchable https URL" }, body);
+    assertEquals(fetched, false, body);
+  }
+});
+
 Deno.test("a fetch that throws is a 502 whose body names no URL", async () => {
   const handler = eventsHandler(
     OK,
