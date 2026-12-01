@@ -93,6 +93,14 @@ older under `docs/` is history or design authority from the previous repository 
   2026-11-30, PR #86). The merge signs nothing: the roadmap's amendment drafts stay unsigned and its list of open
   decisions stays Quinn's. v0.4.2 opens with the three items under "First in v0.4.2" below, ahead of the roadmap's
   own v0.4.2 contents.
+- **Ruled, not yet signed (Quinn, 2026-11-30: nothing in `VISION.md` or `CLAUDE.md` changes in v0.4.1):** three places
+  where the site and the signed text differ are ruled in the roadmap and wait for Quinn's signature on its amendment
+  drafts (its 5.6 and 7.4). **The Mac** (ruling 19): the site says "Windows and Mac", `VISION.md` and `CLAUDE.md` say
+  Windows; draft A, signed before v0.4.3. **Sales** (ruling 16): buying opens with v0.5.0 and the official launch
+  stays fall 2027; draft B, signed before v0.4.22. **"Free forever"** (rulings 23, 41 and 42): a grant to the pilot's
+  students written into the terms, not a tier, and the site's line comes down on January 11 or when the pilot's
+  places are taken, whichever is first; draft B, its grant part before the first pilot student. Until a draft is
+  signed the signed text stands, and the app is Windows-only.
 - **Small items for a point release:** `app/static/js/router.js:93` handles the view transition's `t.finished` but
   not `t.ready` (an unhandled rejection under overlapping route changes; fix: `t.ready.catch(function () {})`).
   From the ledger: the Done tab shows the engine's `closed_this_week` verbatim (approval cards counted as tasks,
