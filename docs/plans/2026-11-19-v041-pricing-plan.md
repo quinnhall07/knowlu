@@ -1069,6 +1069,13 @@ rests on S1, a proof, a review or Quinn.
      Never a re-run of the tag's `publish` job: its artifact lasts 7 days (`release.yml:262`), and this step
      may come weeks after the tag.
 
+  *Added 2026-12-01 (how §8 C ended):* steps 7 to 11 ran on Quinn's word and passed; the tag `v0.4.1` is on
+  `de2c354d`. Step 12 is done (Quinn's written acceptance, then one statement covering both accounts, read back). Step 13 is
+  done except that no real v0.4.0 install was watched taking the update. **Step 14 did
+  not run:** the preview run of `site.yml` was rejected before its first step, because the `release`
+  environment admits only `v*` tags and `site.yml` runs from `main`. Nothing was deployed, so sub-step 4's
+  hand restore was not needed. `HANDOFF.md` §1 carries what follows.
+
 **D. Pre-tag gate (before step 11)**
 - [ ] The merge tree equals the proved tree, or the proof restarts.
 - [ ] CI on the merge SHA is green, with `warnings: N accepted (.rsrc), 0 tallies, 0 other`.

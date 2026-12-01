@@ -9,13 +9,18 @@ bullets that name v0.4.1, the pilot form and legal-pages bullets, the small-item
 §2's L6 row, the Launch price lines, the Pilot's terms line, the Versions bullet, the C1 block's dated note and
 §4's production-parity and C1b rows), and again 2026-11-30 (the v0.4.1 sub-bullets dated that day, the Versions
 bullet, the "Ruled, not yet signed" bullet, and the lines reworded to drop a local path, a profile id and a grant's
-name).** Read this whole file, then `CLAUDE.md`, then `docs/specs/2026-09-09-knowlu-cloud-design.md`
+name), and again 2026-12-01 for the v0.4.1 release (the prices bullet's switch sentence, the v0.4.1 bullet's opening,
+its three sub-bullets from "Released" to "Left from §8 C" where "What remains" stood, the findings line, the
+first-in-v0.4.2 list, the after-the-tag bullet's heading, the Production sub-bullet, the v0.4.1 line that opens §1
+and the v0.4.0 block's `latest.json` clause).** Read this whole file, then `CLAUDE.md`, then `docs/specs/2026-09-09-knowlu-cloud-design.md`
 (signed; §11a holds the rulings made after signing), then the plan you are executing. Everything
 older under `docs/` is history or design authority from the previous repository (`PROVENANCE.md`).
 
 ---
 
 ## 1. State, in facts
+
+▶ **2026-12-01: v0.4.1 is released** (the pricing lane; tag `v0.4.1` on `de2c354d`). Its record is the v0.4.1 bullet below; the v0.4.0 block that follows is kept as written.
 
 ▶ **2026-11-20: v0.4.0 is released.** Tag `v0.4.0` is on `ef87fcc9` and was pushed 2026-11-20 (21:54Z, on Quinn's word).
 - **What shipped:** the new UI on today's engine (the calendar read-only, Ask hidden, a frameless window).
@@ -29,19 +34,19 @@ older under `docs/` is history or design authority from the previous repository 
   3385 passed / 0 failed / 3 ignored, with `.rsrc` the only warning; CI on `main` was green on `ef87fcc9`.
 - **The release:** `release.yml` run 44824405471 succeeded. GitHub Release v0.4.0 carries
   `Knowlu_0.4.0_x64-setup.exe` (6,880,456 bytes), its `.sig` and `latest.json`; `knowlu.com/releases/latest.json`
-  reads 0.4.0; the live homepage was unchanged by the deploy.
+  reads 0.4.0 (0.4.1 since 2026-12-01, below); the live homepage was unchanged by the deploy.
 - **The price:** the cloud design's Amendment 2026-11-10 (signed 2026-11-11) and Amendment 2026-11-17 (signed
   2026-11-20) are on `main` (PR #83, merged 2026-11-20, `135ebe94`). In one line: $12.99 every 4 weeks
   or $84.37 once a year, 14 days free, a 30-day money-back on the yearly plan, Link as seller of record, tax
   added at checkout, no Pell price for now, and the old plans retired because there are zero customers (Quinn, 2026-11-20),
-  with prices built to change later. The switch is v0.4.1: until its tag, released builds and production's
-  billing functions still sell the old plans, and "Sold through Link" applies once Managed Payments is in effect
-  (it is in effect in the Stripe sandbox, see below). A 4-week charge the student did not mean to make
+  with prices built to change later. The switch was v0.4.1: production's billing functions sell these prices since their deploy on 2026-11-30, and
+  released builds since the tag on 2026-12-01; the live checkout page says "Sold through Link" (Managed Payments is in
+  effect in live mode and in the Stripe sandbox). A 4-week charge the student did not mean to make
   is refunded in the four cases of P15.
-- **v0.4.1 is the pricing lane (Contract), built and proven on staging, not released.** Quinn ruled
+- **v0.4.1 is the pricing lane (Contract): released 2026-12-01.** Quinn ruled
   2026-11-19 that billing moves in v0.4.1, not v0.5.0. Its note `docs/specs/2026-11-19-v041-pricing-design.md` and
-  plan `docs/plans/2026-11-19-v041-pricing-plan.md` are on `main` (PR #87). The lane is draft PR #91, branch
-  `feat/v0.4.1-pricing`; CI was green (15 of 15 checks) at the head of 2026-11-27. Where it stands, 2026-11-30:
+  plan `docs/plans/2026-11-19-v041-pricing-plan.md` are on `main` (PR #87). The lane was PR #91, branch
+  `feat/v0.4.1-pricing`, merged 2026-11-30 as `de2c354d`; the tag `v0.4.1` is on that commit. What it holds and how it ended:
   - **Merged into the lane branch:** every build and review task: T0 to T5, T6a, T7, T8, T10, T11, T1b, T1c, T1d, T1e
     and T1f (T5: the lane's commits labelled `t05a` and `t05b` are the terms version with its tests and the subscribed
     page; the plan's own T5b, the terms re-acceptance, did not run and is not needed, because T0 found no production
@@ -67,23 +72,46 @@ older under `docs/` is history or design authority from the previous repository 
     hand got no reminder, a trial with a promotion code got the reminder with the promotion line, and a trial
     ending in 30 minutes got none. Stripe sent no event for a trial cancelled in the portal, so that rule rests
     on its unit test.
-  - **What remains, in order:** (1) the lane's final delta review and PR #91's body; Quinn's answers of 2026-11-30 to the docs pass's questions are applied. Then the plan's §8 C, each step on Quinn's word: (2) production parity if it is still
-    open, Quinn's own old-price subscriptions and the re-run of T0's counts; (3) the merge of PR #91; (4) Quinn's live-mode Stripe checklist
-    (the live endpoint must send `checkout.session.completed` and `customer.subscription.trial_will_end`), the two
-    price variables and four functions on production (`billing-checkout`, `stripe-webhook`, `billing-jobs` and, since
-    T1d, `account`), then Quinn's answers to the note's §8 items 11 and 12 (the reminder round trip on Quinn's own
-    card; the records the proof leaves on production), then the pre-tag live proof on a production scratch account;
-    (5) §8 D, then the tag, whose release run publishes `site/` (until then the live subscribed page still says
-    "seven-day trial" and "the gear"); (6) the checks after the tag, then `site.yml`'s first run.
+  - **Released, 2026-12-01 (the plan's §8 C and D, each step on Quinn's word):** production was read first and
+    equalled the 2026-11-21 read; Quinn's own old-price subscription was replaced by a comp grant and cancelled;
+    PR #91 merged; Quinn's live-mode Stripe checklist was done (the live endpoint sends the six events, the two
+    prices exist, the old ones are archived); the two price variables were set and four functions deployed from the
+    merge commit (`billing-checkout`, `stripe-webhook`, `billing-jobs`, `account`); Quinn answered yes to the
+    note's §8 items 11 and 12 (2026-11-30). **The pre-tag live proof passed on production**, on a scratch account with
+    Quinn's own card and a promotion code Quinn supplied: an old build's request is refused with the update
+    sentence, the offer shows both prices and the terms of 2026-11-21, both checkout pages read right in live mode,
+    the trial started, Knowlu's confirmation and its reminder arrived (the reminder about 2 minutes after the trial
+    end was moved to 24 hours out), the cancel read back `canceled` and `DELETE /account` returned 200. §8 D
+    passed (CI read 2 tallies, main's line from before the lane, and 0 other), then the tag: `release.yml` built and published, knowlu.com's subscribed and terms pages carry the new
+    text, and `releases/latest.json` says 0.4.1. **Not watched:** a real v0.4.0 install taking the update. After the
+    tag the two old price variables were unset on both projects (step 13).
+  - **Seen in live mode during the proof:** Link mails its own "Verify your email" and its own subscription confirmation
+    beside Knowlu's; Stripe itself mailed nothing. Quinn turned Stripe's own trial-reminder email off (Knowlu sends
+    the reminder) and keeps the promotion code active for the pilot (the plan's checklist said to deactivate it).
+    What the proof left on production: one deletion tombstone, the deleted account's consent rows with no account
+    id, its webhook event rows, one live Stripe customer, and whatever Link keeps. Quinn's comp grant, made before
+    the proof for Quinn's own account, stays.
+  - **Left from §8 C:** step 12 (Quinn's acceptance of the terms of 2026-11-21, recorded by hand on each of Quinn's
+    accounts): **done 2026-12-01.** Quinn accepted in writing, then ran one statement in production's SQL editor; read back,
+    both accounts carry `tos_version` 2026-11-21 and each has one new `tos` consent row. Step 14 (`site.yml`'s first run) **cannot run as the workflow is written**: the `release`
+    environment admits only `v*` tags and `site.yml` runs from `main`, so GitHub rejects the run before its first
+    step (tried 2026-12-01 from `main` with `deploy_branch` = `preview`; nothing was deployed and the plan's hand restore
+    was not needed). Until that is fixed, a changed page reaches knowlu.com only with a tag, the page step of
+    `docs/reference/price-change.md` cannot run, and a lost installer or `latest.json` comes back only by that
+    page's hand restore, on Quinn's word. **Quinn, 2026-12-01:** `site.yml` gets its own `site` environment, `main` only, first in v0.4.2
+    (below); the `release` environment stays tag-only, because it is what the signing credential trusts.
   - **Open findings of the report:** 4 (no way back inside the app after a membership ends) and 9 (Stripe's refusals
     are logged with a request path that holds an id, in the billing functions T1d did not touch). Finding 3 (the
     wrong reminder after a trial is ended by hand) is fixed by T1f and proven on staging. Findings
-    1, 2 and 10 are fixed by T1c, T1d and T1e, 5 is in "What remains" above, and 6 to 8 are observations.
+    1, 2 and 10 are fixed by T1c, T1d and T1e, 5 was closed by the release (the live subscribed page says 14 days), and 6 to 8 are observations.
   - **First in v0.4.2 (Quinn, 2026-11-30), none of it holding the v0.4.1 tag:** (a) the webhook's guard against a
     second subscription (the note's D5, known limits: two requests in the same instant, or a second checkout in
     the seconds between paying and the webhook's write), with its own design note because it cancels and refunds;
     until it ships, a duplicate is refunded by hand (the cloud README's Billing section, "A refund by hand"); (b) finding 4, a way to choose a plan again inside the app
-    after a membership ends; (c) finding 9, the billing functions' logs without the request path.
+    after a membership ends; (c) finding 9, the billing functions' logs without the request path;
+    (d) added 2026-12-01: `site.yml` on its own `site` environment (`main` only), with its pins in
+    `engine/tests/workflows.rs`, then the v0.4.1 plan's step 14. It publishes the privacy page and the updater's files and leaves the environment the signing credential trusts,
+    so it is Contract size; its note says whether the `site` environment carries the same reviewer rule as `release`.
   - **Owed by a date (Quinn, 2026-11-30):** the yearly renewal notice the terms promise ("Before the yearly plan
     renews, between 15 and 45 days ahead", `site/terms.html`) is not built. It stays out of v0.4.1 and goes in the
     v0.5.0 billing lane (the note's §7), live by **2027-06-30** at the latest. The first one is due 45 days before
@@ -101,13 +129,13 @@ older under `docs/` is history or design authority from the previous repository 
     kept 30 days for an export; if Knowlu closes down, an email at least 30 days ahead and a refund counted by the
     day; and while a charge is disputed it "does not count as paid". All three are kept by hand
     and go to Quinn when they come up. **Never close someone's account with `DELETE /account`:** it deletes at once.
-  - **After the merge and after the tag (Quinn, 2026-11-30):** once PR #91 merges, the main checkout is brought to
+  - **After the merge and after the tag (Quinn, 2026-11-30; both are now due):** once PR #91 merges, the main checkout is brought to
     `origin/main` (its untracked duplicates moved into a dated folder, its hand-applied model section kept, and the
     list of what differs shown to Quinn first). After the tag, this file is shortened in its own docs PR: the C0 to
     C3 history and the 09-29 and 10-18 tables move to a dated file in `docs/reports/`.
-  - **Production:** read 2026-11-21 (read-only, on Quinn's word): 42 of 42 migrations present, 2 accounts, billing
-    functions last deployed 2026-10-20. The lane's ledger records no production deploy since. The lane's production
-    steps (§8 C of the plan) have not run.
+  - **Production:** read 2026-11-21 and again 2026-11-30 (read-only, on Quinn's word): 42 of 42 migrations present,
+    2 accounts, both Quinn's. `billing-checkout`, `stripe-webhook`, `billing-jobs` and `account` were deployed
+    2026-11-30 (05:52 UTC on 2026-12-01) from `de2c354d`; the lane added no migration.
 - **Versions from here (Quinn, 2026-11-21; it replaces the note of 2026-11-20):** twenty-four releases, v0.4.1 to
   v0.4.23, then **v0.5.0**, the fully usable product with the new sell-first onboarding; **v0.6.0** is Ask. Their order
   is the roadmap, `docs/plans/2026-11-21-v04x-to-v050-roadmap.md` (draft r3; merged to main on Quinn's word

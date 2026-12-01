@@ -299,7 +299,7 @@ Moved verbatim out of `CLAUDE.md` on 2026-09-29 so the file every session loads 
   registered** — a self-hosted runner on a public repository runs any fork's pull request on the
   runner's machine, so the switch stays off for as long as the repository is public. Workflow runs
   from outside contributors need a maintainer's approval (`all_external_contributors`).
-- **`site.yml`: publishing knowlu.com without a release** (v0.4.1, note D15 in `docs/specs/2026-11-19-v041-pricing-design.md`). A workflow started by hand
+- **`site.yml`: publishing knowlu.com without a release** (v0.4.1, note D15 in `docs/specs/2026-11-19-v041-pricing-design.md`). *2026-12-01: it has not run yet and cannot as written; GitHub rejects it because the `release` environment admits only `v*` tags (`HANDOFF.md` §1).* A workflow started by hand
   from `main` (`workflow_dispatch`, one input `deploy_branch`: `main` is knowlu.com, `preview` is the Pages
   preview alias). It reads the latest Release's tag once, refuses a newer `v*` tag or an unfinished
   `release.yml` run, refuses if `site/privacy.html` differs from that tag's, restores the Release's
