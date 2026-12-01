@@ -5,16 +5,19 @@
 
 The envelopes come from the engine, never by hand: --make builds T5c's base vault (make_base_courses.base_vault)
 in a temporary folder, changes it the way each set needs (an undated task; two closes written through the
-engine's own `write`, as the student and as the completion agent), runs `knowlu-engine surface` with the oracle's
-pins and wraps the answer as the app does (make_base_courses.envelope). The journal's two timestamps are moved
-onto the pinned week (2026-08-27 UTC), since the engine stamps a record with the real clock and `surface` counts a
-close only inside the seven days before its pinned now. Nothing else in a record is touched.
+engine's own `write`, as the student and as the completion agent; an approval card settled into archive/; a task
+closed and then set back to active), runs `knowlu-engine surface` with the oracle's pins and wraps the answer as the
+app does (make_base_courses.envelope). The journal's timestamps are moved onto the pinned week (2026-08-27 UTC),
+since the engine stamps a record with the real clock and `surface` counts a close only inside the seven days before
+its pinned now. Nothing else in a record is touched.
 
 Checks, for every size (820x600, 1280x800) x theme x text size, on #tasks: no horizontal scroll and no console
 error; the column head (Task, Class, Due, Estimate; no Priority); the groups in order and the rows in the engine's
 order inside each. Then, at 1280x800 light and 820x600 dark larger: Sort Due and back to priority; the class,
-search and due filters and Clear; the Done tab (Undo only on the engine's undo row, set_fields status active);
-All; New task (create_task with its fields); the unreadable line; the engine's empty strings. Shots go to
+search and due filters and Clear; the Done tab (v0.4.2 S-02/H-13/F-19: only the closed tasks, never the approval
+card or the re-opened task, each with its own title and its class; Undo only on the engine's undo row, set_fields
+status active; the class filter keeps a close of that class); All; New task (create_task with its fields); the
+unreadable line; the engine's empty strings; a class's page shows its own done list (F-19). Shots go to
 target/ui-shots/t10-*.png (never committed). Exit 1 on any failure.
 """
 import argparse
@@ -119,11 +122,49 @@ def undated_task(vault):
     mb.write(vault / "tasks" / "return-lab-key.md", text)
 
 
+APPROVAL_ID = "appr_f1x7ure002"
+REOPENED_ID = "task_a1b2c3d403"
+
+
+def approval_card(vault):
+    """An invented approval card, pending in Waiting until the student settles it."""
+    mb.write(vault / "approvals" / "events-digest-2026-08-26.md", "\n".join([
+        "---", "type: approval", "kind: events-digest", "title: " + mb.yaml_text("Events - 2026-08-26"), "status: pending",
+        "proposed_at: 2026-08-26", "first_proposed_at: 2026-08-26", "expires: 2026-08-30", "snooze_until: null", "created_by: events",
+        "events:",
+        "  - uid: " + mb.yaml_text("fixture:event-3"), "    summary: " + mb.yaml_text("Career fair"),
+        "    start: 2026-08-29T11:00", "    end: 2026-08-29T14:00", "    location: " + mb.yaml_text("Hall B"),
+        "id: " + APPROVAL_ID, "---", "",
+        "**1 event worth a look.** Tick the ones you want on your calendar, then Approve.", "",
+    ]))
+
+
+def engine_delete(vault, target):
+    """`knowlu-engine write ... delete`: the note is settled into archive/ through the engine's own write."""
+    env = dict(os.environ, KNOWLU_DEVICE="fixture")
+    out = subprocess.run([str(mb.ENGINE), "write", "--vault", str(vault), "--via", "dashboard", "delete", target], capture_output=True, env=env)
+    if out.returncode != 0:
+        sys.exit("delete %s failed: %s" % (target, out.stderr.decode("utf-8", "replace")))
+
+
 def t10_tasks(vault):
+    """Two closed tasks (one the student's, one the completion agent's with Undo); an approval card the student settled,
+    which the closed list never holds; a task closed and then re-opened, which is open again and not on the list."""
     undated_task(vault)
+    approval_card(vault)
     engine_write(vault, "task_a1b2c3d402", [("progress", "100"), ("status", "done")])
     engine_write(vault, "task_a1b2c3d406", [("status", "done")], actor="agent:knowlu.completion")
-    pin_journal(vault, ["2026-08-27T15:00:00.000Z", "2026-08-27T15:00:00.000Z", "2026-08-27T18:30:00.000Z"])
+    engine_delete(vault, "approvals/events-digest-2026-08-26.md")
+    engine_write(vault, REOPENED_ID, [("progress", "100"), ("status", "done")])
+    engine_write(vault, REOPENED_ID, [("progress", "0"), ("status", "active")])
+    stamps = ["2026-08-27T15:00:00.000Z"] * 2 + ["2026-08-27T18:30:00.000Z"]
+    deletes = journal_count(vault) - 7
+    stamps += ["2026-08-27T19:00:00.000Z"] * deletes + ["2026-08-27T19:30:00.000Z"] * 2 + ["2026-08-27T20:00:00.000Z"] * 2
+    pin_journal(vault, stamps)
+
+
+def journal_count(vault):
+    return sum(1 for f in (vault / "state" / "journal").glob("*.jsonl") for ln in f.read_text(encoding="utf-8").splitlines() if ln.strip())
 
 
 def t10_empty(vault):
@@ -233,7 +274,8 @@ PROBE = """() => {
   if (!list) { return null; }
   const items = Array.from(list.children).map(li => li.classList.contains('tk-grp') ? { grp: li.textContent.trim() } :
     li.classList.contains('tk-row') ? { id: li.getAttribute('data-id'), closed: li.classList.contains('is-closed'), undo: !!li.querySelector('[data-undo-close]'),
-      name: (li.querySelector('.tk-nm') || {}).textContent || '' } : { other: li.className });
+      name: (li.querySelector('.tk-nm') || {}).textContent || '', cls: ((li.querySelector('.tk-cls') || {}).textContent || '').trim(),
+      href: (li.querySelector('.tk-cls a') || { getAttribute: () => '' }).getAttribute('href') || '' } : { other: li.className });
   const head = document.querySelector('.tk-cols');
   const empty = document.querySelector('.tk-empty');
   const unread = document.querySelector('.tk-unread');
@@ -324,6 +366,24 @@ def check_tasks(page, full, need):
     closed = {i["id"]: i for i in p4["items"] if i.get("closed")}
     want_closed = {c["id"]: c["undo"] for c in st["closed_this_week"]}
     need(set(closed) == set(want_closed) and len(want_closed) == 2, "Done lists %s, want %s" % (sorted(closed), sorted(want_closed)))
+    # S-02/H-13: the engine sends closed tasks only; the page lists exactly those, in its order, with their titles.
+    paths = [c["path"] for c in st["closed_this_week"]]
+    need(all(x.startswith("tasks/") for x in paths), "the envelope's closed list holds a non-task: %s" % paths)
+    need(REOPENED_ID not in want_closed and REOPENED_ID in [r["id"] for r in st["list"]["rows"]], "the re-opened task is open again, not closed")
+    need(REOPENED_ID not in closed, "Done lists the re-opened task")
+    need(not any("Events" in i["name"] for i in p4["items"] if i.get("closed")), "Done lists the settled approval card")
+    need([i["id"] for i in p4["items"] if i.get("closed")] == [c["id"] for c in st["closed_this_week"]], "Done keeps the engine's order")
+    for c in st["closed_this_week"]:
+        got = closed.get(c["id"], {})
+        need(got.get("name") == c["title"] and c["title"] != c["path"].rsplit("/", 1)[-1][:-3], "a close's real title: %r, want %r" % (got.get("name"), c["title"]))
+        if c.get("course"):
+            need(got.get("href") == "#class/" + c["course"] and c["course"].replace("-", " ").upper() in got.get("cls", ""), "a close's class: %r %r" % (got.get("cls"), got.get("href")))
+        else:
+            need(got.get("cls") == "None", "a close with no class says None: %r" % got.get("cls"))
+    select(page, "[data-tk-class]", "abc-101")
+    need([i["id"] for i in page.evaluate(PROBE)["items"] if i.get("closed")] == [c["id"] for c in st["closed_this_week"] if c.get("course") == "abc-101"],
+         "the class filter keeps that class's closes")
+    select(page, "[data-tk-class]", "")
     need(all(closed[i]["undo"] == want_closed[i] for i in closed if i in want_closed), "Undo only where the engine says undo")
     need(not rows_of(p4) or all(i.get("closed") for i in p4["items"] if "id" in i), "Done shows only closed rows")
     undo = [i for i, u in want_closed.items() if u]
@@ -364,6 +424,37 @@ def check_tasks(page, full, need):
     need(groups_of(page.evaluate(PROBE)) == groups, "every group again: %s" % groups_of(page.evaluate(PROBE)))
 
 
+DONE_PROBE = """() => {
+  const h = document.querySelector('.cp-due .cp-dh');
+  return { head: h ? h.textContent.trim() : '',
+           rows: Array.from(document.querySelectorAll('.cp-due .cp-dd')).map(li => ({
+             name: (li.querySelector('.cp-dnm') || {}).textContent || '', when: (li.querySelector('.cp-ddue') || {}).textContent || '',
+             controls: li.querySelectorAll('button, a, input').length, mark: !!li.querySelector('.ck-done'), id: li.getAttribute('data-id') })),
+           due: Array.from(document.querySelectorAll('.cp-due .cp-dr:not(.cp-dd)')).map(li => li.getAttribute('data-id')) };
+}"""
+
+
+def check_class(page, full, need):
+    """F-19: a class's page lists its own closes under its open rows: ABC 101's closed task, never another class's, never
+    the approval card; DEF 210's re-opened task is due again and DEF 210 has no done list."""
+    page.wait_for_selector(".cp-due .cp-dd", timeout=5000)
+    st = envelope_of("t10-tasks", "all")
+    p = page.evaluate(DONE_PROBE)
+    want = [c for c in st["closed_this_week"] if c.get("course") == "abc-101"]
+    need(len(want) == 1, "the envelope has one ABC 101 close: %s" % want)
+    need(p["head"] == "Done this week", "the done list's heading: %r" % p["head"])
+    need([r["name"] for r in p["rows"]] == [c["title"] for c in want], "ABC 101's done list: %s" % [r["name"] for r in p["rows"]])
+    need(all(r["when"].startswith("Done ") and r["mark"] and not r["controls"] and r["id"] is None for r in p["rows"]), "a done row is read-only: %s" % p["rows"])
+    page.evaluate("() => { location.hash = '#class/def-210'; }")
+    page.wait_for_function("() => document.getElementById('cp-code') && document.getElementById('cp-code').textContent === 'DEF 210'", timeout=5000)
+    page.wait_for_timeout(150)
+    p2 = page.evaluate(DONE_PROBE)
+    need(not p2["rows"] and not p2["head"], "DEF 210 has no done list: %s" % p2)
+    need(REOPENED_ID in p2["due"], "the re-opened task is due again on its class's page: %s" % p2["due"])
+    page.evaluate("() => { location.hash = '#class/abc-101'; }")  # the shot shows a done list
+    page.wait_for_selector(".cp-due .cp-dd", timeout=5000)
+
+
 def check_unreadable(page, full, need):
     page.wait_for_selector(".tk-list .tk-row", timeout=5000)
     p = page.evaluate(PROBE)
@@ -383,6 +474,7 @@ def check_empty(page, full, need):
 
 CASES = [
     {"name": "tasks", "set": "t10-tasks", "route": "tasks", "check": check_tasks},
+    {"name": "class-done", "set": "t10-tasks", "route": "class/abc-101", "check": check_class},
     {"name": "unreadable", "set": "base-unreadable", "route": "tasks", "check": check_unreadable, "combos": FULL},
     {"name": "empty", "set": "t10-empty", "route": "tasks", "check": check_empty, "combos": FULL},
 ]

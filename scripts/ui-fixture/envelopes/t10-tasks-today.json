@@ -127,10 +127,11 @@
   },
   "closed_this_week": [
    {
+    "course": "abc-101",
     "id": "task_a1b2c3d402",
     "mark": "me",
     "path": "tasks/abc-101-reading-quiz.md",
-    "title": "abc-101-reading-quiz",
+    "title": "ABC 101 Reading quiz",
     "undo": false,
     "when": "2026-08-27 10:00"
    },
@@ -138,7 +139,7 @@
     "id": "task_a1b2c3d406",
     "mark": "agent",
     "path": "tasks/renew-library-card.md",
-    "title": "renew-library-card",
+    "title": "Renew library card",
     "undo": true,
     "when": "2026-08-27 13:30"
    }
@@ -427,7 +428,7 @@
    ],
    "spare_hours": 5.7
   },
-  "revision": "72b249876d19",
+  "revision": "0d09c8ebd2c8",
   "runs_panel": {
    "empty_text": "No run recorded in the last 24 hours.",
    "expected": [
