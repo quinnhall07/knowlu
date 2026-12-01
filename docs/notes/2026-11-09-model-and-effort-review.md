@@ -4,6 +4,9 @@ Status: adopted 2026-11-09 on Quinn's word, with the goal stated as performance 
 smarter decisions, a more helpful development partner, not fewer tokens. Supersedes
 `2026-09-29-model-and-effort-hierarchy.md`.
 
+Superseded in part on 2026-12-01 by `2026-12-01-model-and-effort-lowest-cost.md`: the map below, and
+everything here about `planner` and `debugger` following the session. No agent follows the session now.
+
 Benchmark figures were fetched on 2026-11-09 from Anthropic's model pages and third-party leaderboards;
 re-check before quoting. Usage figures come from this repository's own Claude Code transcripts,
 2026-10-03 to 2026-11-09, priced at list API rates. They are estimates.

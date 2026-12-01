@@ -7,7 +7,7 @@ description: >-
   changes. Do not use for anything that changes what the read model computes (engine/src/surface.rs),
   for Tauri command behavior, or for vault writes; use contract-engineer or the main session. Use instead of impeccable:* agents in this repo.
 model: claude-opus-5-5
-effort: high
+effort: medium
 tools: Read, Grep, Glob, Edit, Write, Bash
 ---
 

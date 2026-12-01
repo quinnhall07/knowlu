@@ -5,12 +5,12 @@ description: >-
   worktree, and commits it on that branch: engine commands and read-model code (grades, surface,
   week, scheduler glue), app commands, onboarding and Tauri wiring. Use for SDD tasks a plan
   specifies and behavior a signed spec already decides; after two failed attempts, dispatch it again
-  with effort:'xhigh'. Do not use for the contract list
+  with effort:'high'. Do not use for the contract list
   (contract-engineer), cloud/ (cloud-engineer),
   app/static or site/ (console-ui), tasks whose code the plan writes out in full (mechanical), open
   design choices (planner) or an unknown cause (debugger).
 model: claude-opus-5-5
-effort: high
+effort: medium
 tools: Read, Grep, Glob, Edit, Write, Bash
 ---
 

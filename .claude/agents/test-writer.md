@@ -7,7 +7,7 @@ description: >-
   planner), to root-cause a failure (use debugger), or to write tests that touch frozen fixtures or the
   Credential Manager without contract-engineer sign-off.
 model: claude-opus-5-5
-effort: high
+effort: medium
 tools: Read, Grep, Glob, Edit, Write, Bash
 ---
 
