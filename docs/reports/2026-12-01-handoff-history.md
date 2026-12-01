@@ -2,6 +2,7 @@
 
 This file holds text that stood in HANDOFF.md until 2026-12-01: the C-series record of section 1 and the old lane tables of section 2.
 It was moved out on 2026-12-01 by Quinn's ruling of 2026-11-30, after the v0.4.1 tag.
+The session-5 table of 2026-10-18 and the lanes paragraph of 2026-09-30 stayed in HANDOFF.md.
 The text below is verbatim and is not maintained; it is a record, and some of it is out of date.
 Section references inside it ("§4", "above", "below") mean HANDOFF.md as it stood at commit 76cdf932.
 
@@ -86,7 +87,7 @@ Section references inside it ("§4", "above", "below") mean HANDOFF.md as it sto
   `--use-api`, and `db query --linked` is the read-only inspection path.
 - **Legal:** unchanged (`docs/notes/2026-09-09-knowlu-cloud-legal-landscape.md`; spec §9).
 
-## From section 2: the lane table of 2026-09-29, the counts, and the C-series and J streams table
+## From section 2: the lane table of 2026-09-29, the counts, the C-series and J streams table, shared files, rulings of record and controller rules
 
 **The lanes then (2026-09-29, from `git branch -a`, `gh pr list` and `git worktree list`; the record, since superseded: Grades #25, Credential Manager flake #21, Human actor #23 and Events #31 are merged, and the Email row's counts are in the paragraph above).** `main` is
 `86a3431` and carries Integrate's merges (#11, #12, #14, #16, #17, #18). Commits ahead are `git rev-list --count main..<branch>`.
