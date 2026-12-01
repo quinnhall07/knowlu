@@ -730,3 +730,30 @@ fn mail_sections_send_no_mail_text() {
         assert!(raw.contains(marker), "sources.js keeps its section marker {marker:?}");
     }
 }
+
+// ---- source issues (v0.4.2) ------------------------------------------------------------------------
+
+/// H-17: a source's issue row under Sources says since when the source has been in trouble (a deliberate cut in
+/// v0.4.0, restored in v0.4.2). The time is the read model's `issues_panel.sources[].since`, the heads-up's
+/// `opened_at` as the engine wrote it (a UTC stamp, `journal::now_ts`), said in local 12-hour time by fmt.js's
+/// formatter and never as the stamp itself; a stamp that does not parse shows no line. The parse is fmt.js's alone
+/// (review M1): no lenient `new Date` of its own, so a hand-edited "Aug 27" shows no line rather than a made-up year.
+/// The DOM check is `checks/t17.py`.
+#[test]
+fn a_source_issue_row_says_since_when_in_12_hour_time() {
+    let js = code(SOURCES);
+    let row = fn_body(&js, "function issueRowHtml(");
+    assert!(row.contains("sinceText(r.since)"), "the row reads the read model's since: {row}");
+    assert!(row.contains("h(since)"), "the Since line goes through h(): {row}");
+    assert!(!row.contains("h(r.since)"), "the stamp itself is never shown: {row}");
+    let since = fn_body(&js, "function sinceText(");
+    assert!(since.contains("\"Since \""), "the line reads Since <time>: {since}");
+    for f in ["KnowluFmt.parse(", "KnowluFmt.clock(", "KnowluFmt.date(", "KnowluFmt.day("] {
+        assert!(since.contains(f), "the time is said by fmt.js ({f}): {since}");
+    }
+    for no in ["getHours", "getMinutes", "toLocale", ".slice(", "substr"] {
+        assert!(!since.contains(no), "no time written by hand ({no}): {since}");
+    }
+    assert!(since.contains("var p = KnowluFmt.parse(x);") && since.contains("if (!p) { return \"\"; }"), "a stamp fmt.js cannot read shows no line: {since}");
+    assert!(!since.contains("new Date("), "no lenient parse of its own: {since}");
+}

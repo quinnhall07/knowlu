@@ -7,6 +7,7 @@ check sets window.__fixture.now (serve.py's stub then answers `state` with that 
 through KnowluData.refresh(). It reuses the t08-day and t11-calendar envelopes; it makes none of its own.
 
   Home (t08-day, now 09:00; ABC 101 10:10 to 11:00, Shift 16:30 to 18:00):
+    - 09:00 -> 09:00: a poll with the same minute leaves the band's clock as it was, the same two nodes (S-04);
     - 09:00 -> 09:01: the band's clock and the aside's now mark read 9:01 AM, the mark is the same node (no redraw),
       the revision on screen is the same, and no KnowluData.on listener ran;
     - 09:01 -> 11:30: the clock reads 11:30 AM, ABC 101 is past ("1 earlier"), Shift is next with the now mark above
@@ -14,6 +15,13 @@ through KnowluData.refresh(). It reuses the t08-day and t11-calendar envelopes; 
   Calendar (t11-calendar):
     - 09:00 -> 11:30: today's now line and the gutter's now label move to 11:30 (11.5 h), ABC 101 Lecture turns past,
       the grid is the same node (no repaint) and focus stays on the focused block.
+  Calendar at midnight (t11-calendar, the week of Mon Aug 24; S-05):
+    - 23:58 Fri -> 00:02 Sat, the same revision (the poll path): Sat Aug 29 is today alone, the now line and label
+      read 12:02 AM, Friday's blocks are past, the Calendar reads your_week once more, the week shown stays, no on
+      listener ran;
+    - 00:02 Sat -> 00:01 Sun with a new revision (window.__fixture.revision; the update path): Sun Aug 30 is today
+      alone at 12:01 AM, the Calendar reads your_week once more, on listeners ran once.
+    The week-setup check also reads your_week once a launch, so the Calendar's reads are counted from the launch's.
 
 No console or page error at any step. Exit 1 on any failure.
 """
@@ -68,6 +76,28 @@ CAL = """() => {
 }"""
 
 
+MIDNIGHT = """() => {
+  const today = document.querySelector('#cal-wk .day.is-today');
+  const line = today ? today.querySelector('.hcell > .now') : null;
+  const label = document.querySelector('#cal-wk .hl.is-now');
+  const fri = Array.from(document.querySelectorAll('#cal-wk .day[data-date="2026-08-28"] .blk'));
+  return {
+    today: today ? today.getAttribute('data-date') : null,
+    todays: document.querySelectorAll('#cal-wk .day.is-today').length,
+    current: Array.from(document.querySelectorAll('#cal-wk .dn[aria-current="date"]')).map(p => p.closest('.day').getAttribute('data-date')),
+    lines: document.querySelectorAll('#cal-wk .hcell > .now').length,
+    line: line ? line.style.getPropertyValue('--now') : null,
+    label: label ? label.textContent : null,
+    labelAt: label ? label.style.getPropertyValue('--h') : null,
+    friBlocks: fri.length,
+    friPast: fri.length > 0 && fri.every(b => b.classList.contains('is-past')),
+    weeks: window.__fixture.calls.filter(c => c.cmd === 'your_week').length,
+    from: document.getElementById('cal-wk').getAttribute('data-from'),
+    painted: window.__t05on
+  };
+}"""
+
+
 def ready(page, base, set_name, route, view):
     page.goto("%sindex.html?set=%s#%s" % (base, set_name, route))
     page.wait_for_function("() => window.__fixture && window.__fixture.events.indexOf('ui-ready') >= 0", timeout=10000)
@@ -88,6 +118,12 @@ def home(page, base, fails):
     if p["clock"] != "Fri Aug 28 9 AM" or p["now"] != "9 AM" or p["next"] != "10:10" or p["before"] != "10:10":
         fails.append("Home at 09:00: %s" % p)
     rev = p["rev"]
+    # S-04: a poll whose minute is unchanged leaves the band's clock as it is (the same two nodes), not rebuilt
+    page.evaluate("() => { window.__t05clock = Array.from(document.getElementById('clock').children); }")
+    tick(page, "2026-08-28T09:00")
+    kept = page.evaluate("() => { const k = Array.from(document.getElementById('clock').children); return k.length === 2 && k.every((c, i) => c === window.__t05clock[i]); }")
+    if not kept:
+        fails.append("a poll with the same minute rebuilt the band's clock (new nodes)")
     page.evaluate("() => { window.__t05mark = document.querySelector('#ha-sched .ha-now'); }")
     tick(page, "2026-08-28T09:01")
     p = page.evaluate(HOME)
@@ -135,6 +171,47 @@ def calendar(page, base, fails):
         fails.append("on listeners ran %r times with no new revision" % p["painted"])
 
 
+def midnight(page, base, fails):
+    """S-05: the Calendar crosses midnight on a poll with the same revision (nowMoved) and on one with a new revision
+    (update): today's column, the now line and label, yesterday's blocks and one your_week read per new day."""
+    ready(page, base, "t11-calendar", "calendar", "all")
+    page.wait_for_selector("#cal-wk .day.is-today .now", timeout=5000)
+    # your_week is also read once a launch by the week-setup check (weeksetup.js), so the Calendar's reads are counted
+    # from what the launch read
+    w0 = page.evaluate(MIDNIGHT)["weeks"]
+    tick(page, "2026-08-28T23:58")
+    p = page.evaluate(MIDNIGHT)
+    if p["today"] != "2026-08-28" or p["label"] != "11:58 PM" or p["weeks"] != w0 or p["from"] != "2026-08-24":
+        fails.append("Calendar at 23:58 on Fri Aug 28 (your_week read %d at launch): %s" % (w0, p))
+    # the same revision, a minute past midnight: only now moved, so the poll path (nowMoved) turns the day
+    tick(page, "2026-08-29T00:02")
+    p = page.evaluate(MIDNIGHT)
+    if p["today"] != "2026-08-29" or p["todays"] != 1 or p["current"] != ["2026-08-29"] or p["lines"] != 1:
+        fails.append("after midnight (same revision) today is %r (%d today columns, aria-current %s, %d now lines), want Sat Aug 29 alone" % (p["today"], p["todays"], p["current"], p["lines"]))
+    if p["line"] != "0.0333" or p["labelAt"] != "0.0333" or p["label"] != "12:02 AM":
+        fails.append("after midnight (same revision) the now line is %r, the label %r at %r, want 12:02 AM at 0.0333" % (p["line"], p["label"], p["labelAt"]))
+    if not p["friPast"]:
+        fails.append("after midnight Fri Aug 28's %d blocks are not all past" % p["friBlocks"])
+    if p["weeks"] != w0 + 1:
+        fails.append("the new day read your_week %d times, want once" % (p["weeks"] - w0))
+    if p["from"] != "2026-08-24":
+        fails.append("the week shown moved to %r on its own" % p["from"])
+    if p["painted"]:
+        fails.append("on listeners ran %r times with no new revision" % p["painted"])
+    # a new revision a minute past the next midnight: the update path turns the day, and your_week is read once
+    page.evaluate("() => { window.__fixture.revision = 'fixture-next-day'; }")
+    tick(page, "2026-08-30T00:01")
+    p = page.evaluate(MIDNIGHT)
+    if p["today"] != "2026-08-30" or p["todays"] != 1 or p["current"] != ["2026-08-30"] or p["lines"] != 1:
+        fails.append("after midnight (new revision) today is %r (%d today columns, aria-current %s, %d now lines), want Sun Aug 30 alone" % (p["today"], p["todays"], p["current"], p["lines"]))
+    if p["line"] != "0.0167" or p["labelAt"] != "0.0167" or p["label"] != "12:01 AM":
+        fails.append("after midnight (new revision) the now line is %r, the label %r at %r, want 12:01 AM at 0.0167" % (p["line"], p["label"], p["labelAt"]))
+    if p["weeks"] != w0 + 2:
+        fails.append("the second new day read your_week %d times, want once" % (p["weeks"] - w0 - 1))
+    if p["painted"] != 1:
+        fails.append("the new revision told on listeners %r times, want once" % p["painted"])
+
+
 def main():
     from playwright.sync_api import sync_playwright
     server, base = serve.start()
@@ -142,7 +219,7 @@ def main():
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel="msedge", headless=True)
-            for name, fn in [("home", home), ("calendar", calendar)]:
+            for name, fn in [("home", home), ("calendar", calendar), ("midnight", midnight)]:
                 total += 1
                 fails, errors = [], []
                 ctx = browser.new_context(viewport={"width": SIZE[0], "height": SIZE[1]}, color_scheme="light", service_workers="block")

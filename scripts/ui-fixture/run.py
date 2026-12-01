@@ -15,7 +15,9 @@ index.html?set=<set>#home from serve.py (127.0.0.1, a port the OS picks) and che
   - the band's clock reads the envelope's now; the window controls show (frameless);
   - the Status dot is amber for journal warnings or unreadable notes, red when a source needs the student, else none;
   - #tasks asks state with view "all", #class/<slug> marks that class, an unknown route falls back to Home, and a
-    route with no registered page leaves #center empty, all without an error.
+    route with no registered page leaves #center empty, all without an error;
+  - a second route change before the first's view transition is ready (#tasks, then #calendar a task later) lands on
+    the second route with no page error: the skipped transition's ready rejection is handled (S-01).
 
 Then the sidebar, on base-courses (1280x800 light and dark, 820x600 light): the peek opens after about 350 ms
 and not before, a mouse click inside does not hold it, it folds about 400 ms after the pointer leaves, Escape
@@ -161,6 +163,11 @@ def check_one(page, base, set_name, size, theme, text, want):
     go(page, "#constructor", "home")
     q = page.evaluate(PROBE)
     need(q["route"] == "home", "#constructor resolves to %s" % q["route"])
+    # S-01: a second route change before the first's view transition is ready skips that transition; its ready
+    # promise rejects, and the router handles it (an unhandled rejection is a page error here)
+    page.evaluate("() => new Promise(r => { location.hash = '#tasks'; setTimeout(() => { location.hash = '#calendar'; setTimeout(r, 0); }, 0); })")
+    page.wait_for_function("() => document.documentElement.getAttribute('data-route') === 'calendar' && !document.documentElement.classList.contains('vt')", timeout=5000)
+    page.wait_for_timeout(200)
     go(page, "#home", "home")
     page.wait_for_timeout(300)
 

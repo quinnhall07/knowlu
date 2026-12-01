@@ -11,7 +11,8 @@ Binds 127.0.0.1 on a port the OS picks (port 0) and serves:
 The stub stands in for Tauri's window.__TAURI__: core.invoke answers from the named envelope set and records every
 call in window.__fixture.calls; event.emit records in window.__fixture.events; window.getCurrentWindow() is a window
 that does nothing. Setting window.__fixture.now (a check's) makes every state answer carry that `now` with the
-envelope's revision unchanged, as a later poll of an unchanged vault does (checks/t05.py). It freezes Date at 2026-08-28T09:00 local (the surface oracle's pinned now), so every date word is
+envelope's revision unchanged, as a later poll of an unchanged vault does (checks/t05.py); setting
+window.__fixture.revision as well makes every state answer carry that revision, as a poll of a changed vault does. It freezes Date at 2026-08-28T09:00 local (the surface oracle's pinned now), so every date word is
 the same on any day. Every answer carries the app's CSP from app/tauri.conf.json, with only connect-src widened by
 'self' for the stub's own fetches (csp(), below). Nothing here is shipped, and nothing is written under app/static.
 
@@ -71,7 +72,7 @@ STUB = r"""
   window.Date = FixedDate;
 
   var SET = new URLSearchParams(location.search).get("set") || "base-courses";
-  var F = window.__fixture = { set: SET, calls: [], events: [], window: [], now: null };
+  var F = window.__fixture = { set: SET, calls: [], events: [], window: [], now: null, revision: null };
   var cache = {};
   function load(name) {
     if (!cache[name]) {
@@ -98,6 +99,8 @@ STUB = r"""
           var out = copy(env);
           /* a check moves the minute with the revision unchanged, as the engine's revision leaves now out (I2) */
           if (F.now && out.state) { out.state.now = F.now; }
+          /* and a check that sets a revision stands for a vault that changed (a new day re-ranks it) */
+          if (F.revision && out.state) { out.state.revision = F.revision; }
           return out;
         });
       }

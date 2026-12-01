@@ -26,7 +26,8 @@ scroll, and only `#center` scrolls; the theme and the 88% / 100% zoom follow the
 the sidebar lists the courses whose status is absent or `active`; the clock reads the envelope's
 `now`; the window controls show; the Status dot is amber for warnings or unreadable notes and red
 when a source needs the student. Then `#tasks` asks `state` with view `all`, `#class/<slug>` marks
-that class, `#constructor` falls back to Home, and a route with no page leaves `#center` empty.
+that class, `#constructor` falls back to Home, and a route with no page leaves `#center` empty. A second
+route change before the first's view transition is ready lands on the second route with no page error.
 On `base-courses` it then checks the sidebar: the peek opens after about 350 ms and not before, a
 mouse click inside does not hold it, it folds about 400 ms after the pointer leaves, and Escape folds
 it; pinned, it is the wide sidebar.
@@ -42,7 +43,8 @@ Page tasks add their own DOM checks to `run.py` as their pages land.
   any day. A command that takes `view` answers with the set's envelope for that view; anything not
   staged answers `{ok: false}`. A check that sets `window.__fixture.now` gets every `state` answer
   with that `now` and the envelope's revision unchanged, as a later poll of an unchanged vault
-  carries (`checks/t05.py`, whole-branch review I2). Every answer carries the app's own
+  carries (`checks/t05.py`, whole-branch review I2); one that also sets `window.__fixture.revision` gets that
+  revision too, as a poll of a changed vault carries. Every answer carries the app's own
   Content-Security-Policy, read from `app/tauri.conf.json`, with only `connect-src` widened by
   `'self'` for the stub's envelope fetches, so a page change the app's CSP denies fails here too
   (a refusal is a console error).

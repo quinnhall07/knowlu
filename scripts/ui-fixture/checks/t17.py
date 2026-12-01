@@ -20,7 +20,9 @@ no account.
 | t17-setup | the base unchanged; the wizard's mail offer taken and no setup running, a guided Gmail setup waiting on the student |
 
 Checks, for every size (820x600, 1280x800) x theme x text size: no console or page error, no horizontal scroll, only
-#center scrolls, then each case's own assertions (CASES); the full interaction runs at 1280x800 light and 820x600 dark
+#center scrolls, then each case's own assertions (CASES; on t17-sources the source heads-up's row ends with Since and
+its opened_at in local 12-hour time, H-17, and fmt.js reads a UTC stamp as its instant and a non-stamp as nothing, review
+M1 and M3); the full interaction runs at 1280x800 light and 820x600 dark
 larger. The setup and owed cases hold the launch's account_status answer (HOLD_ACCOUNT) until the check releases it, so
 the first open is seen to wait for the account check (M10; review M2: KnowluAccount.after, however long it takes). The
 mail sheet names #sheet and nests no dialog of its own (review M9). Shots go to target/ui-shots/t17-<case>-<w>x<h>-<theme>-<text>.png (never committed). Exit 1 on any failure.
@@ -28,6 +30,7 @@ mail sheet names #sheet and nests no dialog of its own (review M9). Shots go to 
 import argparse
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -55,9 +58,10 @@ GRADES = [
     ("jkl-120-outline", "jkl-120", "item", "Essay outline", "Essays", 41, 50, "graded", "2026-08-24T23:59"),
 ]
 FETCHED_AT = "2026-08-28T13:00:00Z"
+OPENED_AT = "2026-08-27T10:00:00.000Z"  # the heads-up's opened_at, journal::now_ts's form: the row's Since (H-17)
 HEADS_UP = "\n".join([
     "---", "type: info", "id: info_f1x7ure171", "status: open", "kind: heads-up", "title: " + mb.yaml_text("Gmail has gone quiet"),
-    "opened_at: " + mb.yaml_text("2026-08-27T10:00:00.000Z"), "opened_by: " + mb.yaml_text("agent:knowlu.gmail"),
+    "opened_at: " + mb.yaml_text(OPENED_AT), "opened_by: " + mb.yaml_text("agent:knowlu.gmail"),
     "close_key: " + mb.yaml_text("gmail-source:quiet"), "expires: null", "closed_at: null", "closed_by: null", "---", "",
     "Knowlu has found no mail in your Gmail for a week.", "",
 ])
@@ -252,6 +256,16 @@ def no_mail_in_events(page, need, words):
         need(w not in sent, "no usage event carries %r" % w)
 
 
+def since_want(parts):
+    """The Since line for a moment's local parts [year, month, day, weekday, hour, minute], written out here, not by
+    fmt.js: "Since 5 AM" when it is the envelopes' today (Aug 28), else "Since Thu Aug 27, 5 AM"."""
+    y, mo, d, wd, hr, mi = parts
+    clock = "%d%s %s" % (hr % 12 or 12, ":%02d" % mi if mi else "", "AM" if hr < 12 else "PM")
+    if (y, mo, d) == (2026, 8, 28):
+        return "Since " + clock
+    return "Since %s %s %d, %s" % (["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][wd], ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][mo - 1], d, clock)
+
+
 def check_sources(page, full, need):
     a = answers_of("t17-sources")
     settled(page)
@@ -273,6 +287,19 @@ def check_sources(page, full, need):
     need(shown(page, "#set-email-keep") and page.get_attribute("#set-email-keep", "aria-checked") == "true", "the saved sign-in switch is on")
     issue = text_of(page, "#set-src-issues") or ""
     need("Gmail has gone quiet" in issue and "Knowlu has found no mail in your Gmail for a week." in issue, "the source heads-up: %r" % issue)
+    # H-17: the row says since when, its opened_at (UTC) in the browser's local time, 12-hour
+    want = since_want(page.evaluate("(x) => { const d = new Date(x); return [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getDay(), d.getHours(), d.getMinutes()]; }", OPENED_AT))
+    lines = page.evaluate("() => Array.from(document.querySelectorAll('#set-src-issues li .st-hint')).map(p => p.textContent)")
+    need(lines == ["Knowlu has found no mail in your Gmail for a week.", want], "the heads-up's lines are its text, then %r: %s" % (want, lines))
+    need(bool(lines) and re.match(r"^Since (\w{3} \w{3} \d{1,2}, )?\d{1,2}(:\d{2})? (AM|PM)$", lines[-1] or ""), "Since is in 12-hour form: %s" % lines[-1:])
+    # review M1, M3: fmt.js reads a UTC stamp (now_ts's .mmmZ, a bare Z, an offset) as that instant, and nothing looser
+    fmt = page.evaluate("""(xs) => xs.map(x => { const p = KnowluFmt.parse(x); return p ? [p.d.getTime(), p.time] : null; })""",
+                        [OPENED_AT, FETCHED_AT, "2026-08-28T15:00:00+02:00", "Aug 27", "2026-08-27 10:00 GMT"])
+    utc = page.evaluate("(xs) => xs.map(x => new Date(x).getTime())", [OPENED_AT, FETCHED_AT, "2026-08-28T13:00:00Z"])
+    need(fmt[:3] == [[utc[0], True], [utc[1], True], [utc[2], True]], "a UTC stamp parses as its instant: %s" % fmt[:3])
+    need(fmt[3:] == [None, None], "a string that is no stamp parses as nothing, never a guessed date: %s" % fmt[3:])
+    read = page.evaluate("(x) => KnowluFmt.read(x)", "2026-08-28T13:00:00.000Z")
+    need(read.startswith("Read "), "a grades fetched_at in now_ts's form says when it was read: %r" % read)
     need(not page.evaluate("() => Array.from(document.querySelectorAll('[data-section=\"sources\"] [data-start]')).some(b => b.disabled)"), "nothing is owed: every start control is free")
     if not full:
         return

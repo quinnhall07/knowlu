@@ -7,7 +7,8 @@
                     mounts (the frame's account_status answer reaches account()), never at launch (P4, M5)
      School email   mail_setup_progress's sentence, Show progress, Connect school email, From your email; then one row
                     per mailbox of mail_status, and the saved-sign-in switch
-     a line per S.issues_panel.sources entry (a source that needs the student), from the read model
+     a line per S.issues_panel.sources entry (a source that needs the student), from the read model, with Since and
+                    when it was opened (its since), in local 12-hour time
    Every control that starts a source or a setup carries data-start and the update-owed lock (KnowluKit.owed() inside
    KnowluKit.owedHtml); Disconnect, Forget, Turn off email and Cancel stay free. While the update is owed the section's
    first line says why, in words (KnowluKit.OWED_LINE, note §5). Nothing here sends a usage event, and
@@ -383,10 +384,21 @@
   }
   /* ---- end mail settings ---- */
 
-  /* ---- source issues: an open heads-up for a source in trouble (S.issues_panel.sources), its title and the note's
-     first line, read from the read model ---- */
+  /* ---- source issues: an open heads-up for a source in trouble (S.issues_panel.sources), its title, the note's
+     first line and since when (its since, the note's opened_at), read from the read model ---- */
+  /* "Since 9:02 AM" today, else "Since Thu Aug 27, 5 AM", in local time: since is a UTC stamp (journal::now_ts), a
+     local one or a bare day, read by fmt.js alone; "" when fmt.js cannot read it (H-17, review M1) */
+  function sinceText(x) {
+    var p = KnowluFmt.parse(x);
+    if (!p) { return ""; }
+    var d = p.d;
+    if (!p.time) { return "Since " + KnowluFmt.date(d); }
+    return "Since " + (KnowluFmt.day(d) === "Today" ? "" : KnowluFmt.date(d) + ", ") + KnowluFmt.clock(d);
+  }
   function issueRowHtml(r) {
-    return '<li class="st-row st-src" data-id="' + h(r.id) + '" data-kind="info"><span class="st-logo" aria-hidden="true"></span><div class="st-l"><p class="st-n">' + h(r.title) + '</p><p class="st-hint st-bad">' + h(r.text) + "</p></div></li>";
+    var since = sinceText(r.since);
+    var sinceHtml = (since ? '<p class="st-hint">' + h(since) + "</p>" : "");
+    return '<li class="st-row st-src" data-id="' + h(r.id) + '" data-kind="info"><span class="st-logo" aria-hidden="true"></span><div class="st-l"><p class="st-n">' + h(r.title) + '</p><p class="st-hint st-bad">' + h(r.text) + "</p>" + sinceHtml + "</div></li>";
   }
   function drawIssues() {
     var el = byId("set-src-issues");

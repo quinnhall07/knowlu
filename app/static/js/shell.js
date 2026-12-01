@@ -307,20 +307,23 @@
     if (typeof w.onResized === "function") { w.onResized(function () { syncMax(w); }).catch(function () {}); }
   }
 
-  /* ---- the clock: the read model's now (D5), redrawn with each state and each poll (an unchanged revision still
-     moves now, I2) ---- */
+  /* ---- the clock: the read model's now (D5), asked for with each state and each poll (an unchanged revision still
+     moves now, I2), and rebuilt only when its text changed (S-04) ---- */
+  var CLOCK = null;  /* the text #clock shows: its date and time, "" for none */
   function drawClock() {
     var st = KnowluData.state();
     var p = st && st.now ? KnowluFmt.parse(st.now) : null;
+    var parts = p ? [KnowluFmt.date(p.d), KnowluFmt.clock(p.d)] : [];
+    var key = parts.join("\n");
+    if (key === CLOCK) { return; }
+    CLOCK = key;
     var c = $("clock");
     c.textContent = "";
-    if (!p) { return; }
-    var a = document.createElement("span");
-    a.textContent = KnowluFmt.date(p.d);
-    var b = document.createElement("span");
-    b.textContent = KnowluFmt.clock(p.d);
-    c.appendChild(a);
-    c.appendChild(b);
+    parts.forEach(function (text) {
+      var s = document.createElement("span");
+      s.textContent = text;
+      c.appendChild(s);
+    });
   }
 
   window.KnowluPanel = {

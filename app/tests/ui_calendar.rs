@@ -297,3 +297,23 @@ fn the_now_line_follows_the_minute_between_revisions() {
         assert!(tick.contains(part), "the minute moves {part}");
     }
 }
+
+/// S-05 (v0.4.2, H-15): the day turns at midnight on both paths. A poll whose revision is unchanged (`nowMoved`)
+/// and a new revision (`update`) each read `your_week` again when today is not the day it was read for, and the grid is
+/// drawn with the new today (`DRAWN_DAY`). The fake-clock DOM check that crosses midnight both ways is
+/// `scripts/ui-fixture/checks/t05.py` ("midnight"); it passed against this code unchanged.
+#[test]
+fn the_calendar_turns_the_day_at_midnight_on_both_paths() {
+    not_placeholder("js/pages/calendar.js");
+    let js = grid_js();
+    let tick = fn_body(&js, "function nowMoved(");
+    let same = tick.find("if (key === NOW_MIN) { return; }").expect("an unchanged minute does nothing");
+    let turn = tick.find("if (todayIso() !== DRAWN_DAY) { if (todayIso() !== WEEK_DAY) { loadWeek(); } draw(); return; }").expect("the poll path turns the day");
+    assert!(same < turn, "the day turns once the minute moved: {tick}");
+    let update = fn_body(&js, "update: function (");
+    let week = update.find("if (S && todayIso() !== WEEK_DAY) { loadWeek(); }").expect("a new revision on a new day reads your_week again");
+    let draw = update.find("draw();").expect("and draws the grid");
+    assert!(week < draw, "your_week is asked for before the grid is drawn: {update}");
+    assert!(fn_body(&js, "function loadWeek(").contains("WEEK_DAY = asked;"), "loadWeek records the day it read for");
+    assert!(fn_body(&js, "function draw(").contains("DRAWN_DAY = TODAY;"), "draw records the day it drew as today");
+}
