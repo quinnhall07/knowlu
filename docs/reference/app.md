@@ -30,8 +30,8 @@ Moved verbatim out of `CLAUDE.md` on 2026-09-29 so the file every session loads 
   before the opener, and again inside it, since the `"open"` verb on a file would run the file) or
   when `ShellExecuteW` returns 32 or less. It opens by `ShellExecuteW` alone (no `explorer.exe`, no
   child process, no shell string), on a thread of its own with COM initialised as a single-threaded
-  apartment, as that function's documentation asks, and shares nothing with `account.rs`'s browser opener; the tray's
-  *Open vault folder* still spawns `explorer.exe` with the path. It writes nothing.
+  apartment, as that function's documentation asks, and shares nothing with `account.rs`'s browser
+  opener; the tray's *Open vault folder* still spawns `explorer.exe` with the path. It writes nothing.
 - **The UA registrar (commitment model phase 3; spec `docs/specs/2026-09-26-commitment-model-phase3-design.md`).**
   Three console commands in `app/src/registrar.rs`, none in the wizard's list. `open_registrar_window`
   opens `lms_link`'s incognito, capability-less sign-in window on the school's registrar
