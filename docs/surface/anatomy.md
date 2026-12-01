@@ -435,7 +435,11 @@ fact. The settings panel is an **overlay** over a running console, and nothing i
 - **Re-opened tasks drop out:** a later `status → active` record takes the row off until the note
   closes again (then it is listed at that later close), and so does a `tasks/` note that reads
   `status: active` now, set back by hand. Nothing in `archive/` counts as open.
-- **Row shape:** `id` (the closing record's, or `null`), `title` (the note's own, as an open row
+- **A later close moves the row:** a listed task closed again (deleted after its tick, say) is listed
+  at that later close. A new note created at a listed note's old path is a different note with its
+  own row; the old row stays with its note where it lives now.
+- **Row shape:** `id` (the note's `id:`, as the closing record carries it; `null` when the note had
+  none), `title` (the note's own, as an open row
   carries it: the file stem when it has none), `course` (the note's `course:`; the key is left out
   when the note has none or it is blank, so a class page can filter its own done list), `mark`,
   `when` (the latest close, vault-local `YYYY-MM-DD HH:MM`), `path` (where the note was when it

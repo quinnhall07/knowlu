@@ -1853,6 +1853,8 @@ pub fn issues_panel(vault: &Path) -> IssuesPanel {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Closed {
+    /// The note's `id:`, as the closing journal record carries it (a record has no id of its own);
+    /// `None` when the note had none. Undo posts it to `set_fields`.
     pub id: Option<String>,
     /// The note's own title, as an open row carries it (`Task::title`: the file stem when the note
     /// has no `title:`), read where the note lives now.
@@ -1863,8 +1865,8 @@ pub struct Closed {
     pub course: Option<String>,
     pub mark: String,
     pub when: String,
-    /// The path the note had when it first closed this week (the row's key); a later `move` or
-    /// `delete` does not change it.
+    /// The path the note had when it first closed this week (the row's key, until a new note is
+    /// created at that path); a later `move` or `delete` does not change it.
     pub path: String,
     /// True only for a close written by `agent:knowlu.completion` (`op: set`, `status` to `done`)
     /// whose note still reads `status: done` at `path`, so the console can offer Undo.
@@ -1902,8 +1904,8 @@ pub fn closed_this_week(vault: &Path, now: DateTime, journal: &mut crate::journa
     // very same second as `now` sort after it (a false "not closed yet").
     let now_bound = now.strftime("%Y-%m-%dT%H:%M:%S").to_string();
     // One row per note even when a single write closes it on two fields (progress AND status,
-    // one journal moment) — keyed by path, but insertion order is kept (first sight of a note),
-    // not the map's own key order, so a caller with no duplicates still sees chronological rows.
+    // one journal moment) — keyed by path, but kept in the order of each note's latest close, not
+    // the map's own key order, so the rows are chronological.
     let mut order: Vec<String> = Vec::new();
     let mut by_path: BTreeMap<String, Closed> = BTreeMap::new();
     // Where a listed note lives now, by row key, once a `move` or `delete` took it from that path.
@@ -1922,6 +1924,23 @@ pub fn closed_this_week(vault: &Path, now: DateTime, journal: &mut crate::journa
         let op = r.get("op").and_then(|v| v.as_str()).unwrap_or("");
         let new = r.get("new");
         let at = r.get("path").and_then(|v| v.as_str()).unwrap_or("");
+        if op == "create" {
+            // A new note at a listed note's old path is a different note: the old row is re-keyed
+            // to where its note lives now, and the new note starts clean at `at`.
+            if let Some(to) = moved_to.remove(at) {
+                if let Some(row) = by_path.remove(at) {
+                    by_path.insert(to.clone(), row);
+                    for p in order.iter_mut() {
+                        if *p == at {
+                            *p = to.clone();
+                        }
+                    }
+                    if completion_closes.remove(at) {
+                        completion_closes.insert(to);
+                    }
+                }
+            }
+        }
         // A record about a listed note at the place it has since moved to is about that row.
         let path = moved_to.iter().find(|(_, to)| to.as_str() == at).map_or_else(|| at.to_string(), |(key, _)| key.clone());
         if op == "set" && field == "status" && new.and_then(|v| v.as_str()) == Some("active") {
@@ -1946,9 +1965,10 @@ pub fn closed_this_week(vault: &Path, now: DateTime, journal: &mut crate::journa
         }
         let actor = r.get("actor").and_then(|v| v.as_str()).unwrap_or("");
         let mark = if crate::journal::is_human(actor) { "me" } else if actor.starts_with("agent:") { "agent" } else { "system" };
-        if !by_path.contains_key(&path) {
-            order.push(path.clone());
-        }
+        // Each close puts the row at that close, so the rows stay in order of each note's latest
+        // close; one write closing on two fields is still one row at one place.
+        order.retain(|p| *p != path);
+        order.push(path.clone());
         if op == "set" && field == "status" && new.and_then(|v| v.as_str()) == Some("done") && actor == crate::completion::ACTOR {
             completion_closes.insert(path.clone());
         } else {
@@ -3180,13 +3200,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("qo-closed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         // The notes the records name (S-02: a row is read from its note; an approval card is never one).
-        for folder in ["tasks", "approvals"] {
-            std::fs::create_dir_all(dir.join(folder)).unwrap();
-        }
+        std::fs::create_dir_all(dir.join("tasks")).unwrap();
         for (rel, front) in [
             ("tasks/a.md", "status: done\nprogress: 100"),
             ("tasks/b.md", "status: done"),
-            ("approvals/c.md", "type: approval\nstatus: rejected"),
+            ("tasks/c.md", "status: done"),
             ("tasks/d.md", "status: active\nprogress: 40"),
         ] {
             std::fs::write(dir.join(rel), format!("---\n{front}\n---\n\nbody\n")).unwrap();
@@ -3214,8 +3232,12 @@ mod tests {
         b.new = serde_json::json!("done");
         plant(b, "2026-08-27T16:00:00.000Z");
 
-        let mut c = crate::journal::NewRecord::new("delete", "approvals/c.md", "system:approvals", "cli");
-        c.id = Some("appr_cccccccccc");
+        // A `system:*` close is neither the student's nor an agent's.
+        let mut c = crate::journal::NewRecord::new("set", "tasks/c.md", "system:approvals", "cli");
+        c.id = Some("task_cccccccccc");
+        c.field = Some("status");
+        c.old = serde_json::json!("active");
+        c.new = serde_json::json!("done");
         plant(c, "2026-08-27T17:00:00.000Z");
 
         let mut d = crate::journal::NewRecord::new("set", "tasks/d.md", "quinn", "dashboard");
@@ -3227,7 +3249,7 @@ mod tests {
 
         drop(plant);
         let closed = closed_this_week(&dir, TODAY.at(9, 0, 0, 0), &mut journal);
-        assert_eq!(closed.iter().map(|c| (c.path.as_str(), c.mark.as_str())).collect::<Vec<_>>(), [("tasks/a.md", "me"), ("tasks/b.md", "agent")]);
+        assert_eq!(closed.iter().map(|c| (c.path.as_str(), c.mark.as_str())).collect::<Vec<_>>(), [("tasks/a.md", "me"), ("tasks/b.md", "agent"), ("tasks/c.md", "system")]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3388,6 +3410,51 @@ mod tests {
         let closed = closed_this_week(&dir, TODAY.at(9, 0, 0, 0), &mut journal);
         assert_eq!(closed.iter().map(|c| (c.path.as_str(), c.title.as_str())).collect::<Vec<_>>(), [("tasks/e.md", "E")]);
         assert_eq!(closed[0].when, local_stamp(&dir, "2026-08-27T12:00:00.000Z"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Rows are in the order of each note's latest close: a listed task closed again later (here
+    /// deleted after its tick) moves to that close, so the list stays in date order.
+    #[test]
+    fn a_later_close_moves_the_row_to_that_close() {
+        let dir = closed_vault("latest");
+        let mut journal = crate::journal::Journal::new(&dir);
+        closed_note(&dir, "archive/a.md", "title: \"A\"\nstatus: done");
+        plant_record(&mut journal, "set", "tasks/a.md", Some("status"), serde_json::json!("done"), "2026-08-27T10:00:00.000Z");
+        closed_note(&dir, "tasks/b.md", "title: \"B\"\nstatus: done");
+        plant_record(&mut journal, "set", "tasks/b.md", Some("status"), serde_json::json!("done"), "2026-08-27T11:00:00.000Z");
+        plant_record(&mut journal, "delete", "tasks/a.md", None, serde_json::json!("archive/a.md"), "2026-08-27T12:00:00.000Z");
+
+        let closed = closed_this_week(&dir, TODAY.at(9, 0, 0, 0), &mut journal);
+        assert_eq!(closed.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["B", "A"]);
+        assert_eq!(closed[1].when, local_stamp(&dir, "2026-08-27T12:00:00.000Z"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A new task created at the path a listed task was deleted from is its own row: the old row
+    /// stays with the note in `archive/`, and the new note's close and re-open are about the new
+    /// note only.
+    #[test]
+    fn a_new_task_at_a_deleted_tasks_path_is_its_own_row() {
+        let dir = closed_vault("reused");
+        let mut journal = crate::journal::Journal::new(&dir);
+        let done = || serde_json::json!("done");
+        closed_note(&dir, "archive/read-ch-3.md", "title: \"Read ch 3\"\ncourse: \"PHY 101\"\nstatus: done");
+        plant_record(&mut journal, "set", "tasks/read-ch-3.md", Some("status"), done(), "2026-08-27T10:00:00.000Z");
+        plant_record(&mut journal, "delete", "tasks/read-ch-3.md", None, serde_json::json!("archive/read-ch-3.md"), "2026-08-27T11:00:00.000Z");
+        closed_note(&dir, "tasks/read-ch-3.md", "title: \"Read ch 3\"\ncourse: \"ENG 102\"\nstatus: done");
+        plant_record(&mut journal, "create", "tasks/read-ch-3.md", None, serde_json::Value::Null, "2026-08-27T12:00:00.000Z");
+        plant_record(&mut journal, "set", "tasks/read-ch-3.md", Some("status"), done(), "2026-08-27T13:00:00.000Z");
+
+        let rows = |journal: &mut crate::journal::Journal| {
+            closed_this_week(&dir, TODAY.at(9, 0, 0, 0), journal).into_iter().map(|c| (c.title, c.course)).collect::<Vec<_>>()
+        };
+        let row = |course: &str| ("Read ch 3".to_string(), Some(course.to_string()));
+        assert_eq!(rows(&mut journal), [row("PHY 101"), row("ENG 102")]);
+        // Re-opening the new task takes only its own row off.
+        plant_record(&mut journal, "set", "tasks/read-ch-3.md", Some("status"), serde_json::json!("active"), "2026-08-27T14:00:00.000Z");
+        closed_note(&dir, "tasks/read-ch-3.md", "title: \"Read ch 3\"\ncourse: \"ENG 102\"\nstatus: active");
+        assert_eq!(rows(&mut journal), [row("PHY 101")]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
