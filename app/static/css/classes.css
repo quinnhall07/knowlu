@@ -132,6 +132,11 @@
 }
 .cp-dnm:active { transform: translateY(var(--press)); }
 .cp-dmin, .cp-ddue { justify-self: end; color: var(--ink-2); white-space: nowrap; }
+/* the class's done list (F-19): under the open rows, read-only; a close is drawn checked in the class's colour */
+.cp-dh { display: flex; align-items: flex-end; min-height: 40px; padding-bottom: 8px; font: 600 var(--t-small)/1.2 var(--sans); color: var(--ink-2); }
+.cp-dd::after { content: none; }
+.cp-dd > .cp-dnm { display: flex; align-items: center; cursor: default; color: var(--ink-3); }
+.cp-dd > .cp-ddue { grid-column: 4; }
 .cp-foot { display: flex; align-items: center; min-height: var(--h-tap); border-top: var(--hair) solid var(--line-2); }
 
 /* ---------- Grade: the figure as text, when it was read, Hide at the right ---------- */

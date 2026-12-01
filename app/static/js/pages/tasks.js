@@ -3,7 +3,9 @@
    Open    S.list.rows, grouped Late / Today / This week / Later / No date by the row's due against S.now (the one
            date rule, fmt.js); inside a group the rows keep the sort's order, which is the engine's own unless the
            student picks another. S.list.unreadable is a line above the list, whatever the tab (I1).
-   Done    S.closed_this_week, with Undo only on a row whose undo the engine set (set_fields status active).
+   Done    S.closed_this_week as the engine sends it (closed tasks only, in the order of each latest close; S-02):
+           the title, the class as an open row draws it (F-19), when and who, and Undo only on a row whose undo the
+           engine set (set_fields status active).
    All     both, Done last.
    Columns check, Task, Class, Due, Estimate. No Priority column (ruling 7) and no Type: no row carries a type.
    Sort    priority (the engine's order, the default), due date, name, class, estimate.
@@ -20,7 +22,6 @@
   var CHEVRON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
   var PLUS = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3.5v11M3.5 9h11"/></svg>';
   var LOUPE = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M7.8 13.1a5.3 5.3 0 1 0 0-10.6 5.3 5.3 0 0 0 0 10.6zM11.6 11.6l3.9 3.9"/></svg>';
-  var DONE_MARK = '<span class="ck tk-done" aria-hidden="true"><svg viewBox="0 0 22 22"><circle cx="11" cy="11" r="10"/><path d="M6.6 11.4l3 3 5.8-6.2"/></svg></span>';
   var NO_DATE_HTML = '<span class="tk-due tk-none">No date</span>';
   var CLEAR_HTML = '<button class="tbtn" type="button" data-tk-clear>Clear filters</button>';
   var HEAD_HTML = '<li class="tk-cols" aria-hidden="true"><span></span><span>Task</span><span>Class</span><span>Due</span><span class="tk-num">Estimate</span></li>';
@@ -88,10 +89,11 @@
     }
     return true;
   }
-  /* a close carries no class and no due, so a class or due filter leaves it out */
+  /* a close carries its class but no due: the class filter and search apply, a due filter leaves it out */
   function keepClosed(k) {
-    if (CLS || DUE) { return false; }
-    return !Q || String(k.title || "").toLowerCase().indexOf(Q) >= 0;
+    if (CLS && slugOf(k) !== CLS) { return false; }
+    if (DUE) { return false; }
+    return !Q || (String(k.title || "") + " " + classWords(k)).toLowerCase().indexOf(Q) >= 0;
   }
   function dueKey(r) { return r.due ? String(r.due) : "9999"; }
   function cmp(a, b) {
@@ -131,8 +133,8 @@
   }
   function closedHtml(k) {
     var who = Object.prototype.hasOwnProperty.call(WHO, k.mark) ? WHO[k.mark] : "";
-    return '<li class="tk-row is-closed" data-id="' + h(k.id || "") + '" data-kind="task">' + DONE_MARK + '<span class="tk-nm">' + h(k.title) + "</span>" +
-      '<span class="tk-cls tk-who">' + h(who) + '</span><span class="tk-due">' + h(KnowluFmt.done(k.when)) + "</span>" +
+    return '<li class="tk-row is-closed" data-id="' + h(k.id || "") + '" data-kind="task">' + KnowluKit.doneMarkHtml(k.course) + '<span class="tk-nm">' + h(k.title) + "</span>" +
+      classHtml(k) + '<span class="tk-due">' + h(KnowluFmt.done(k.when)) + (who ? '<span class="tk-who"> · ' + h(who) + "</span>" : "") + "</span>" +
       (k.undo && k.id ? '<span class="tk-min"><button class="tbtn" type="button" data-undo-close="' + h(k.id) + '">Undo</button></span>' : '<span class="tk-min"></span>') + "</li>";
   }
   function groupHtml(label) {

@@ -143,6 +143,11 @@ a { color: inherit; text-decoration: none; }
 .ck:active { transform: translateY(var(--press)); }
 .ck:focus-visible { outline-offset: -6px; }
 .ck:disabled { cursor: default; }
+/* a close's mark (KnowluKit.doneMarkHtml): the check drawn done, a picture that takes no press */
+.ck-done { cursor: default; }
+.ck-done circle { fill: var(--cc, var(--ink)); }
+.ck-done path { stroke-dashoffset: 0; }
+.ck-done:active { transform: none; }
 
 /* ---------- buttons ---------- */
 /* the red action: one per screen */

@@ -21,6 +21,8 @@
                                  no Done toast, for a page with an Undo of its own (Lock in's beat). A refusal is said.
    KnowluKit.uncheck(row, old)   set_fields {progress: old, status: "active"} (the Undo)
    KnowluKit.markHtml(course)    the class mark (.mk in the course's slot; ink with no entry)
+   KnowluKit.doneMarkHtml(course)  a close's mark: the check drawn done in the course's slot (A8; ink with no entry), a
+                                 picture and never a control, so it writes nothing (Tasks > Done, a class's done list)
    KnowluKit.toast(text, action, fn, isError, ms)   a quiet line at the foot of the window, with one optional action;
                                  it closes after ms (6 s, or 8 s for an error, when ms is not a number) and answers its
                                  element, so a page that keeps one toast at a time can remove the last one
@@ -85,6 +87,10 @@
   function markHtml(course) {
     var slot = KnowluCourses.slot(KnowluCourses.match(course));
     return '<i class="mk' + (slot ? " " + h(slot) : "") + '" aria-hidden="true"></i>';
+  }
+  function doneMarkHtml(course) {
+    var slot = KnowluCourses.slot(KnowluCourses.match(course));
+    return '<span class="ck ck-done no-preview' + (slot ? " " + h(slot) : "") + '" aria-hidden="true">' + CHECK_SVG + "</span>";
   }
   function checkHtml(row) {
     var slot = KnowluCourses.slot(KnowluCourses.match(row.course));
@@ -215,6 +221,7 @@
     },
     checkHtml: checkHtml,
     markHtml: markHtml,
+    doneMarkHtml: doneMarkHtml,
     toast: toast,
     refusal: refusal,
     watchSeen: watchSeen,

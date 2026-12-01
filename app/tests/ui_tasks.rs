@@ -94,6 +94,51 @@ fn closed_this_week_offers_undo_only_where_the_engine_says_so() {
     assert!(js.contains("closest(\"[data-undo-close]\")"), "the button is bound");
 }
 
+/// S-02/H-13 (v0.4.2): Done lists `S.closed_this_week` as the engine sends it. The engine alone
+/// decides what is a closed task (approval cards, commitments and re-opened tasks are its to leave
+/// out), so the page never filters a close by its path or kind, and never re-orders the list: the
+/// rows keep the order of each note's latest close, whatever the sort.
+#[test]
+fn done_lists_the_closed_list_as_it_comes() {
+    let js = tasks_js();
+    let draw = fn_body(&js, "function draw(");
+    assert!(draw.contains("var closedAll = Array.isArray(st.closed_this_week) ? st.closed_this_week : [];"), "Done reads S.closed_this_week: {draw}");
+    assert!(draw.contains("closedAll.filter(keepClosed)"), "only the page's own filters apply to a close: {draw}");
+    assert!(!draw.contains("sorted(closed") && !draw.contains("closed.sort(") && !draw.contains("closedAll.sort("), "the closes keep the engine's order: {draw}");
+    let keep = fn_body(&js, "function keepClosed(");
+    let row = fn_body(&js, "function closedHtml(");
+    for (f, body) in [("keepClosed", &keep), ("closedHtml", &row)] {
+        for no in ["k.path", "approvals/", "commitments/", "k.kind", "k.type", "status"] {
+            assert!(!body.contains(no), "{f} second-guesses the engine's closed list ({no}): {body}");
+        }
+    }
+}
+
+/// F-19/H-13 (v0.4.2): a closed row carries its class. Done draws it in the Class column as an open
+/// row does (`classHtml`, the class's mark, code and link), its done mark fills with the class colour
+/// (A8; ink with no course entry), and who closed it ("You", "Knowlu", "Lapsed") is said beside when.
+/// The class filter now applies to a close (matched the engine's way, `slugOf`), and search reads its
+/// class's words; a due filter still leaves a close out, since a close carries no due.
+#[test]
+fn a_closed_row_carries_its_class() {
+    let js = tasks_js();
+    let row = fn_body(&js, "function closedHtml(");
+    assert!(row.contains("classHtml(k)"), "the Class column is the row's class, drawn as an open row's: {row}");
+    assert!(row.contains("KnowluKit.doneMarkHtml(k.course)"), "the kit's done mark, in the row's class: {row}");
+    assert!(row.contains("h(k.title)") && row.contains("KnowluFmt.done(k.when)"), "the title through h(), when by the one date rule: {row}");
+    assert!(row.contains("tk-who") && row.contains("WHO[k.mark]"), "who closed it is still said: {row}");
+    let kit = strip_comments(&read("js/kit.js"));
+    let mark = fn_body(&kit, "function doneMarkHtml(");
+    assert!(mark.contains("KnowluCourses.slot(KnowluCourses.match(course))"), "the class's slot, matched the engine's way: {mark}");
+    assert!(mark.contains("ck ck-done no-preview") && mark.contains("<span") && !mark.contains("<button") && !mark.contains("data-ck"), "a picture, never a control: {mark}");
+    assert!(kit.contains("doneMarkHtml: doneMarkHtml,"), "the kit exports it");
+    let keep = fn_body(&js, "function keepClosed(");
+    assert!(keep.contains("if (CLS && slugOf(k) !== CLS) { return false; }"), "the class filter applies to a close: {keep}");
+    assert!(keep.contains("if (DUE) { return false; }"), "a close carries no due, so a due filter leaves it out: {keep}");
+    assert!(keep.contains("classWords(k)"), "search reads the close's class words: {keep}");
+    assert!(!tasks_css().contains("a close names no class"), "tasks.css still says a close names no class");
+}
+
 /// Note §4: New task is `create_task {fields: {title, course, due, effort_hours}}`; data.js adds the
 /// view and adopts the answer, so the page passes neither.
 #[test]

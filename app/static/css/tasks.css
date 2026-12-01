@@ -92,10 +92,7 @@ button.tk-nm:focus-visible { outline-offset: 2px; }
 /* a group: a quiet label over its rows */
 .tk-grp { display: flex; align-items: flex-end; min-height: 46px; padding: 0 8px 8px; border-bottom: var(--hair) solid var(--line); font: 600 var(--t-small)/1.2 var(--sans); color: var(--ink-2); }
 
-/* Done: a close is drawn checked in its colour (ink: a close names no class), its name quieter, its figures kept */
-.tk-done { cursor: default; }
-.tk-done circle { fill: var(--cc, var(--ink)); }
-.tk-done path { stroke-dashoffset: 0; }
+/* Done: a close is the kit's done mark in its class's colour (shell.css .ck-done), its name quieter, its figures kept */
 .tk-row.is-closed .tk-nm { color: var(--ink-3); }
 
 /* ---------- empty: one line, at most one action ---------- */
