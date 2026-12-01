@@ -282,6 +282,69 @@ Deno.test("an_unknown_price_is_never_mailed", async () => {
   for (const l of logged) assert(!l.includes("@"), `logs name the account id only: ${l}`);
 });
 
+/** Every `console.error` line written while `run` runs; the console is restored afterwards. */
+async function errorLines<T>(run: () => Promise<T>): Promise<{ out: T; logged: string[] }> {
+  const logged: string[] = [];
+  const original = console.error;
+  console.error = (...a: unknown[]) => void logged.push(a.map(String).join(" "));
+  try {
+    return { out: await run(), logged };
+  } finally {
+    console.error = original;
+  }
+}
+
+Deno.test("a_failed_stripe_call_is_logged_without_the_subscription_id_or_the_url", async () => {
+  // v0.4.2, finding 9 of the S1 report: a network error's message names the URL, and the URL names
+  // the subscription id. The read (row 1) and the move's write (row 2) both fail that way; each is
+  // logged by account id and the error's name, never its message.
+  const offline = (path: string) =>
+    Promise.reject(new TypeError(`error sending request for url (https://api.stripe.com${path})`));
+  const s = onOld(2, 12);
+  const { deps } = fakes([row(1, { started_at: DUE }), s.row], { sub_2: s.sub }, {
+    catalog: MOVE10(),
+    getSubscription: (id) => id === "sub_1" ? offline(`/v1/subscriptions/${id}`) : Promise.resolve(s.sub),
+    stripe: (path) => offline(path),
+  });
+  const { out: res, logged } = await errorLines(() => handle(jobReq(), deps));
+  assertEquals(await res.json(), { reminded: 0, moved: 0, failed: 2 });
+  assertEquals(logged, ["billing-jobs: acc-1: TypeError", "billing-jobs: acc-2: TypeError"]);
+  for (const l of logged) {
+    assert(!l.includes("sub_") && !l.includes("api.stripe.com") && !l.includes("/v1/"), l);
+  }
+});
+
+Deno.test("a_refused_stripe_call_is_logged_by_its_status", async () => {
+  const s = onOld(1, 12);
+  const { deps } = fakes([s.row], { sub_1: s.sub }, {
+    catalog: MOVE10(),
+    stripe: () => Promise.reject(new Response(null, { status: 502 })),
+  });
+  const { out: res, logged } = await errorLines(() => handle(jobReq(), deps));
+  assertEquals(await res.json(), { reminded: 0, moved: 0, failed: 1 });
+  assertEquals(logged, ["billing-jobs: acc-1: 502"]);
+});
+
+Deno.test("the_moves_own_refusals_keep_their_fixed_words_in_the_log", async () => {
+  // A move entry whose selling variable is unset, on an active subscriber in the window: the move's own
+  // error names the plan key (the catalog's, never an id), and that sentence is still logged.
+  const catalog = resolveCatalog(
+    {
+      termsVersion: TERMS_VERSION,
+      selling: SELLING_TABLE,
+      kept: [{ key: "four_weekly", cents: 999, rule: "move", noticeDays: 10 }],
+      words: WORDS,
+    },
+    (name) => (name === priceVariable({ key: "four_weekly", cents: 999 }) ? OLD : undefined),
+  );
+  const s = onOld(1, 12);
+  const { deps, seen } = fakes([s.row], { sub_1: s.sub }, { catalog });
+  const { out: res, logged } = await errorLines(() => handle(jobReq(), deps));
+  assertEquals(await res.json(), { reminded: 0, moved: 0, failed: 1 });
+  assertEquals(logged, ["billing-jobs: acc-1: no selling price for four_weekly"]);
+  assertEquals(seen.posts, []);
+});
+
 Deno.test("the_cancel_path_names_settings_and_membership", async () => {
   const { deps, seen } = fakes([row(1, { started_at: DUE })], {
     sub_1: stripeSub(1, { price: idOf("four_weekly", 1299) }),

@@ -23,7 +23,8 @@
  * Stripe's error body can echo an email and always names the id it refused. It is logged, cut and
  * redacted of every Stripe object id (the platform's account and request ids, client secrets too),
  * emails and keys, and never returned. A refused path is never logged: it carries the id
- * (`stripePostFrom`'s own log line would, so a refusal is thrown here, before that helper reads it).
+ * (`stripePostFrom`'s own log line did until v0.4.2, so a refusal is thrown here, before that helper
+ * reads it).
  */
 import { fail } from "../_shared/http.ts";
 import { stripeGetFrom, type StripePost, stripePostFrom } from "../_shared/stripe.ts";

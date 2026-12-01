@@ -81,6 +81,42 @@ export type StripePost = (path: string, form: Record<string, string>) => Promise
  */
 export const STRIPE_API_VERSION = "2025-03-31.basil";
 
+/**
+ * v0.4.2 (finding 9 of the S1 report): the fixed name a refused POST is logged by. A path names the
+ * customer, subscription or session it acts on, so it is never logged; it is matched against this
+ * table, which is code, and only the name goes into the log. A path not in it is "a Stripe write".
+ */
+const POST_OPERATIONS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^\/v1\/customers$/, "the customer create"],
+  [/^\/v1\/checkout\/sessions$/, "the checkout session create"],
+  [/^\/v1\/checkout\/sessions\/[^/]+\/expire$/, "a checkout session expire"],
+  [/^\/v1\/billing_portal\/sessions$/, "the portal session create"],
+  [/^\/v1\/subscriptions\/[^/]+$/, "a subscription update"],
+];
+
+export function postOperation(path: string): string {
+  const bare = path.split("?")[0];
+  return POST_OPERATIONS.find(([re]) => re.test(bare))?.[1] ?? "a Stripe write";
+}
+
+/** Stripe's codes and types are lower-case words joined by `_` (`resource_missing`,
+ * `invalid_request_error`). Anything else could carry what Stripe echoed, so it is logged as `?`. */
+const STRIPE_WORD = /^[a-z]+(?:_[a-z]+)*$/;
+
+function loggedWord(v: unknown): string {
+  if (v === undefined || v === null) return "none";
+  return typeof v === "string" && v.length <= 64 && STRIPE_WORD.test(v) ? v : "?";
+}
+
+/** `(code <code>, type <type>)` from Stripe's error body: the two fields T1d logs, and nothing else. */
+export function stripeErrorTail(body: unknown): string {
+  const e = typeof body === "object" && body !== null && !Array.isArray(body)
+    ? (body as { error?: unknown }).error
+    : undefined;
+  const err = typeof e === "object" && e !== null ? e as { code?: unknown; type?: unknown } : {};
+  return `(code ${loggedWord(err.code)}, type ${loggedWord(err.type)})`;
+}
+
 export function stripePostFrom(secret: string, fetchImpl: typeof fetch): StripePost {
   return async (path, form) => {
     const res = await fetchImpl(`https://api.stripe.com${path}`, {
@@ -94,8 +130,9 @@ export function stripePostFrom(secret: string, fetchImpl: typeof fetch): StripeP
     });
     const body = await res.json() as Record<string, unknown>;
     if (!res.ok) {
-      // Stripe's error body can echo a customer email; it is logged, never returned.
-      console.error(`stripe ${path}: ${res.status} ${JSON.stringify(body)}`);
+      // Stripe's error body can echo a customer email and names the ids it refused, and the path names
+      // one too: the operation's fixed name, the status, and Stripe's code and type only. Never returned.
+      console.error(`stripe: ${postOperation(path)} answered ${res.status} ${stripeErrorTail(body)}`);
       throw fail(502, "the payment provider refused the request");
     }
     return body;
