@@ -9,12 +9,15 @@ the whole of this file:
 
 ```powershell
 supabase login                                  # Quinn's own login, once
-supabase link --project-ref <the STAGING ref>   # never the prod ref from a laptop
+supabase link --project-ref <the STAGING ref>   # never the prod ref in a checkout or worktree
 supabase db push                                # applies cloud/supabase/migrations/ in order
 supabase db push --include-all                  # when a new file sorts before one already applied
                                                 # (20260922120100/120200 on staging after 20260923000100)
 supabase functions deploy <name> --project-ref <the STAGING ref>
 ```
+
+Production is linked only in a scratch copy of `cloud/supabase`, made for one push by the main session on
+Quinn's word and removed afterwards. A working checkout or a worktree is never linked to production.
 
 Secrets are set by Quinn, from a value they produce, and are never printed:
 

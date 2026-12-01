@@ -1245,7 +1245,8 @@ the model's view of titles) stay in the legal note.
 quoted above (6). (7) is Quinn's words alone; what follows it under *Reading (7)* is this amendment's
 reading of them, not Quinn's. The ruling settles item 3 of §8 of the v0.4.1 pricing note
 (`docs/specs/2026-11-19-v041-pricing-design.md`, "the pricing note"; it is in the v0.4.1 pricing lane's
-worktree, not yet on `main`, and is cited here by section because it is being revised). (8) to (10)
+worktree, not yet on `main`, and is cited here by section because it is being revised) *(marker 2026-11-30:
+the note is on `main` now)*. (8) to (10)
 answer the note's §8 items 5, 6 and 7 as the note recommended, and Quinn signed them with the rest. The
 legal note's C26 (`:852`) and the pricing note's §8 item 1 ask for this amendment.
 
@@ -1398,7 +1399,8 @@ subscription is a new one, so their words remain true.
   consent record, the billing emails, the app) reads it from there; the published terms state the price
   in their own version, under the runbook;
 - whether a change also needs an app release or a terms release is the v0.4.1 pricing lane's design,
-  written down in its runbook (`docs/reference/price-change.md`, not yet in the repository). This
+  written down in its runbook (`docs/reference/price-change.md`, not yet in the repository *(marker
+  2026-11-30: it arrives with the lane's PR #91)*). This
   amendment does not decide it;
 - each later price change is made by its own amendment, which says what happens to students already
   subscribed.
@@ -1465,7 +1467,8 @@ T0r and S1 (its D7) record it before any page says it.
 - **Where the work goes.** Quinn ruled on 2026-11-19 that pricing moves in v0.4.1, straight after the
   v0.4.0 tag (the pricing note's opening *Authority*). On timing that ruling is later than the v0.4.0
   note's and the legal note's v0.5.0, as the pricing note says. The v0.4.1 pricing lane (the pricing note
-  and its plan, `docs/plans/2026-11-19-v041-pricing-plan.md`, neither yet on `main`) builds the billing
+  and its plan, `docs/plans/2026-11-19-v041-pricing-plan.md`, neither yet on `main` *(marker 2026-11-30: both
+  are now)*) builds the billing
   below, and the procedure and runbook of *Reading (7)*. It is Contract work: money, and `TOS_VERSION` on
   the contract list.
 - **Billing.**
@@ -1501,7 +1504,8 @@ T0r and S1 (its D7) record it before any page says it.
   D14), no old-subscriber paragraph (6) and no gift paragraph until the gift lane ships (10).
   `site/subscribed.html:13` still says seven days. The privacy page names Link once Managed Payments is
   in effect (the pricing note's D12). knowlu.com's pricing stays "to be announced" (`site/index.html:408`,
-  `:430`).
+  `:430`). *(marker 2026-11-30: this bullet describes the pages on the day of signing. `site/terms.html` and
+  `site/subscribed.html` now state the signed prices and the 14 days free.)*
 - **Quinn's words.** VISION's One edition line (`VISION.md:153-154`, which still names $9.99, a 6-month
   term and a 75% Pell price), its pilot paragraph's "discounted" (`:234`) and Launch's "$9.99" (`:236`);
   CLAUDE.md's Direction line (`CLAUDE.md:199`). The pricing note's §8 item 13 asks for them before the

@@ -43,8 +43,8 @@ older under `docs/` is history or design authority from the previous repository 
   - **Merged into the lane branch:** every build and review task: T0 to T5b, T6a, T7, T8, T10, T11, T1b, T1c, T1d, T1e
     and T1f (T1c: the checkout sends no `custom_text`; T1d: deleting an account reads Stripe first, so a former
     subscriber can delete; T1e: the webhook sends Knowlu's own confirmation when someone subscribes; T1f: the trial
-    reminder decides on what Stripe says now and names a promotion code). Not done: the rest of this docs pass
-    (T6b) and T9 (the production steps, the pre-tag live proof and the tag).
+    reminder decides on what Stripe says now and names a promotion code). Not done: the lane's final delta
+    review, PR #91's body and T9 (the production steps, the pre-tag live proof and the tag).
   - **The staging proof passed 2026-11-27** (S1, Managed Payments, and S2, the price-change rehearsal), on a build
     with T1c applied: `docs/reports/2026-11-27-v041-s1-managed-payments.md`. It found that Stripe refuses
     `custom_text` under Managed Payments, which refused every checkout press until T1c. It was driven through the
@@ -63,7 +63,7 @@ older under `docs/` is history or design authority from the previous repository 
     hand got no reminder, a trial with a promotion code got the reminder with the promotion line, and a trial
     ending in 30 minutes got none. Stripe sent no event for a trial cancelled in the portal, so that rule rests
     on its unit test.
-  - **What remains, in order:** (1) the rest of this docs pass, which waits on Quinn's answers. Then the plan's §8 C, each step on Quinn's word: (2) production parity if it is still
+  - **What remains, in order:** (1) the lane's final delta review and PR #91's body; Quinn's answers of 2026-11-30 to the docs pass's questions are applied. Then the plan's §8 C, each step on Quinn's word: (2) production parity if it is still
     open, Quinn's own old-price subscriptions and the re-run of T0's counts; (3) the merge of PR #91; (4) Quinn's live-mode Stripe checklist
     (the live endpoint must send `checkout.session.completed` and `customer.subscription.trial_will_end`), the two
     price variables and the functions on production, and the pre-tag live proof on a production scratch account;
@@ -84,6 +84,16 @@ older under `docs/` is history or design authority from the previous repository 
     the first yearly renewal, which is a year after the first yearly checkout at the least. With it comes the
     catalog's check that a yearly `move` gives at least 16 days' notice (Quinn, 2026-11-30); until then the
     runbook states the floor (`docs/reference/price-change.md`).
+  - **A published promise the code can miss (Quinn, 2026-11-30):** the terms promise the trial reminder "at least 3
+    days ahead" of the first charge (`site/terms.html`). Stripe sends its trigger about 3 days ahead, so a reminder
+    whose first send fails and is retried, or one for a trial shortened by hand, arrives later than that (never in
+    the last hour, T1f). The published terms stay as they are for the tag; at the next terms change the line
+    becomes "about 3 days ahead". Until then a first charge after a late reminder is refunded on request under the
+    terms' refund case (c).
+  - **After the merge and after the tag (Quinn, 2026-11-30):** once PR #91 merges, the main checkout is brought to
+    `origin/main` (its untracked duplicates moved into a dated folder, its hand-applied model section kept, and the
+    list of what differs shown to Quinn first). After the tag, this file is shortened in its own docs PR: the C0 to
+    C3 history and the 09-29 and 10-18 tables move to a dated file in `docs/reports/`.
   - **Production:** read 2026-11-21 (read-only, on Quinn's word): 42 of 42 migrations present, 2 accounts, billing
     functions last deployed 2026-10-20. The lane's ledger records no production deploy since. The lane's production
     steps (§8 C of the plan) have not run.

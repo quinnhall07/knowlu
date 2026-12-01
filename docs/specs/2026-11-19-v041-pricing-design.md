@@ -630,7 +630,8 @@ it on that price's `KEPT` entry. v0.4.1 builds both rules and uses neither.
     within one day either side of some `move` entry's window. The renewal date the notice states comes from
     the same Stripe value. So with N from 7 to 24, every notice goes out at least 7 × 24 hours and less than
     30 × 24 hours before the renewal it names.
-  - **A trial's first charge** (r5: I3) **[PENDING QUINN, §8 item 15]**. On a **raise** (the selling cents
+  - **A trial's first charge** (r5: I3) **[PENDING QUINN, §8 item 15]** *(marker 2026-11-30: answered 2026-11-21,
+    §8 item 15: the first charge stays as agreed)*. On a **raise** (the selling cents
     for the key are higher than the old entry's), `move` skips a `trialing` subscription for the charge that
     ends its trial, so the first charge is the amount the student's consent row records (D3). It is moved,
     with its own notice, before a later renewal, once it is `active`. On a **cut**, a `trialing`
