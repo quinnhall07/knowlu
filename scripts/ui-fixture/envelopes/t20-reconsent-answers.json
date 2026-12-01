@@ -2,7 +2,7 @@
  "accept_privacy": {
   "error": null,
   "ok": true,
-  "recorded": "2026-10-20"
+  "recorded": "2026-11-21"
  },
  "account_status": {
   "account_id": "acct_f1x7ure01",
@@ -12,7 +12,7 @@
   "error": null,
   "needs_account": false,
   "ok": true,
-  "plan": "monthly",
+  "plan": "four_weekly",
   "status": "active"
  },
  "get_settings": {
@@ -47,7 +47,7 @@
   "ok": true
  },
  "privacy_status": {
-  "current": "2026-10-20",
+  "current": "2026-11-21",
   "error": null,
   "needs_accept": true,
   "ok": true,
