@@ -100,14 +100,68 @@ export async function restDelete(rest: Rest, table: string, query: string): Prom
   await ok(res, `delete ${table}`);
 }
 
-/** GoTrue's `/auth/v1/user` with the caller's own token: this is what verifies a session. */
-export async function authGetUser(rest: Rest, token: string): Promise<AuthedUser | null> {
-  const res = await rest.fetch(`${rest.url}/auth/v1/user`, {
-    headers: { apikey: rest.serviceKey, authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) return null;
-  const body = await res.json() as { id?: string; email?: string };
-  return body.id ? { id: body.id, email: body.email ?? null } : null;
+/** How long `authGetUser` waits for GoTrue, body included, before it calls the check failed. */
+export const AUTH_TIMEOUT_MS = 10_000;
+
+/** The one body of the 503 `authGetUser` throws. Fixed: nothing from upstream reaches the caller. */
+export const AUTH_UNAVAILABLE = "the session could not be checked; try again";
+
+/** Logs why (a status, an error's class or a fixed phrase; never a message, body or token), then the 503. */
+function authUnavailable(why: string): Response {
+  console.error(`auth user check: ${why}`);
+  return fail(503, AUTH_UNAVAILABLE);
+}
+
+/**
+ * GoTrue's `/auth/v1/user` with the caller's own token: this is what verifies a session.
+ *
+ * **Three answers (H-11).** The user, for a 2xx carrying one. `null`, meaning "this token is not
+ * valid", for exactly the two statuses GoTrue uses for that: **401** (no usable bearer:
+ * `no_authorization`, a token with no `sub`) and **403** (`bad_jwt`: the signature does not verify
+ * or the token has expired; `user_not_found`; `session_not_found`: the session was signed out or
+ * revoked). Everything else **throws a 503 `Response`** (`AUTH_UNAVAILABLE`): a 5xx, a 429, any
+ * other status, a network error, no answer within `timeoutMs`, or a 2xx with no user in it. Those
+ * say nothing about the token, and reading them as `null` would tell the desktop its session was
+ * revoked when the auth service only stumbled. `requireUser` lets the throw pass, so every function
+ * answers it as it answers its other thrown `Response`s.
+ */
+export async function authGetUser(
+  rest: Rest,
+  token: string,
+  timeoutMs: number = AUTH_TIMEOUT_MS,
+): Promise<AuthedUser | null> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    let res: Response;
+    try {
+      res = await rest.fetch(`${rest.url}/auth/v1/user`, {
+        headers: { apikey: rest.serviceKey, authorization: `Bearer ${token}` },
+        signal: ctl.signal,
+      });
+    } catch (e) {
+      throw authUnavailable(ctl.signal.aborted ? "timed out" : e instanceof Error ? e.name : "unknown error");
+    }
+    if (res.status === 401 || res.status === 403) {
+      await res.body?.cancel();
+      return null;
+    }
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw authUnavailable(`HTTP ${res.status}`);
+    }
+    let body: unknown;
+    try {
+      body = await res.json();
+    } catch {
+      throw authUnavailable(ctl.signal.aborted ? "timed out" : "a reply that is not JSON");
+    }
+    const user = (body ?? {}) as { id?: unknown; email?: unknown };
+    if (typeof user.id !== "string" || user.id === "") throw authUnavailable("a reply with no user");
+    return { id: user.id, email: typeof user.email === "string" ? user.email : null };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function authDeleteUser(rest: Rest, id: string): Promise<void> {
