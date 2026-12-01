@@ -25,7 +25,7 @@ scripts/          release.ps1 (the one release command), sign.ps1, find-signtool
                   site-check/, ui-fixture/, the screenshot and icon scripts
 .github/          workflows: ci.yml, release.yml, site.yml, security.yml
 docs/             specs/, plans/, notes/, reports/ (what the reviews found), reference/ (commands, app,
-                  toolchain, price change), surface/ (the read model's living reference), design/,
+                  toolchain, price change, incident plan), surface/ (the read model's living reference), design/,
                   procedures/ (go-live and phase-2 checklists)
 ```
 
@@ -88,6 +88,6 @@ and publishes nothing. That is the correct local state, not a degraded one.
 - `docs/specs/` — the designs; `docs/plans/` — how they were built; `docs/reports/` — what the
   reviews found; `docs/notes/` — product, pricing, the redesign program, the legal landscape.
 - `docs/reference/` — every engine command's contract, the app's commands, data and CI, the toolchain's
-  traps, the price-change runbook.
+  traps, the price-change runbook, the incident plan.
 - `docs/surface/anatomy.md` — the read model behind the window; `app/README.md` — the app itself;
   `cloud/supabase/README.md` — the backend.
