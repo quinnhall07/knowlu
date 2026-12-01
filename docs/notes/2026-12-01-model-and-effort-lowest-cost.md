@@ -83,14 +83,15 @@ at `medium` for an edit that is copy or styling only.
   diff before a push. Two failed attempts still mean one level up, which is now `high`.
 - **`test-writer` and `console-ui` stay at `high`.** The first draft of this change put them at
   `medium` with `implementer`. The review of the change argued them back from this repository's own
-  reports. `test-writer`'s pins are the check a cheaper builder leans on, and at `high` two of them
-  already missed the fault they were written for (`2026-11-18-v040-review-t1-t4.md`,
-  `2026-11-19-v040-review-wave-a.md`). `console-ui`'s JavaScript has no compiler, its tasks are
+  reports. `test-writer`'s pins are the check a cheaper builder leans on, and at `high` one missed
+  the fault it was written for (`2026-11-18-v040-review-t1-t4.md`, I2) and another locked a wrong link
+  in place (`2026-11-19-v040-review-wave-a.md`, I1). `console-ui`'s JavaScript has no compiler, its tasks are
   lane-sized, and at `high` it failed review on lifecycle and cross-file reasoning
   (`2026-11-18-v040-review-t5.md`, the wave A review). A failed round costs more than the level saves.
-- **`docs-keeper` goes up to `high`.** Its docs tasks in the pricing lane took four first-line FAILs
-  before a PASS, each for a false statement about the repository (`2026-11-21-v041-t11-review.md`,
-  `2026-11-27-v041-t06b-review.md` and its re-review, `2026-11-27-v041-t06c-review.md`). `high` is where
+- **`docs-keeper` goes up to `high`.** Its docs tasks in the pricing lane drew four first-line FAILs (T11
+  once, T6b twice, T6c once), three of them for a false statement about the repository
+  (`2026-11-21-v041-t11-review.md`, `2026-11-27-v041-t06b-review.md` and its re-review,
+  `2026-11-27-v041-t06c-review.md`; the transcripts show `docs-keeper` wrote all three tasks). `high` is where
   Anthropic's guidance puts Sonnet for harder or longer agentic tasks, and the role is too small a
   share for the step to cost anything that matters.
 - **What stays.** `reviewer` is the gate the cheaper settings lean on. `cloud-engineer` moves money and
@@ -117,11 +118,10 @@ Claude Code 2.1.333, 2026-12-01.
   and passed none of them a model or an effort. The transcripts show `planner` and `debugger` on
   Opus 5.5 at `xhigh`, `researcher` and `docs-keeper` on Sonnet 5.5 at `high`, and `implementer` on
   Opus 5.5 at `medium`. Nothing followed the session.
-- A session that is already running keeps the agent definitions it started with. The session that
+- Here, a session already running kept the agent definitions it started with. The session that
   made this change dispatched the same agents twice after the files changed on disk, once with the
   main checkout's copies changed and once with its own worktree's too, and got the old settings both
-  times. Claude Code's documentation says an edit is picked up within seconds; that is not what
-  happened here. So the new files apply from the next session, and a session started before them
+  times. So the new files apply from the next session, and a session started before them
   passes `model` and `effort` at dispatch.
 - A model passed at dispatch beats the agent file's, and the file's beats
   `CLAUDE_CODE_SUBAGENT_MODEL` (Claude Code's documentation, the sub-agents page). That is why

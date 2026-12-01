@@ -147,7 +147,7 @@ plan writes the code out in full)? Read-only (Sonnet: `high` for research, `medi
 agent with no type runs Opus at `xhigh` unless the dispatch passes an `effort`, and a plugin agent can
 follow the session onto Fable, so give those two kinds the `model` and `effort` these questions give. A
 typed agent runs at what its file names: change that at dispatch only where its `description:` says
-to, or to step up after a failure.
+to, or to step up under the failed-attempts rule below.
 The main session orchestrates; it edits only what fits on one screen. Use the closest agent rather than
 inventing one. Subagents don't see the conversation: give them the goal, the files and the
 constraints. Anything `mechanical`, `test-writer`, `console-ui`, `implementer` or `docs-keeper` changed
