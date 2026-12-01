@@ -43,7 +43,8 @@ Page tasks add their own DOM checks to `run.py` as their pages land.
   any day. A command that takes `view` answers with the set's envelope for that view; anything not
   staged answers `{ok: false}`. A check that sets `window.__fixture.now` gets every `state` answer
   with that `now` and the envelope's revision unchanged, as a later poll of an unchanged vault
-  carries (`checks/t05.py`, whole-branch review I2). Every answer carries the app's own
+  carries (`checks/t05.py`, whole-branch review I2); one that also sets `window.__fixture.revision` gets that
+  revision too, as a poll of a changed vault carries. Every answer carries the app's own
   Content-Security-Policy, read from `app/tauri.conf.json`, with only `connect-src` widened by
   `'self'` for the stub's envelope fetches, so a page change the app's CSP denies fails here too
   (a refusal is a console error).
