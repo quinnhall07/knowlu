@@ -310,7 +310,7 @@ Deno.test("a_failed_stripe_call_is_logged_without_the_subscription_id_or_the_url
   assertEquals(await res.json(), { reminded: 0, moved: 0, failed: 2 });
   assertEquals(logged, ["billing-jobs: acc-1: TypeError", "billing-jobs: acc-2: TypeError"]);
   for (const l of logged) {
-    assert(!l.includes("sub_") && !l.includes("api.stripe.com") && !l.includes("/v1/"), l);
+    assert(!l.includes("sub_") && !l.includes("://") && !l.includes("/v1/"), l);
   }
 });
 
