@@ -1112,3 +1112,16 @@ fn now_moves_between_revisions() {
     let start = fn_body(&shell, "start: function (");
     assert!(start.contains("KnowluData.onPoll(drawClock)"), "the band's clock redraws on every poll");
 }
+
+/// S-01 (v0.4.2, H-12): a route change that starts while the last one's view transition is not yet ready skips that
+/// transition, and its `ready` promise rejects. The router handles `ready` as well as `finished`, so overlapping
+/// route changes leave no unhandled rejection. The DOM check is `scripts/ui-fixture/run.py` (the shell's checks).
+#[test]
+fn a_skipped_view_transition_leaves_no_unhandled_rejection() {
+    let router = code_of("js/router.js");
+    let apply = fn_body(&router, "function apply(");
+    let start = apply.find("document.startViewTransition(").expect("the router starts a view transition");
+    let ready = apply.find("t.ready.catch(function () {});").expect("the transition's ready rejection is handled");
+    let finished = apply.find("t.finished.then(").expect("the transition's finish takes the vt class off");
+    assert!(start < ready && start < finished, "both promises are the started transition's: {apply}");
+}

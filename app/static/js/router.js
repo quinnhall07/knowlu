@@ -90,6 +90,8 @@
     if (!first && document.startViewTransition && !(REDUCED && REDUCED.matches)) {
       root.classList.add("vt");
       var t = document.startViewTransition(function () { change(r); });
+      /* a route change before this one is ready skips it, and ready rejects; the page still changed (S-01) */
+      t.ready.catch(function () {});
       t.finished.then(function () { root.classList.remove("vt"); }, function () { root.classList.remove("vt"); });
     } else {
       change(r);
