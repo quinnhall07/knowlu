@@ -3,7 +3,7 @@
 //
 // This is also the service's cheapest authenticated call, so `CloudModel::probe()` uses it to
 // learn once per run whether an account can be judged at all: it charges no cap, spends no model
-// tokens, and answers 401/402 exactly as every other endpoint does.
+// tokens, and answers 401/402/503 exactly as every other endpoint does.
 import type { Entitle } from "../_shared/judge_handler.ts";
 
 export interface RuleDeps {

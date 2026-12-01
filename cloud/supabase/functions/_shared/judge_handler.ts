@@ -41,7 +41,7 @@ export function judgeHandler(
       );
       return Response.json(reply);
     } catch (e) {
-      // `requireActiveEntitlement` throws a Response (401 / 402); everything else is ours.
+      // `requireActiveEntitlement` throws a Response (401 / 402 / 503); everything else is ours.
       if (e instanceof Response) return e;
       // The class, never the message: a provider's error string and a connection error's text are
       // the two places a request body can come back out, and this line reaches a log (§5.6).

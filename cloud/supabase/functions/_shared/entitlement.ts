@@ -1,7 +1,8 @@
 /**
  * **The gate C2 imports.** `requireActiveEntitlement(req)` resolves to the caller's account id, or
  * **throws a `Response`**: 401 with no valid bearer token, **402** with no active or trialing
- * subscription. C2's handlers wrap it as
+ * subscription, **503** when the auth service could not check the session (`authGetUser`, H-11).
+ * C2's handlers wrap it as
  *
  * ```ts
  * try { const { account_id } = await requireActiveEntitlement(req); … }
