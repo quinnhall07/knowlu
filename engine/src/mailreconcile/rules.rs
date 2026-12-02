@@ -1451,6 +1451,16 @@ mod tests {
         }
     }
 
+    /// v0.4.4 spec D1.2: [`FEEDS`] is `blackboard` followed by every site-table row whose reader's
+    /// notes a feed owns, in table order, so the list and the table cannot drift. Blackboard is not a
+    /// row yet; it joins when its wave fills one.
+    #[test]
+    fn feeds_are_blackboard_then_the_site_rows_that_own_their_notes() {
+        let rows = crate::sites::SITES.iter().filter(|row| row.feed_owns_notes).map(|row| row.id);
+        let expected: Vec<&str> = std::iter::once("blackboard").chain(rows).collect();
+        assert_eq!(FEEDS.to_vec(), expected);
+    }
+
     // -----------------------------------------------------------------------------------------
     // T5.5: supersession through `mail_asof` (§4.8 step 5, §5.2, spec test 19)
     // -----------------------------------------------------------------------------------------

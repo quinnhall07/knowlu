@@ -19,6 +19,7 @@ use serde_yaml_ng::{Mapping, Value as Yaml};
 use crate::ingest::{existing_by_uid, format_due, load_seen, record_seen, Due};
 use crate::journal::Journal;
 use crate::pystr::{self, yaml_str};
+use crate::sites::{Reader, Site};
 use crate::write::{write_literals, WriteContext, WriteOpts};
 
 /// One task note's worth of coursework, already fully resolved.
@@ -672,6 +673,52 @@ fn cfg_str(cfg: &Mapping, key: &str, default: &str) -> String {
     }
 }
 
+/// The site table's rows that a reader on this computer signs in for, with that reader, in table
+/// order (v0.4.4 spec D1.4). Every loop over "the sites" in this module runs over these.
+fn reader_rows() -> impl Iterator<Item = (&'static Site, Reader)> {
+    crate::sites::SITES.iter().filter_map(|row| row.reader.map(|reader| (row, reader)))
+}
+
+/// The `id` of the row `reader` reads. `engine/tests/site_table.rs` pins that exactly one row has
+/// each reader, so this never misses.
+fn reader_id(reader: Reader) -> &'static str {
+    reader_rows()
+        .find(|(_, r)| *r == reader)
+        .map(|(row, _)| row.id)
+        .expect("the site table has a row for each reader (engine/tests/site_table.rs)")
+}
+
+/// Whether `id`'s block under `coursework:` is enabled, by the engine's own truthiness.
+fn block_enabled(block: &Mapping, id: &str) -> bool {
+    match crate::yaml::get(block, id) {
+        Some(Yaml::Mapping(cfg)) => crate::yaml::get(cfg, "enabled").map(crate::pystr::yaml_truthy).unwrap_or(false),
+        _ => false,
+    }
+}
+
+/// D2.1's refusal, as the run's warning (`vhl: <this>; nothing changed`) and discovery's error
+/// (`vhl: <this>`) say it.
+#[cfg_attr(not(windows), allow(dead_code))]
+const BASE_REFUSED: &str = "base_url host not allowed";
+
+/// Where VHL's reader posts the password: the block's `base_url`, or VHL's own default.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn vhl_base(cfg: &Mapping) -> String {
+    cfg_str(cfg, "base_url", "https://www.vhlcentral.com")
+}
+
+/// D2.1: whether the host `row`'s reader would post the password to is outside the row's `hosts`,
+/// by the relay's rule for one URL (`sites::url_allowed`). Asked before the credential is read and
+/// before any request. Only VHL's host comes from the vault's config; zyBooks' are constants in its
+/// reader, which `engine/tests/site_table.rs` holds to its row.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn base_refused(row: &Site, reader: Reader, cfg: &Mapping) -> bool {
+    match reader {
+        Reader::Vhl => !crate::sites::url_allowed(row, &vhl_base(cfg)),
+        Reader::Zybooks => false,
+    }
+}
+
 /// What `fetch_zybooks` does with one zybook code.
 ///
 /// Extracted from the fetch because the decision is the part worth testing and the fetch is the
@@ -842,13 +889,10 @@ pub fn fetch_vhl_into(
 pub const REDACT_ALLOW_ZYBOOKS: [&str; 5] = ["courses", "ignore", "categories", "effort", "importance"];
 pub const REDACT_ALLOW_VHL: [&str; 3] = ["sections", "importance", "importance_reason"];
 
-/// What of a source's config may travel to `/ingest-coursework`.
+/// What of a source's config may travel to `/ingest-coursework`: the keys its row's `redact_allow`
+/// names, and nothing for an id with no row.
 pub fn redact(cfg: &Mapping, source: &str) -> Mapping {
-    let allow: &[&str] = match source {
-        "zybooks" => &REDACT_ALLOW_ZYBOOKS,
-        "vhl" => &REDACT_ALLOW_VHL,
-        _ => &[],
-    };
+    let allow: &[&str] = crate::sites::site(source).map_or(&[], |row| row.redact_allow);
     let mut out = Mapping::new();
     for key in allow {
         if let Some(value) = crate::yaml::get(cfg, key) {
@@ -947,14 +991,14 @@ pub(crate) fn coursework_request(tz_name: &str, sources: &[FetchedSource]) -> se
         .iter()
         .map(|source| match source {
             FetchedSource::ZyBooks { config, books } => serde_json::json!({
-                "name": "zybooks", "config": config,
+                "name": reader_id(Reader::Zybooks), "config": config,
                 "books": books
                     .iter()
                     .map(|(code, payload)| serde_json::json!({"code": code, "payload": payload}))
                     .collect::<Vec<_>>(),
             }),
             FetchedSource::Vhl { config, html } => {
-                serde_json::json!({ "name": "vhl", "config": config, "html": html })
+                serde_json::json!({ "name": reader_id(Reader::Vhl), "config": config, "html": html })
             }
         })
         .collect();
@@ -1070,12 +1114,18 @@ pub fn collect_cloud(
         .to_string();
     let mut sources: Vec<FetchedSource> = Vec::new();
 
-    for name in ["zybooks", "vhl"] {
+    for (row, reader) in reader_rows() {
+        let name = row.id;
         let cfg = match crate::yaml::get(&block, name) {
             Some(Yaml::Mapping(map)) => map.clone(),
             _ => continue,
         };
         if !crate::yaml::get(&cfg, "enabled").map(crate::pystr::yaml_truthy).unwrap_or(false) {
+            continue;
+        }
+        // D2.1: before the credential is read and before any request.
+        if base_refused(row, reader, &cfg) {
+            warnings.push(format!("{name}: {BASE_REFUSED}; nothing changed"));
             continue;
         }
         let credential = match crate::wincred::read_credential(&cfg_str(&cfg, "credential_target", "")) {
@@ -1086,20 +1136,10 @@ pub fn collect_cloud(
             }
         };
         let redacted = yaml_to_json_for_request(&redact(&cfg, name));
-        match name {
-            "zybooks" => match crate::zybooks::fetch_payloads(&credential.username, credential.password.expose()) {
-                Ok(books) => sources.push(FetchedSource::ZyBooks { config: redacted, books }),
-                Err(SourceError::NotLoggedIn(m)) => warnings.push(format!("zybooks: session invalid ({m}); nothing changed")),
-                Err(SourceError::Failed(m)) => warnings.push(format!("zybooks: fetch failed ({m}); nothing changed")),
-            },
-            _ => {
-                let base = cfg_str(&cfg, "base_url", "https://www.vhlcentral.com");
-                match crate::vhl::login_and_fetch_dashboard(&credential.username, credential.password.expose(), &base, None) {
-                    Ok(html) => sources.push(FetchedSource::Vhl { config: redacted, html }),
-                    Err(SourceError::NotLoggedIn(m)) => warnings.push(format!("vhl: session invalid ({m}); nothing changed")),
-                    Err(SourceError::Failed(m)) => warnings.push(format!("vhl: fetch failed ({m}); nothing changed")),
-                }
-            }
+        match fetch_for_request(reader, &cfg, &credential, redacted) {
+            Ok(source) => sources.push(source),
+            Err(SourceError::NotLoggedIn(m)) => warnings.push(format!("{name}: session invalid ({m}); nothing changed")),
+            Err(SourceError::Failed(m)) => warnings.push(format!("{name}: fetch failed ({m}); nothing changed")),
         }
     }
 
@@ -1116,6 +1156,26 @@ pub fn collect_cloud(
     // whose only zyBook is unmapped opens the deck to a question rather than to an empty list.
     propose_map_cards(vault, &result.proposals, today, ctx, dry_run, warnings);
     result.assignments
+}
+
+/// D1.4: the one place the account's path picks a row's reader, by the row's `reader`. Each reader
+/// signs in with the student's own credential and keeps its own payload (`books`, `html`); only the
+/// redacted `config` travels beside it. VHL's base has already passed D2.1's check.
+#[cfg(windows)]
+fn fetch_for_request(
+    reader: Reader,
+    cfg: &Mapping,
+    credential: &crate::wincred::Credential,
+    config: serde_json::Value,
+) -> Result<FetchedSource, SourceError> {
+    let (username, password) = (credential.username.as_str(), credential.password.expose());
+    match reader {
+        Reader::Zybooks => {
+            crate::zybooks::fetch_payloads(username, password).map(|books| FetchedSource::ZyBooks { config, books })
+        }
+        Reader::Vhl => crate::vhl::login_and_fetch_dashboard(username, password, &vhl_base(cfg), None)
+            .map(|html| FetchedSource::Vhl { config, html }),
+    }
 }
 
 /// One card per still-unasked proposal — or, in a dry run, one line saying it would have filed
@@ -1458,10 +1518,9 @@ fn child_indent(lines: &[String], header: usize, end: usize) -> usize {
 /// `pystr::write_text` writes `os.linesep` back, so a CRLF vault file stays CRLF exactly as it
 /// does for every note this engine writes.
 fn write_mapping(vault: &Path, source: &str, key: &str, course: &str) -> Result<bool, String> {
-    let (block, field) = match source {
-        "zybooks" => ("zybooks", "courses"),
-        "vhl" => ("vhl", "sections"),
-        other => return Err(format!("unknown coursework source {other:?}")),
+    let (block, field) = match crate::sites::site(source) {
+        Some(row) => (row.id, row.mapping_field),
+        None => return Err(format!("unknown coursework source {source:?}")),
     };
     let path = vault.join("config").join("ingest.yaml");
     let text = pystr::read_text(&path).map_err(|e| e.to_string())?;
@@ -1629,48 +1688,46 @@ pub fn discover_json(
         }
     };
 
-    // ---- zyBooks
-    let zycfg = source("zybooks");
-    let zytarget = zybooks_target
-        .map(str::to_string)
-        .unwrap_or_else(|| cfg_str(&zycfg, "credential_target", ""));
-    let mut zybooks: Vec<serde_json::Value> = Vec::new();
-    if !zytarget.is_empty() {
-        match (|| -> Result<Vec<String>, SourceError> {
-            let cred = crate::wincred::read_credential(&zytarget)
-                .map_err(|err| SourceError::Failed(format!("{err}")))?;
-            let (token, user_id) =
-                crate::zybooks::signin(&cred.username, cred.password.expose(), None)?;
-            crate::zybooks::fetch_zybook_codes(&token, user_id, None)
-        })() {
-            Ok(codes) => zybooks = zybooks_rows(&codes, &zycfg),
-            Err(err) => errors.push(format!("zybooks: {err}")),
+    // One key per reader row, by its `id`; a row with no target is skipped, not an error.
+    let mut out = serde_json::Map::new();
+    for (row, reader) in reader_rows() {
+        let cfg = source(row.id);
+        let flag = match reader {
+            Reader::Zybooks => zybooks_target,
+            Reader::Vhl => vhl_target,
+        };
+        let target = flag.map(str::to_string).unwrap_or_else(|| cfg_str(&cfg, "credential_target", ""));
+        let mut rows: Vec<serde_json::Value> = Vec::new();
+        if !target.is_empty() {
+            match discover_rows(row, reader, &target, &cfg) {
+                Ok(found) => rows = found,
+                Err(err) => errors.push(format!("{}: {err}", row.id)),
+            }
+        }
+        out.insert(row.id.to_string(), json!(rows));
+    }
+    out.insert("errors".to_string(), json!(errors));
+    crate::ledger::dumps_value(&serde_json::Value::Object(out))
+}
+
+/// One reader row's half of [`discover_json`]: D2.1's check, then the credential, then the sign-in,
+/// shaped by [`zybooks_rows`] or [`vhl_rows`].
+#[cfg(windows)]
+fn discover_rows(row: &Site, reader: Reader, target: &str, cfg: &Mapping) -> Result<Vec<serde_json::Value>, SourceError> {
+    if base_refused(row, reader, cfg) {
+        return Err(SourceError::Failed(BASE_REFUSED.to_string()));
+    }
+    let cred = crate::wincred::read_credential(target).map_err(|err| SourceError::Failed(format!("{err}")))?;
+    match reader {
+        Reader::Zybooks => {
+            let (token, user_id) = crate::zybooks::signin(&cred.username, cred.password.expose(), None)?;
+            Ok(zybooks_rows(&crate::zybooks::fetch_zybook_codes(&token, user_id, None)?, cfg))
+        }
+        Reader::Vhl => {
+            let html = crate::vhl::login_and_fetch_dashboard(&cred.username, cred.password.expose(), &vhl_base(cfg), None)?;
+            Ok(vhl_rows(&crate::vhl::discover_sections(&html), cfg))
         }
     }
-
-    // ---- VHL
-    let vhlcfg = source("vhl");
-    let vhltarget = vhl_target
-        .map(str::to_string)
-        .unwrap_or_else(|| cfg_str(&vhlcfg, "credential_target", ""));
-    let mut vhl: Vec<serde_json::Value> = Vec::new();
-    if !vhltarget.is_empty() {
-        match (|| -> Result<String, SourceError> {
-            let cred = crate::wincred::read_credential(&vhltarget)
-                .map_err(|err| SourceError::Failed(format!("{err}")))?;
-            crate::vhl::login_and_fetch_dashboard(
-                &cred.username,
-                cred.password.expose(),
-                &cfg_str(&vhlcfg, "base_url", "https://www.vhlcentral.com"),
-                None,
-            )
-        })() {
-            Ok(html) => vhl = vhl_rows(&crate::vhl::discover_sections(&html), &vhlcfg),
-            Err(err) => errors.push(format!("vhl: {err}")),
-        }
-    }
-
-    crate::ledger::dumps_value(&json!({ "zybooks": zybooks, "vhl": vhl, "errors": errors }))
 }
 
 /// The credential store is Windows-only, so discovery is too — and it says so rather than
@@ -1699,10 +1756,15 @@ pub fn collect(
     warnings: &mut Vec<String>,
     fetchers: Option<&[(&str, Fetcher)]>,
 ) -> Vec<Assignment> {
-    let defaults: [(&str, Fetcher); 2] = [
-        ("zybooks", &fetch_zybooks),
-        ("vhl", &fetch_vhl),
-    ];
+    let defaults: Vec<(&str, Fetcher)> = reader_rows()
+        .map(|(row, reader)| {
+            let fetch: Fetcher = match reader {
+                Reader::Zybooks => &fetch_zybooks,
+                Reader::Vhl => &fetch_vhl,
+            };
+            (row.id, fetch)
+        })
+        .collect();
     let active: &[(&str, Fetcher)] = fetchers.unwrap_or(&defaults);
     let block = match crate::yaml::get(config, "coursework") {
         Some(Yaml::Mapping(map)) => map.clone(),
@@ -1856,6 +1918,15 @@ pub fn main_with_sources(
     main_with_sources_on(vault, dry_run, via, run_id, fetchers, completions, None)
 }
 
+/// D1.2, the run's steps: every row with `always_stepped`, in table order, then every other row whose
+/// block under `coursework:` is enabled. Both of today's rows are always stepped, so every existing
+/// vault's run records keep today's steps, a vault with no coursework included.
+fn stepped_ids(rows: &[Site], block: &Mapping) -> Vec<&'static str> {
+    let always = rows.iter().filter(|row| row.always_stepped);
+    let others = rows.iter().filter(|row| !row.always_stepped && block_enabled(block, row.id));
+    always.chain(others).map(|row| row.id).collect()
+}
+
 /// [`main_with_sources`] with the day `sync_coursework` judges "already past" against exposed.
 /// `None` is the vault's own clock and the only value production passes; a test pins a day so an
 /// item's due date cannot drift past the cutoff and change which folder it lands in.
@@ -1876,7 +1947,15 @@ fn main_with_sources_on(
     let vhl_into = |cfg: &Mapping, tz: &TimeZone, warnings: &mut Vec<String>| {
         fetch_vhl_into(cfg, tz, warnings, sink)
     };
-    let defaults: [(&str, Fetcher); 2] = [("zybooks", &zybooks_into), ("vhl", &vhl_into)];
+    let defaults: Vec<(&str, Fetcher)> = reader_rows()
+        .map(|(row, reader)| {
+            let fetch: Fetcher = match reader {
+                Reader::Zybooks => &zybooks_into,
+                Reader::Vhl => &vhl_into,
+            };
+            (row.id, fetch)
+        })
+        .collect();
     let local_fetchers: &[(&str, Fetcher)] = fetchers.unwrap_or(&defaults);
     // `sync_coursework` re-actors this per item (`agent:coursework.zybooks` / `.vhl`); only `via`
     // and `run_id` need to survive from the command line. Without them the runner's writes journal
@@ -1912,6 +1991,8 @@ fn main_with_sources_on(
     // H12 / R-OB-1: today's date, computed once and shared by the map-card machinery below —
     // both when a proposal is stamped and when a still-unmapped book is asked about again.
     let today = jiff::Zoned::now().date();
+    // The config's `coursework:` block, kept for the run's steps (D1.2); empty if the config never loads.
+    let mut coursework_block = Mapping::new();
     let outcome = (|| -> Result<(), SourceError> {
         // H12: an approved coursework-map card is applied BEFORE this run fetches, so a card
         // approved in the console at 11am is a mapping the noon slot already uses. `dry_run`
@@ -1920,6 +2001,9 @@ fn main_with_sources_on(
         log.extend(apply_map_cards(vault, &ctx, &mut map_journal, dry_run));
         let (config, config_warnings) = load_coursework_config(vault)?;
         warnings.extend(config_warnings);
+        if let Some(Yaml::Mapping(block)) = crate::yaml::get(&config, "coursework") {
+            coursework_block = block.clone();
+        }
         assignments = match (fetchers, crate::cloudmodel::resolve(vault).ok()) {
             // `fetchers` is the test seam and always wins; a vault with an account parses on the
             // server (§4.3); everything else is plan-3a's local path, unchanged until C4.
@@ -1976,7 +2060,7 @@ fn main_with_sources_on(
     // the failure was not zyBooks' or VHL's.
     let mut steps: Vec<crate::ledger::Record> = Vec::new();
     if let Some(rid) = run_id.as_deref() {
-        for source in ["zybooks", "vhl"] {
+        for source in stepped_ids(crate::sites::SITES, &coursework_block) {
             let prefix = format!("{source}:");
             let items =
                 assignments.iter().filter(|a| a.uid.starts_with(&prefix)).count() as i64;
@@ -5056,5 +5140,173 @@ mod tests {
                 ],
             })
         );
+    }
+
+    // --- v0.4.4 T3: the engine reads the site table ---------------------------------------------
+
+    /// A loopback listener that answers every connection with `reply(request)` and keeps the request
+    /// line of each, until [`Counting::finish`]. Nothing leaves the machine.
+    struct Counting {
+        base: String,
+        seen: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Counting {
+        /// The request lines it was sent, in order.
+        fn finish(mut self) -> Vec<String> {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            self.handle.take().expect("joined once").join().expect("the listener thread did not panic");
+            self.seen.lock().unwrap().clone()
+        }
+    }
+
+    fn counting(reply: fn(&str) -> String) -> Counting {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind the loopback listener");
+        listener.set_nonblocking(true).expect("a non-blocking listener");
+        let port = listener.local_addr().expect("the listener has an address").port();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (seen_in, stop_in) = (seen.clone(), stop.clone());
+        let handle = std::thread::spawn(move || {
+            while !stop_in.load(std::sync::atomic::Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        stream.set_nonblocking(false).expect("a blocking stream");
+                        let request = read_request(&stream);
+                        seen_in.lock().unwrap().push(request.lines().next().unwrap_or("").to_string());
+                        let _ = stream.write_all(reply(&request).as_bytes());
+                        let _ = stream.flush();
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Counting { base: format!("http://127.0.0.1:{port}"), seen, stop, handle: Some(handle) }
+    }
+
+    fn http(status: &str, extra: &str, body: &str) -> String {
+        format!("HTTP/1.1 {status}\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
+    }
+
+    /// A vault whose VHL block is enabled and points `base_url` at `base`. The credential target is a
+    /// generated name no store holds: once D2.1 refuses the base, it is never read.
+    fn vhl_vault_with_base(tag: &str, base: &str) -> PathBuf {
+        let vault = scratch_vault(tag);
+        write_note(
+            &vault.join("config").join("ingest.yaml"),
+            &format!(
+                "coursework:\n  vhl:\n    enabled: true\n    credential_target: 'knowlu/t3-{}-{tag}/vhl'\n    base_url: '{base}'\n    sections: {{}}\n",
+                std::process::id()
+            ),
+        );
+        vault
+    }
+
+    /// D2.1 on the account's path: a `base_url` VHL's row does not allow is refused before the
+    /// credential is read and before any request, with the run's named line, and the listener it
+    /// names (which is also the account's `api_base`) sees no connection.
+    #[cfg(windows)]
+    #[test]
+    fn the_account_path_refuses_a_vhl_base_url_its_row_does_not_allow() {
+        let server = counting(|_| http("500 X", "", ""));
+        let vault = vhl_vault_with_base("t3-cloud", &server.base);
+        write_note(
+            &vault.join("config").join("cloud.yaml"),
+            &format!(
+                "api_base: {}/functions/v1\nanon_key: anon-not-a-secret\nsession_credential_target: knowlu/t3-test/session\naccount_id: acct-1\n",
+                server.base
+            ),
+        );
+        let cfg = crate::cloudmodel::load(&vault).expect("the test's cloud.yaml loads");
+        let client = crate::cloudmodel::CloudClient::new(&cfg, "jwt-not-a-secret");
+        let (config, _) = load_coursework_config(&vault).unwrap();
+        let ctx = WriteContext::new("agent:coursework", "local-runner");
+        let mut warnings = Vec::new();
+        let mut completions = Vec::new();
+        let items =
+            collect_cloud(&vault, &config, &mut warnings, &ctx, date(2026, 9, 1), false, &client, &mut completions);
+        assert!(items.is_empty());
+        assert_eq!(warnings, ["vhl: base_url host not allowed; nothing changed"]);
+        assert_eq!(server.finish(), Vec::<String>::new(), "nothing may reach a refused base");
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// D2.1 in discovery with `--vault`: the refusal is `vhl: base_url host not allowed`, the rest
+    /// of the bytes are today's shape, and the listener sees no connection.
+    #[cfg(windows)]
+    #[test]
+    fn discovery_refuses_a_vhl_base_url_its_row_does_not_allow() {
+        let server = counting(|_| http("500 X", "", ""));
+        let vault = vhl_vault_with_base("t3-discover", &server.base);
+        assert_eq!(
+            discover_json(Some(&vault), None, None),
+            "{\"errors\": [\"vhl: base_url host not allowed\"], \"vhl\": [], \"zybooks\": []}"
+        );
+        assert_eq!(server.finish(), Vec::<String>::new(), "nothing may reach a refused base");
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// D2.1's second half: `ureq` never re-sends a POST body on a redirect. A 307 to VHL's sign-in
+    /// post is a failure, and nothing follows the post. Called on the reader directly, with its own
+    /// default opener, because D2.1's check would refuse this listener's `http://127.0.0.1` base.
+    #[test]
+    fn a_307_reply_to_the_vhl_sign_in_post_is_a_failure_and_nothing_follows_it() {
+        let server = counting(|request| {
+            if request.starts_with("GET / ") {
+                let form = "<html><body><form id=\"user_session\" action=\"/user_session\" method=\"post\">\
+                            <input type=\"hidden\" name=\"authenticity_token\" value=\"T\">\
+                            <input type=\"text\" name=\"user_session[username]\" value=\"\">\
+                            <input type=\"password\" name=\"user_session[password]\" value=\"\">\
+                            </form></body></html>";
+                http("200 OK", "content-type: text/html\r\n", form)
+            } else if request.starts_with("POST /user_session ") {
+                http("307 Temporary Redirect", "location: /elsewhere\r\n", "")
+            } else {
+                http("200 OK", "content-type: text/html\r\n", "<html></html>")
+            }
+        });
+        let result =
+            crate::vhl::login_and_fetch_dashboard("user-not-a-secret", "pw-not-a-secret", &server.base, None);
+        let seen = server.finish();
+        let Err(SourceError::Failed(message)) = result else { panic!("a 307 is a failure: {result:?}") };
+        assert!(!message.contains("pw-not-a-secret"), "{message}");
+        assert_eq!(seen, ["GET / HTTP/1.1", "POST /user_session HTTP/1.1"], "nothing may follow the post");
+    }
+
+    /// D1.2, the run's steps: every row with `always_stepped`, in table order, then every other row
+    /// whose block is enabled. Both of today's rows are always stepped, so a vault with no
+    /// `coursework:` block still records `zybooks` and `vhl`.
+    #[test]
+    fn the_runs_steps_are_the_always_stepped_rows_then_the_enabled_others() {
+        let empty = Mapping::new();
+        assert_eq!(stepped_ids(crate::sites::SITES, &empty), ["zybooks", "vhl"]);
+
+        let zybooks = *crate::sites::site("zybooks").unwrap();
+        let vhl = *crate::sites::site("vhl").unwrap();
+        let later = crate::sites::Site { id: "later", always_stepped: false, ..vhl };
+        let rows = [zybooks, later, vhl];
+        assert_eq!(stepped_ids(&rows, &empty), ["zybooks", "vhl"]);
+        let off = crate::yaml::mapping_of("later:\n  enabled: false\n");
+        assert_eq!(stepped_ids(&rows, &off), ["zybooks", "vhl"]);
+        let on = crate::yaml::mapping_of("later:\n  enabled: true\n");
+        assert_eq!(stepped_ids(&rows, &on), ["zybooks", "vhl", "later"]);
+    }
+
+    /// D1.2: `write_mapping` takes the block and field from the row, and an id with no row keeps
+    /// today's error text.
+    #[test]
+    fn write_mapping_refuses_an_id_with_no_row_in_todays_words() {
+        let vault = scratch_vault("t3-unknown");
+        write_note(&vault.join("config").join("ingest.yaml"), "coursework:\n  zybooks:\n    courses: {}\n");
+        assert_eq!(
+            write_mapping(&vault, "moodle", "X1", "cs-100"),
+            Err("unknown coursework source \"moodle\"".to_string())
+        );
+        let _ = std::fs::remove_dir_all(&vault);
     }
 }
