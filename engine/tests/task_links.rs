@@ -684,10 +684,15 @@ fn an_at_sign_past_the_authority_does_not_move_the_host() {
     }
 }
 
-// Held, as the plan says (§4 T1b and T2): the one allow-list case that turns on U4, a third
-// subdomain of `vhlcentral.com`. It opens under `*.vhlcentral.com` and is refused under the two
-// exact VHL hosts, so it is not written here: T2 adds it once the plan's §13 holds U4's answer or
-// its default.
+/// The one allow-list case that turns on U4 (plan §4 T1b and T2): a third subdomain of
+/// `vhlcentral.com`. T0 had not answered U4 when T2 merged, so U4 takes its default (plan §4 T0,
+/// "If T0 cannot answer"): D6's two exact VHL hosts, and this host is refused with sentence 1, so
+/// the miss is visible (D2). If T0 finds VHL's dashboard host varies, `*.vhlcentral.com` joins the
+/// list for opening only and this case becomes "opens", in a follow-up task on the lane (§4 T0).
+#[test]
+fn a_third_subdomain_of_vhlcentral_com_is_refused() {
+    assert_other_host("https://m3b.vhlcentral.com/x", "m3b.vhlcentral.com");
+}
 
 // ---------------------------------------------------------------------------------------------
 // The sentences (D10), the host rule alone (D5, D7), the host (D5) and the note's link (D1)
