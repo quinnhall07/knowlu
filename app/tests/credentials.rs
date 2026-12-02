@@ -1,6 +1,14 @@
 #![cfg(windows)]
 use knowlu::credentials::{delete, exists, target_for, write};
 
+/// Every test here that writes, reads or deletes a real credential holds this lock (CLAUDE.md; plan
+/// v0.4.4 P14): Credential Manager is one store shared by every test thread and every test process,
+/// so this is the cross-process lock in `support/credman_lock.rs`, the same one `account.rs`,
+/// `onboarding.rs` and `scheduler.rs` take.
+#[path = "support/credman_lock.rs"]
+mod credman_lock;
+static CREDMAN_LOCK: credman_lock::CredmanLock = credman_lock::CredmanLock::new();
+
 /// Deletes the credential on drop, including on a panicking assertion — so a failing test never
 /// leaves `knowlu/test/<id>` behind in Credential Manager. The delete's own result is ignored:
 /// by the time this runs the entry is usually already gone (the happy path deletes it explicitly
@@ -20,6 +28,7 @@ impl Drop for Cleanup {
 /// and no fixed target ever appears in this repo (spec §5).
 #[test]
 fn a_credential_written_by_the_app_is_read_by_the_engine_and_then_deleted() {
+    let _credman_guard = CREDMAN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let target = format!("knowlu/test/{}", knowlu_engine::ids::new_id("t"));
     let _cleanup = Cleanup(target.clone());
     let user = "knowlu-test@example.invalid";
@@ -40,6 +49,29 @@ fn a_credential_written_by_the_app_is_read_by_the_engine_and_then_deleted() {
     assert!(!exists(&target));
     assert!(knowlu_engine::wincred::read_credential(&target).is_err(), "gone for the engine too");
     assert!(delete(&target).is_err(), "deleting twice is an error, not a silent success");
+}
+
+/// The two failure messages the app's front door prints, byte for byte (spec D7.5: no Windows
+/// message changes when the bodies move into the engine, v0.4.4 T4a). Each code is the HRESULT
+/// windows-rs reports, `e.code().0`: ERROR_NOT_FOUND (1168, 0x80070490) for a delete of a target
+/// that is not there, and 0x800706F7 (1783) for a blob over `CRED_MAX_CREDENTIAL_BLOB_SIZE` (2,560
+/// bytes, so 1,281 UTF-16 code units), which `CredWriteW` refuses without writing anything. Both
+/// literals were read off today's `app/src/credentials.rs` before its bodies moved.
+#[test]
+fn the_front_doors_failure_messages_are_todays_byte_for_byte() {
+    let _credman_guard = CREDMAN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let target = format!("knowlu/test/{}", knowlu_engine::ids::new_id("t"));
+    let _cleanup = Cleanup(target.clone());
+    assert!(!exists(&target), "the throwaway target must not already exist");
+
+    assert_eq!(delete(&target), Err(format!("credential delete failed for {target}: -2147023728")));
+
+    let over_the_cap = "x".repeat(1_281);
+    assert_eq!(
+        write(&target, "knowlu-test@example.invalid", &over_the_cap),
+        Err(format!("credential write failed for {target}: -2147023113"))
+    );
+    assert!(!exists(&target), "a refused write wrote nothing");
 }
 
 #[test]
