@@ -363,7 +363,8 @@ pub fn run_lines_with(
     // the batch. Asked once before the loop, the whole run then reports one honest outcome
     // (`Missing::Service`, which becomes `Outcome::ServiceUnavailable` and logs as
     // `service unavailable`) instead of fifty `model failed` lines — ruling R-3a-20's point, at
-    // the boundary a cloud judge adds. A 429 or a 5xx stays per-item, because the next item
+    // the boundary a cloud judge adds. A 429 or a 5xx (other than the auth service's 503, which
+    // `CloudError::fatal` reads as a session problem) stays per-item, because the next item
     // genuinely may succeed. A probe that fails in TRANSPORT ends the arm's network passes (Q1
     // (a′), as Quinn's PQ1 answer (i) of 2026-09-30 reads it): tier 1 is still written with the
     // service marked missing, one `judge: skipped (no network (…))` line leads, and no events,

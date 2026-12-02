@@ -470,8 +470,8 @@ impl<'a> CloudModel<'a> {
     ///     make no request at all, and `enrich` prints ONE summary line naming the cap instead of
     ///     fifty `model failed` lines. `judge` still exits 0 — a spent cap is a normal outcome.
     ///     **Per path** (L3 Q-A): the task, event and email caps are separate on the server, so a
-    ///     capped `/judge-task` leaves `/judge-event` free to ask. Only a 401, 402 or 403 stops
-    ///     every path.
+    ///     capped `/judge-task` leaves `/judge-event` free to ask. Only a 401, 402, 403 or the auth
+    ///     service's 503 ([`CloudError::fatal`]) stops every path.
     ///   * `outcome: "low confidence"` with a `cause` — `below floor`, `incomplete`, `refused`,
     ///     `truncated`, `model failed`. The cause is the word, as before.
     ///   * anything else — `outcome` itself is the fallback, because a reply that names an outcome
@@ -1066,7 +1066,7 @@ impl CloudModel<'_> {
 
     /// [`CloudModel::probe`], with a transport failure reported as [`ProbeOutcome::Transport`]
     /// rather than folded into "carry on" (Q1 (a′)). A fatal status sets `fatal()` exactly as
-    /// `probe()` always has; a transport failure, a 429 or a 5xx sets nothing.
+    /// `probe()` always has; a transport failure, a 429 or any other 5xx sets nothing.
     pub fn probe_outcome(&self) -> ProbeOutcome {
         match self.client.get("/judge-rules") {
             Ok(_) => ProbeOutcome::Clear,
@@ -1409,6 +1409,23 @@ mod tests {
             assert!(!other.fatal(), "{other:?}");
             assert_eq!(other.label(), "the service refused", "{other:?}");
         }
+    }
+
+    /// The engine's copy of the sentence is the cloud's, byte for byte: a reworded `AUTH_UNAVAILABLE`
+    /// would turn the outage back into one request per item with every other suite still green.
+    #[test]
+    fn the_auth_outage_sentence_is_the_clouds() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cloud/supabase/functions/_shared/db.ts");
+        let source = std::fs::read_to_string(&path).expect("the shared db source is in the repository");
+        let line = source
+            .lines()
+            .find(|l| l.trim_start().starts_with("export const AUTH_UNAVAILABLE ="))
+            .expect("db.ts exports no AUTH_UNAVAILABLE");
+        assert_eq!(
+            line.trim(),
+            format!("export const AUTH_UNAVAILABLE = \"{AUTH_UNAVAILABLE_DETAIL}\";"),
+            "the auth outage sentence drifted from db.ts"
+        );
     }
 
     /// The probe meets the outage: one request, `fatal()` names it, and a later task call on the
