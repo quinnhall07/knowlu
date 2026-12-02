@@ -645,10 +645,19 @@ pub fn verify_email_code(email: String, code: String) -> Value {
 /// resolves to under the hood. Every caller only ever passes a web address (the sign-in authorize
 /// URL, the Stripe checkout URL, a published policy page, the Google consent URL), so anything that
 /// is not `http://` or `https://` is refused before either mechanism is tried.
+///
+/// That is Windows. Any other system hands the address to `open <url>`, its own opener (v0.4.4 D8.3,
+/// D11 item 3); the check above runs first there too.
 pub fn open_in_browser(url: &str) -> Result<(), String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("only a web address can be opened".to_string());
     }
+    open_web_address(url)
+}
+
+/// [`open_in_browser`]'s Windows half: `ShellExecuteW`, then `rundll32.exe`.
+#[cfg(windows)]
+fn open_web_address(url: &str) -> Result<(), String> {
     use knowlu_engine::childproc::NoConsole;
     use windows::core::{w, PCWSTR};
     use windows::Win32::UI::Shell::ShellExecuteW;
@@ -668,6 +677,14 @@ pub fn open_in_browser(url: &str) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// [`open_in_browser`]'s half on any other system: `open <url>`. `no_console` does nothing here; it is
+/// called because every spawn in this crate calls it (`tests/no_console.rs`).
+#[cfg(not(windows))]
+fn open_web_address(url: &str) -> Result<(), String> {
+    use knowlu_engine::childproc::NoConsole;
+    std::process::Command::new("open").no_console().arg(url).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// **The terms and the privacy policy, opened where they can actually be read.** `app/static/` holds
