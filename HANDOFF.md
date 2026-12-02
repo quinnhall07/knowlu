@@ -12,13 +12,40 @@ bullet, the "Ruled, not yet signed" bullet, and the lines reworded to drop a loc
 name), and again 2026-12-01 for the v0.4.1 release (the prices bullet's switch sentence, the v0.4.1 bullet's opening,
 its three sub-bullets from "Released" to "Left from §8 C" where "What remains" stood, the findings line, the
 first-in-v0.4.2 list, the after-the-tag bullet's heading, the Production sub-bullet, the v0.4.1 line that opens §1
-and the v0.4.0 block's `latest.json` clause), and shortened on 2026-12-01 (the C-series record of §1 and the 2026-09-29 lane table and streams table of §2 moved verbatim to `docs/reports/2026-12-01-handoff-history.md`; the session-5 table of 2026-10-18 and the lanes paragraph of 2026-09-30 in §2 stay, since its L1, L5 and L11 T6 rows are still open and the signed amendments cite its 2026-10-16 paragraph).** Read this whole file, then `CLAUDE.md`, then `docs/specs/2026-09-09-knowlu-cloud-design.md`
+and the v0.4.0 block's `latest.json` clause), and shortened on 2026-12-01 (the C-series record of §1 and the 2026-09-29 lane table and streams table of §2 moved verbatim to `docs/reports/2026-12-01-handoff-history.md`; the session-5 table of 2026-10-18 and the lanes paragraph of 2026-09-30 in §2 stay, since its L1, L5 and L11 T6 rows are still open and the signed amendments cite its 2026-10-16 paragraph), and refreshed 2026-12-02 for the state of v0.4.2 (the v0.4.2 block that opens §1, the findings, first-in-v0.4.2 and small-items bullets, and the `authGetUser` row of §4).** Read this whole file, then `CLAUDE.md`, then `docs/specs/2026-09-09-knowlu-cloud-design.md`
 (signed; §11a holds the rulings made after signing), then the plan you are executing. Everything
 older under `docs/` is history or design authority from the previous repository (`PROVENANCE.md`).
 
 ---
 
 ## 1. State, in facts
+
+▶ **2026-12-02: v0.4.2 is being built and is not tagged** (the newest tag is `v0.4.1`). Facts are from `git log origin/main` and `gh pr view` (repo `quinnhall07/knowlu`); dates are UTC; each PR's body names its review reports; no PR edits a file CLAUDE.md's contract list names (`git diff --name-only d550ea45 origin/main`).
+- **Merged to `main` on 2026-12-01:** #95 the incident plan, `docs/reference/incident-plan.md` (C14); #96 the cloud's sign-in check answers 503 when the auth
+  service fails, not "signed out" (H-11); #97 billing and last-resort logs carry no request path, id or error message (finding 9 of the S1 report); #99 the Done
+  tab lists closed tasks only, with their real title and class, and a class page lists its done tasks (S-02, H-13, F-19); #100 five console fixes (S-01, S-03, S-04,
+  S-05, H-12, H-14, H-15, H-17) and `fmt.js` reading UTC stamps; #101 Settings' Open folder (F-24).
+- **Merged on 2026-12-02:** four design notes, no code: #102 the second-subscription guard, #103 the privacy bump B2's spec, #104 `site.yml` on its own environment,
+  #106 choosing a plan again after a membership ends. Fixes: #107 a body that is not a JSON object answers 400, not 500; #108 two cosmetic leftovers from the Open
+  folder review; #109 the site's FAQ says the day is ranked on the computer (C28); #110 an auth outage stops the engine's judge arm after one probe; #111 every
+  shown time in 12-hour form, and the `t20` fixture check passes again (BR-04's remainder).
+- **Open PRs:** #98 (every agent names its model and effort, and CLAUDE.md's model section: a rule change, waits for Quinn) and #105 (the terms re-acceptance C1 spec:
+  its second review failed on one finding, N1; the fix was applied as worded and has not been reviewed, and Quinn's question 6 comes first).
+- **Staging holds every cloud change** (#96, #97, #107): all 27 functions deployed from `main` at `3c7d6131` on 2026-12-01, and six again (`telemetry`, `issues`,
+  `billing-checkout`, `events`, `judge-rules`, `gmail-read`) at `fd42a96d` on 2026-12-02; the smokes are comments on #96, #97 and #107. **Production holds none of
+  them:** each PR says production waits for Quinn's word, and the last production deploy recorded here is the four functions of 2026-11-30 (below). **The site's
+  C28 wording is on `main` and not deployed**; knowlu.com changes only with a tag (below). The app and engine changes (#99 to #101, #110, #111) reach students with the tag.
+- **Seen live, 2026-12-01:** a dev build of #99, #100 and #101 on a scratch profile pointed at staging, driven through the page only: the Done tab and a class page's
+  done list, Lock in's Start next, the clock, "Since", the Read formatter and Open folder (comments on #99, #100, #101). **Not seen live:** #111's 12-hour times (its
+  body says so) and #110 (staging cannot produce an auth outage).
+- **Follow-ups found, not started:** (a) `app/src/account.rs` (about line 2303) reads any 503 from `google-connect` as "Google sign-in is not available right now"; it should match the exact
+  not-configured body (#96's follow-up). The file is on the contract list; recommended to ride B2's `account.rs` task. (b) The tray's Open vault folder still starts `explorer.exe`
+  unchecked: `app/tests/account.rs` (about line 2214, on the contract list) pins exactly one `"explorer.exe"` literal in `tray.rs`. (c) Three places cut a UTC stamp to
+  its UTC day before formatting (`pages/settings.js`'s period end, `carried/deck.js`, `carried/mail.js`), in flight on `fix/v042-utc-day-slices` (no PR yet).
+  (d) `app/tests/commands.rs::a_write_waits_for_the_vault_lock_a_sync_would_be_holding` failed on timing under load twice on 2026-12-01 (waits of 123.7 and 136.6 ms against its
+  150 ms floor, in the open-folder re-review) and passed alone; a flake to loosen if it recurs. (e) `ci.yml` runs no `scripts/ui-fixture` check, which is how `t20` went red unseen.
+  (f) Every `--vault` launch writes the autostart entry for that profile (found in #101's live check). (g) The plans for the guard (#102), B2 (#103), the site environment
+  (#104) and the rejoin (#106) wait for Quinn's answers to each note's questions; C21 (the console facts the privacy page states) waits for Quinn's dashboards.
 
 ▶ **2026-12-01: v0.4.1 is released** (the pricing lane; tag `v0.4.1` on `de2c354d`). Its record is the v0.4.1 bullet below; the v0.4.0 block that follows is kept as written.
 
@@ -100,11 +127,11 @@ older under `docs/` is history or design authority from the previous repository 
     `docs/reference/price-change.md` cannot run, and a lost installer or `latest.json` comes back only by that
     page's hand restore, on Quinn's word. **Quinn, 2026-12-01:** `site.yml` gets its own `site` environment, `main` only, first in v0.4.2
     (below); the `release` environment stays tag-only, because it is what the signing credential trusts.
-  - **Open findings of the report:** 4 (no way back inside the app after a membership ends) and 9 (Stripe's refusals
-    are logged with a request path that holds an id, in the billing functions T1d did not touch). Finding 3 (the
+  - **Open findings of the report:** 4 (no way back inside the app after a membership ends: its design note is on `main`, #106, and the build waits for Quinn's answers).
+    Finding 9 (Stripe's refusals logged with a request path that holds an id) is **closed by #97** (merged 2026-12-01; on staging, not on production). Finding 3 (the
     wrong reminder after a trial is ended by hand) is fixed by T1f and proven on staging. Findings
     1, 2 and 10 are fixed by T1c, T1d and T1e, 5 was closed by the release (the live subscribed page says 14 days), and 6 to 8 are observations.
-  - **First in v0.4.2 (Quinn, 2026-11-30), none of it holding the v0.4.1 tag:** (a) the webhook's guard against a
+  - **First in v0.4.2 (Quinn, 2026-11-30), none of it holding the v0.4.1 tag** (status 2026-12-02: (a)'s design note is #102, (b)'s is #106, (c) is done in #97, (d)'s design note is #104; the code of (a), (b) and (d) is not started and waits for Quinn's answers to each note): (a) the webhook's guard against a
     second subscription (the note's D5, known limits: two requests in the same instant, or a second checkout in
     the seconds between paying and the webhook's write), with its own design note because it cancels and refunds;
     until it ships, a duplicate is refunded by hand (the cloud README's Billing section, "A refund by hand"); (b) finding 4, a way to choose a plan again inside the app
@@ -152,12 +179,10 @@ older under `docs/` is history or design authority from the previous repository 
   students written into the terms, not a tier, and the site's line comes down on January 11 or when the pilot's
   places are taken, whichever is first; draft B, its grant part before the first pilot student. Until a draft is
   signed the signed text stands, and the app is Windows-only.
-- **Small items for a point release:** `app/static/js/router.js:93` handles the view transition's `t.finished` but
-  not `t.ready` (an unhandled rejection under overlapping route changes; fix: `t.ready.catch(function () {})`).
-  From the ledger: the Done tab shows the engine's `closed_this_week` verbatim (approval cards counted as tasks,
-  a re-opened task still listed); after Lock in's Start next the hash stays on the finished task; `drawClock`
-  rebuilds `#clock` on every poll; the Calendar's day rollover is untested. (The Wizard's plan buttons now render
-  the server's offer, T4 of the v0.4.1 lane.)
+- **Small items for a point release: all closed in v0.4.2 (merged, untagged).** #100 closed the view transition's unhandled `t.ready` rejection (S-01, H-12),
+  Lock in's hash staying on the finished task after Start next (S-03, H-14), `drawClock` rebuilding `#clock` on every poll (S-04, H-15) and the Calendar's untested
+  day rollover (S-05, tests only: the rollover already worked); #99 closed the Done tab showing `closed_this_week` verbatim, with approval cards counted as tasks and a
+  re-opened task still listed (S-02, H-13, F-19). (The Wizard's plan buttons now render the server's offer, T4 of the v0.4.1 lane.)
 - **The privacy page and the pilot form (Contract, Quinn's):** knowlu.com's pilot form posts to Google Forms
   (`site/index.html`), and `site/privacy.html` (version 2026-11-21, line 110) now names it: "your answers go to a
   Google Form". The site's "Windows and Mac" is Quinn's choice for the pilot, 2026-11-19; the app itself is
@@ -599,7 +624,7 @@ a spend is asked at the time.
 | MVP (L5a) | ~~**Two registrar choices not yet ruled**~~ **Ruled 2026-10-19 (Quinn)** | (1) Registrar `EXAM` meetings are **skipped and counted** (plan §8 Q10 (a)); a registrar final is not written. (2) Approving a Google class card for a course the registrar already holds is stamped `superseded` (Q12). (3) B9a's registered status codes join ruling 8's conditions (Q11, yes). Also ruled with them: `CLAUDE.md`'s `commitments` line and ruling 7's sentence (spec A2 Decision 3), now in `CLAUDE.md`. |
 | MVP (deferred, named) | **Registrar `EXAM` meetings: skipped and counted; a later lane decides (b) listed-never-written or (c) written as a hard dated `exam` note** | No lane owns registrar finals until a later lane takes this row: L5's amended §9 designs no finals rule of its own, and the engine only counts them under `dropped.exam`. The options and costs are in spec `docs/specs/2026-09-26-commitment-model-phase3-design.md` (D3 amendment, "`EXAM` meetings") and the close-out plan's §8 item 10. |
 | Pilot, ongoing | **Keep the OpenRouter account funded, with its low-balance email** | OpenRouter is prepaid credit: an empty balance answers 402 on every call, which the device reports today as `model failed` for every item. Quinn enabled auto-top-up on 2026-09-16; the $2 per-account ceiling stays as the runaway guard. The in-app 402 issue is MVP work (L7; §3 lists it as ruling 10's original Pilot item). Rotating the OpenRouter key before friends is ruled (the key-roll row above); the timing after that stays Quinn's. |
-| Pilot (not an ask) | **`_shared/db.ts` `authGetUser` answers `null` for any non-OK `/auth/v1/user`** | `requireUser` turns that into 401 "the session is not valid", so a 5xx or a rate limit from the auth server reads as a revoked session (seen once on 2026-09-14, transient). The app is safe (a refused or failed answer leaves the cached entitlement alone), but the honest reply for a non-401 is 503. One small change with a test, before non-founder sign-ins. |
+| Pilot (not an ask) | ~~**`_shared/db.ts` `authGetUser` answers `null` for any non-OK `/auth/v1/user`**~~ **Done (H-11): #96 merged 2026-12-01, and the engine half, #110, 2026-12-02; staging holds #96, production does not (§1, the v0.4.2 block)** | `requireUser` turned that into 401 "the session is not valid", so a 5xx or a rate limit from the auth server read as a revoked session (seen once on 2026-09-14, transient). Now only a 400, 401 or 403 carrying one of six auth error codes reads as signed out; anything else answers 503 "the session could not be checked; try again", and the engine's judge arm stops after one probe on it. Production's deploy waits for Quinn's word. |
 | Launch | **Azure** (P1) — code signing, the goal since the unsigned switch (PR #7, 2026-09-17). **Unblocked 2026-10-16: Quinn has an ID now;** friends' releases stay unsigned (2026-10-18) and signing waits for the paid release | Trusted Signing account + certificate profile; an Entra app registration with a federated credential of **entity type Environment, value `release`** (subject `repo:quinnhall07/knowlu:environment:release`, issuer `https://token.actions.githubusercontent.com`) — **not** the tag pattern the plan first said; role *Trusted Signing Certificate Profile Signer*; then tenant/client/subscription ids, endpoint, account and profile names (none secret). Then the secret and the three variables, delete `RELEASE_AUTHENTICODE`, and the next tag ships signed. |
 | Launch | **`gmail.readonly` verification and the annual CASA, or accept the 100-user cap** | The restricted scope; Gmail stays in Testing mode (seven-day refresh tokens) until it lands. |
 | Launch | **The two-desktop live proof** (moved from production parity's step (5) by ruling 10) | Two computers on one account, after Plans 1–3 merge (§3's Launch). The lease covers the mail pass and the slot's `mail` step too (email forwarding spec §9): until it ships, forwarding is one computer per student. |
