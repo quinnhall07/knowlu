@@ -1287,6 +1287,46 @@ pub fn the_day(l: &Loaded, today: Date) -> TheDay {
     TheDay { all_day, all_day_uids, commitments, commitments_hours: committed, blocks, open_hours: nz(open_hours.max(0.0)), empty_text }
 }
 
+/// One calendar event on a day after today (F-08, v0.4.3 D1): `date` is the day it is listed on,
+/// `start`/`end` its `"HH:MM"` as [`the_day`]'s busy blocks carry them (`"00:00"` for all-day).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CalendarEventRow {
+    pub date: String,
+    pub start: String,
+    pub end: String,
+    pub title: String,
+    pub all_day: bool,
+}
+
+/// The snapshot's events on each day after `today`, to the snapshot's end: an event starts before
+/// its fetch day plus `calfeed::HORIZON_DAYS`, and the fetch is never after today, so
+/// `today+1 ..= today+HORIZON_DAYS-1` holds every later day that has one. Each day *d* keeps
+/// [`the_day`]'s rule: `events_on(d)` (an all-day event on every day it covers), less a timed
+/// event with exactly the unclamped span of a commitment active on *d* whose span reaches into
+/// `window(d)`; a commitment wholly outside the window hides nothing (NEW-1).
+pub fn calendar_events(l: &Loaded, today: Date) -> Vec<CalendarEventRow> {
+    let mut rows = Vec::new();
+    for offset in 1..crate::calfeed::HORIZON_DAYS {
+        let day = add_days(today, offset);
+        let (window_start, window_end) = l.cal.window(day);
+        let (day_start, day_end) = (day.to_datetime(window_start), day.to_datetime(window_end));
+        let drawn: Vec<(DateTime, DateTime)> = l
+            .cal
+            .spans_on(day)
+            .into_iter()
+            .filter(|(start, end, _)| (*start).max(day_start) < (*end).min(day_end))
+            .map(|(start, end, _)| (start, end))
+            .collect();
+        for e in l.cal.events_on(day) {
+            if !e.all_day && drawn.iter().any(|(s, en)| *s == e.start && *en == e.end) {
+                continue;
+            }
+            rows.push(CalendarEventRow { date: day.to_string(), start: hm(e.start), end: hm(e.end), title: e.title.clone(), all_day: e.all_day });
+        }
+    }
+    rows
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Bucket {
     pub date: String,
@@ -2418,6 +2458,11 @@ pub struct State {
     pub recommended: Recommended,
     pub list: Option<RankedList>,
     pub the_day: TheDay,
+    /// F-08 (v0.4.3 D1): every later day's calendar events ([`calendar_events`]), on the four
+    /// horizon views only. Empty, and so absent from the JSON, on the today view and every
+    /// rail-only view, so the three surface references stay byte-identical.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub calendar_events: Vec<CalendarEventRow>,
     pub decisions: Decisions,
     pub ahead: Ahead,
     pub coming_up: Vec<ComingUp>,
@@ -2520,6 +2565,7 @@ fn build_state_with(
         must_do: must,
         recommended: rec,
         list: horizon.map(|h| ranked_list(&l, today, h, &ar.amendments)),
+        calendar_events: if horizon.is_some() { calendar_events(&l, today) } else { Vec::new() },
         the_day: day,
         decisions: decisions(vault, today, &ar, &l.planning),
         ahead: ahead(&l, today),
@@ -2963,6 +3009,124 @@ mod tests {
         assert!(d.blocks.iter().all(|b| b.label != "Night Owl"), "the commitment itself is still never drawn");
         let event = d.blocks.iter().find(|b| b.label == "Night Owl (calendar copy)").expect("the event still draws");
         assert_eq!((event.kind.as_str(), event.start.as_str(), event.end.as_str()), ("busy", "19:00", "20:00"));
+    }
+
+    /// Replaces the copy's `state/calendar.md` with `lines` (snapshot lines, invented).
+    fn snapshot_lines(vault: &Path, lines: &[&str]) {
+        let mut text = format!("{}\n", crate::calfeed::SNAPSHOT_HEADER);
+        for line in lines {
+            text.push_str(line);
+            text.push('\n');
+        }
+        std::fs::write(vault.join("state").join("calendar.md"), text).unwrap();
+    }
+
+    fn cal_row(date: &str, start: &str, end: &str, title: &str, all_day: bool) -> CalendarEventRow {
+        CalendarEventRow { date: date.into(), start: start.into(), end: end.into(), title: title.into(), all_day }
+    }
+
+    /// F-08 (v0.4.3 D1): the horizon views carry every later day's calendar events, row by row;
+    /// today's stay in `the_day`, and a day before today shows none.
+    #[test]
+    fn the_horizon_views_carry_later_days_calendar_events() {
+        let v = fixture_full();
+        snapshot_lines(
+            &v,
+            &[
+                "- personal · 2026-08-27 10:00–11:00 · Yesterday's thing",
+                "- personal · 2026-08-28 14:00–15:00 · Today's thing",
+                "- personal · 2026-08-29 10:00–11:00 · Saturday brunch",
+                "- personal · 2026-08-31–2026-09-01 (all day) · Long weekend",
+                "- personal · 2026-09-03 15:30–17:00 · Seminar",
+            ],
+        );
+        let s = build_state(&v, View::AllActive, TODAY, &zoned(TODAY), None);
+        assert_eq!(
+            s.calendar_events,
+            vec![
+                cal_row("2026-08-29", "10:00", "11:00", "Saturday brunch", false),
+                cal_row("2026-08-31", "00:00", "00:00", "Long weekend", true),
+                cal_row("2026-09-03", "15:30", "17:00", "Seminar", false),
+            ]
+        );
+        assert_eq!(build_state(&v, View::Week, TODAY, &zoned(TODAY), None).calendar_events, s.calendar_events);
+        let today = build_state(&v, View::Today, TODAY, &zoned(TODAY), None);
+        assert!(today.calendar_events.is_empty());
+        assert!(!state_json(&today).contains("\"calendar_events\""), "the today view never carries the key");
+        assert!(today.the_day.blocks.iter().any(|b| b.label == "Today's thing"), "today stays the_day's");
+    }
+
+    /// F-08: a later day keeps `the_day`'s rule. An event with the exact span of a commitment that
+    /// reaches into that day's window is left out (straddling included, by its unclamped span); one
+    /// whose commitment lies wholly outside the window stays (NEW-1).
+    #[test]
+    fn a_later_days_event_matching_a_drawn_commitment_is_left_out() {
+        let v = fixture_full();
+        // week_template.yaml's window is 08:00-18:00 on Monday 2026-08-31.
+        commitment_note(
+            &v,
+            "inside.md",
+            "id: cmt_0000000021\ntype: commitment\nkind: club\ntitle: \"Inside\"\n\
+             meets: [{days: [mon], start: \"14:00\", end: \"15:00\"}]\n\
+             source_uid: \"gcal-series:inside\"\nstatus: confirmed\n",
+        );
+        commitment_note(
+            &v,
+            "straddle.md",
+            "id: cmt_0000000022\ntype: commitment\nkind: class\ntitle: \"Straddle\"\n\
+             meets: [{days: [mon], start: \"07:30\", end: \"08:45\"}]\n\
+             source_uid: \"gcal-series:straddle\"\nstatus: confirmed\n",
+        );
+        commitment_note(
+            &v,
+            "outside.md",
+            "id: cmt_0000000023\ntype: commitment\nkind: club\ntitle: \"Outside\"\n\
+             meets: [{days: [mon], start: \"19:00\", end: \"20:00\"}]\n\
+             source_uid: \"gcal-series:outside\"\nstatus: confirmed\n",
+        );
+        snapshot_lines(
+            &v,
+            &[
+                "- personal · 2026-08-31 07:30–08:45 · Straddle (calendar copy)",
+                "- personal · 2026-08-31 14:00–15:00 · Inside (calendar copy)",
+                "- personal · 2026-08-31 14:00–15:30 · Inside, longer",
+                "- personal · 2026-08-31 19:00–20:00 · Outside (calendar copy)",
+                "- personal · 2026-09-01 14:00–15:00 · Tuesday, same hours",
+            ],
+        );
+        let s = build_state(&v, View::AllActive, TODAY, &zoned(TODAY), None);
+        assert_eq!(
+            s.calendar_events,
+            vec![
+                cal_row("2026-08-31", "14:00", "15:30", "Inside, longer", false),
+                cal_row("2026-08-31", "19:00", "20:00", "Outside (calendar copy)", false),
+                cal_row("2026-09-01", "14:00", "15:00", "Tuesday, same hours", false),
+            ]
+        );
+    }
+
+    /// F-08's cost (D1, §8 item 4): the region's bytes for a made-up busy calendar, reported.
+    /// Six timed events a day and one all-day event every other day, over the snapshot's 28 days.
+    #[test]
+    fn the_calendar_events_payload_for_a_busy_calendar_is_reported() {
+        let v = fixture_full();
+        let mut lines = Vec::new();
+        for offset in 0..crate::calfeed::HORIZON_DAYS {
+            let day = add_days(TODAY, offset);
+            for hour in [8, 10, 12, 14, 16, 19] {
+                lines.push(format!("- personal · {day} {hour:02}:00–{:02}:30 · Made-up event at {hour:02}:00 with a longish title", hour + 1));
+            }
+            if offset % 2 == 0 {
+                lines.push(format!("- personal · {day}–{} (all day) · Made-up all-day event", add_days(day, 1)));
+            }
+        }
+        snapshot_lines(&v, &lines.iter().map(String::as_str).collect::<Vec<_>>());
+        let s = build_state(&v, View::AllActive, TODAY, &zoned(TODAY), None);
+        // 27 later days of six timed events, and an all-day one on each of the 13 later even days.
+        assert_eq!(s.calendar_events.len(), 27 * 6 + 13, "every later day of the snapshot, none of today's");
+        let bytes = crate::ledger::dumps_value(&serde_json::to_value(&s.calendar_events).unwrap()).len();
+        eprintln!("calendar_events: {} rows, {bytes} bytes", s.calendar_events.len());
+        assert!(bytes < 64 * 1024, "{bytes} bytes");
     }
 
     #[test]
