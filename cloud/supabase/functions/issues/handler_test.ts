@@ -89,7 +89,8 @@ Deno.test("a payload that is not an object is refused", async () => {
 });
 
 // v0.4.2 (found on staging 2026-12-01): a JSON `null` body read `b.body` off null and answered 500.
-// Any body that is not a JSON object is a bad request, refused before anything is saved.
+// Any body that is not a JSON object is a bad request, refused before anything is saved, in the
+// route's own words: an array or a scalar answered this sentence before the fix, and still does.
 Deno.test("a body that is not a JSON object is 400, not 500, and saves nothing", async () => {
   for (const body of [null, [], "the run list says amber", 5, true]) {
     let saves = 0;
@@ -99,7 +100,11 @@ Deno.test("a body that is not a JSON object is 400, not 500, and saves nothing",
     }).catch((e) => e as Response);
     assert(res instanceof Response, `${JSON.stringify(body)}: ${res}`);
     assertEquals(res.status, 400, JSON.stringify(body));
-    assertEquals(await res.json(), { error: "body must be a JSON object" }, JSON.stringify(body));
+    assertEquals(
+      await res.json(),
+      { error: "an issue report needs a sentence about what went wrong" },
+      JSON.stringify(body),
+    );
     assertEquals(saves, 0, JSON.stringify(body));
   }
 });

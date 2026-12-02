@@ -66,6 +66,17 @@ Deno.test("readJsonObject() refuses JSON that is not an object with 400, and pas
       assertEquals(await e.json(), { error: "body must be a JSON object" }, body);
     }
   }
+  // A route with a bad-request sentence of its own passes it, and that is the refusal's text.
+  for (const body of ["null", "[]", "5"]) {
+    try {
+      await readJsonObject(post(body), undefined, "an issue report needs a sentence about what went wrong");
+      throw new Error(`readJsonObject accepted ${body}`);
+    } catch (e) {
+      if (!(e instanceof Response)) throw e;
+      assertEquals(e.status, 400, body);
+      assertEquals(await e.json(), { error: "an issue report needs a sentence about what went wrong" }, body);
+    }
+  }
   assertEquals(await readJsonObject(post('{"a":1}')), { a: 1 });
   assertEquals(await readJsonObject(post("{}")), {});
   // `readJson`'s own refusals are unchanged: 400 for text that is not JSON, 413 over the cap.

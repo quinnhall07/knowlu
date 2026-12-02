@@ -269,14 +269,19 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
   const user = await requireUser(req, deps.verify);
   if (req.method === "GET") return json(200, offer(deps.catalog));
 
-  const body = await readJsonObject<{ plan?: unknown; amount_cents?: unknown; terms_version?: unknown }>(req);
+  const unknownPlan = `unknown plan; use ${PLANS.join(" or ")}`;
+  const body = await readJsonObject<{ plan?: unknown; amount_cents?: unknown; terms_version?: unknown }>(
+    req,
+    undefined,
+    unknownPlan,
+  );
 
   // D3, the three checks that read only the request, before any read or write.
   if (typeof body.plan === "string" && RETIRED_PLANS.includes(body.plan)) {
     throw fail(409, "This version of Knowlu can't subscribe any more. Update Knowlu, then try again.");
   }
   const plan = body.plan as Plan;
-  if (!PLANS.includes(plan)) throw fail(400, `unknown plan; use ${PLANS.join(" or ")}`);
+  if (!PLANS.includes(plan)) throw fail(400, unknownPlan);
   if (body.amount_cents === undefined || body.amount_cents === null) {
     throw fail(400, "amount_cents is required");
   }
