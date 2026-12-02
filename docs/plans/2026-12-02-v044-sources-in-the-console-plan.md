@@ -5,7 +5,7 @@ the spec's nine questions on 2026-12-02, each as recommended; each answer is rec
 `:1550-1631`). This plan re-asks none of them.
 **Status.** Reviewed twice, 2026-12-02. Round 2 (`docs/reports/2026-12-02-v044-plan-rereview.md`, PASS with six Minor findings) is
 applied by its author ("What round 2 changed", at the end); there is no third review, and `contract-reviewer` reads each
-contract-list diff when its task is built. One question was with Quinn (P1); changed 2026-12-02: he answered it, and both §11 questions are answered. Draft r2 was written by `planner` on branch `docs/v044-plan`, cut from `origin/main` at
+contract-list diff when its task is built. One question was with Quinn (P1); changed 2026-12-02: Quinn answered it, and both §11 questions are answered. Draft r2 was written by `planner` on branch `docs/v044-plan`, cut from `origin/main` at
 `84b60c85`. Round 1 (`docs/reports/2026-12-02-v044-plan-review.md`, FAIL: three Important and seven Minor findings,
 plus a fact-check of the cites) is applied; "What round 1 changed", at the end, gives one line per finding.
 **Citations.** Every `path:line` was read in this worktree at `84b60c85`. Where a line has moved since the spec

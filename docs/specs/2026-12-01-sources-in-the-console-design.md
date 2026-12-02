@@ -9,8 +9,8 @@ waiting for signatures. Quinn, 2026-12-02: "Build on my rulings, sign later (Rec
 T9b step 2) and release, v0.4.3's T16 and the M-03 plan, and T10c are built and merged on Quinn's rulings, and both
 drafts are written and signed in the pre-pilot pass. Where the text below says a task or the release "waits for Draft A"
 or "waits for Draft C", it no longer does; D12, the task table, the waves and §8 Q9 carry a dated line beside each such
-place. The task table also holds T10a and T10b "only after Draft A is signed"; the answer's description speaks of "the Mac
-work" and its list names T10c, so those two are read the same way, which Quinn has not separately confirmed.
+place. The task table also holds T10a and T10b "only after Draft A is signed"; T10a and T10b are Mac work, so the answer
+("the Mac work") covers them, and they no longer wait either.
 
 **Review status, 2026-12-01.** Round 1: `docs/reports/2026-12-01-v044-review.md`. Re-review:
 `docs/reports/2026-12-01-v044-re-review.md`, verdict PASS; open items applied as worded after the re-review; not
@@ -1575,6 +1575,8 @@ Each question has one recommendation and its reason. Questions 1 to 8 keep the n
    leaves every student-facing piece of v0.4.4 waiting on the Mac amendment.
 
    Quinn, 2026-12-02: "Yes (Recommended)"
+
+   Changed 2026-12-02: no longer; see the status paragraph at the top.
 3. **How Draft C words the password-field guard (D3.6).** Sign in again and Add need one password field in Settings,
    which widens one of the two tests Draft C names as signed text. v0.4.4 ships after Draft C's signature, as the
    roadmap plans (`:1136`). **Recommend:** Draft C describes the guard as "password fields only for homework-site
@@ -1582,6 +1584,8 @@ Each question has one recommendation and its reason. Questions 1 to 8 keep the n
    widening contradicts Draft C's text on the day it is signed.
 
    Quinn, 2026-12-02: "Yes, those words (Recommended)"
+
+   Changed 2026-12-02: no longer; see the status paragraph at the top.
 4. **Where a personal calendar link after setup goes (D4.6).** This is v0.4.6's §5 Q3, asked there once; one answer
    settles both specs. The school's feed moves to v0.4.6 either way (its D5.1 step 5). **Recommend: v0.4.8, the
    Calendar release.** *Why:* no new term needs it, v0.4.6 has a fixed January deadline, and v0.4.8 can reuse v0.4.6's

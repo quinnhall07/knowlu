@@ -886,7 +886,7 @@ runs on Fable. Every task that changes code ends with `reviewer` (Opus 5.5, high
 | **A-3** | `implementer`, Opus 5.5 **high** | `app/src/new_term.rs` (v0.4.6's C13 module, beside `relink_school_calendar`), `app/src/scaffold.rs` (a new patch function beside `restore_capability_url`), `app/src/main.rs`, `app/tests/ui_shell.rs`, `app/tests/handler_lists.rs`, its own test file | D12. Test 24. High, because a capability URL could leak. CR. |
 | **U-2** | `console-ui`, Opus 5.5 high | `app/static/js/carried/sources.js` (already on main; v0.4.3's T13, v0.4.4's T9a and v0.4.6's C15a edit it first, sources spec `:1358`, new-semester spec `:933`), its `ui_*` test | D12's action in Settings → Sources. |
 | **D-1** | `docs-keeper`, Sonnet 5.5 high | `docs/reference/engine-commands.md`, `docs/reference/app.md`, `HANDOFF.md` | The two modes and three commands; H-24's two gaps closed. After the code merges. |
-| **D-2** | `docs-keeper`, Sonnet 5.5 high | `docs/specs/2026-09-24-commitment-model-phase2-design.md` (a dated A19 line under D5), `CLAUDE.md` (the `commitments` line) | **Waits for Quinn's word**: the A19 line on Q1's answer, the CLAUDE.md line on Q3's yes. It runs as soon as both are answered and merges before E-2 (§4, "Reference docs"). CLAUDE.md is applied to the main checkout by hand after review. |
+| **D-2** | `docs-keeper`, Sonnet 5.5 high | `docs/specs/2026-09-24-commitment-model-phase2-design.md` (a dated A19 line under D5), `CLAUDE.md` (the `commitments` line) | **Waits for Quinn's word**: the A19 line on Q1's answer, the CLAUDE.md line on Q3's yes. It runs as soon as both are answered and merges before E-2 (§4, "Reference docs"). CLAUDE.md is applied to the main checkout by hand after review. *(Changed 2026-12-02: Q1 and Q3 were answered on 2026-12-02. D-2 (`docs-keeper`) writes only the A19 line. The main session makes the CLAUDE.md line in the lane PR, before E-2 merges; no `docs-keeper` edits CLAUDE.md.)* |
 | **I-1** | `integrator`, Opus 5.5 high | none | The merge train, in wave order, each PR on green CI and reviewer PASS. |
 | **P-1** | main session | none | §8's live proof on staging. Steps 1-6, 8 and 9 run when the rest merges; step 7 runs when A-3 lands. D12 never holds the other pieces. |
 
@@ -894,7 +894,7 @@ runs on Fable. Every task that changes code ends with `reviewer` (Opus 5.5, high
 
 | Wave | Tasks, in parallel | Needs |
 |---|---|---|
-| 1 | E-1, W-1, C-1, X-1; D-2 once Q1 and Q3 are answered | nothing; D-2 needs Quinn's two answers |
+| 1 | E-1, W-1, C-1, X-1; D-2 once Q1 and Q3 are answered | nothing; D-2 needs Quinn's two answers *(Changed 2026-12-02: both are answered, so D-2 starts in wave 1, for the A19 line only)* |
 | 2 | E-2 (with 18a), A-1 | E-1 (same file, and A-1 calls E-1's `where` literal function). E-2 also needs D-2's CLAUDE.md line merged. |
 | 3 | E-4a, then E-3 (with 18b), then E-4b; A-2 | E-2. A-2 needs E-2 and A-1. |
 | 4 | U-1; A-3 | U-1 needs A-2 and E-3. A-3 needs A-2 and v0.4.6's command merged. |

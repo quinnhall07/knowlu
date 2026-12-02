@@ -323,7 +323,7 @@ is now `64e6b302`, with every v0.4.2 small fix merged; what that moved is §8, i
 - Small, done by `implementer`.
 
 **D12. M-03/M-04 is Contract, with its own plan.**
-- No work starts before draft A is signed (constraint 10, `:552-554`). *(Changed 2026-12-02: no longer; Quinn's answer in §4 sets draft A's signature in the pre-pilot pass, and the work is built on his rulings. The plan still needs its one review before it is built.)*
+- No work starts before draft A is signed (constraint 10, `:552-554`). *(Changed 2026-12-02: no longer; Quinn's answer in §4 sets draft A's signature in the pre-pilot pass, and the work is built on Quinn's rulings. The plan still needs its one review before it is built.)*
 
 **D13. Named here, not designed.**
 - **H-19:** an out-of-credit answer spends no attempt, and a lapse is undone inside a grace period.
