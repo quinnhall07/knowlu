@@ -160,16 +160,19 @@ fn checked_before(body: &str, field: &str, upto: usize) -> bool {
 fn open_page_calls(code: &str) -> usize { code.matches("openPage(").count() - code.matches("function openPage(").count() }
 
 /// D11: an **Open** button, `data-lk-open`, beside Done on the assignment shown, drawn only when that row has `link`
-/// (the read model sets it only for a link that would open, D9). A click on it opens through `openPage`. Red until T8.
+/// (the read model sets it only for a link that would open, D9). The check is on the button's own line, before it
+/// (`r.link ? '<button … data-lk-open>Open</button>' : ""`), so an earlier check of the link elsewhere in the function
+/// does not count. A click on it opens through `openPage`. Red until T8.
 #[test]
 fn lockin_draws_open_beside_done_only_when_the_row_has_a_link() {
     let js = lockin_js();
     let work = fn_body(&js, "function workHtml(");
     let at = work.find("data-lk-open").expect("the assignment shown has Open, data-lk-open");
-    let line = &work[work[..at].rfind('\n').map_or(0, |i| i + 1)..at + work[at..].find('\n').unwrap_or(work.len() - at)];
+    let start = work[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line = &work[start..at + work[at..].find('\n').unwrap_or(work.len() - at)];
     assert!(line.contains("<button") && line.contains(">Open<"), "Open is a button: {line}");
     assert!(work.contains("data-lk-done>Done<"), "beside Done: {work}");
-    assert!(checked_before(work, "link", at), "Open is drawn only when the row has link: {work}");
+    assert!(checked_before(line, "link", at - start), "Open is drawn only when the row has link, on its own line: {line}");
     assert_eq!(js.lines().filter(|l| l.contains("data-lk-open") && l.contains("<button")).count(), 1, "Lock in draws Open in one place");
     let click = fn_body(&js, "function onClick(");
     let bound = click.lines().find(|l| l.contains("closest(\"[data-lk-open]\")")).expect("a click on Open is bound");
@@ -204,8 +207,13 @@ fn lockin_opens_by_itself_only_on_an_in_app_mount_and_on_start_next() {
     let mount = fn_body(&js, "mount: function (");
     let first = mount.find("openPage(").expect("a mount from inside the app opens the first task's page");
     assert!(mount[..first].contains("QUEUE = queueFrom("), "it opens the queue's first task: {mount}");
+    // The guard is on the call's own line, in an `if (`: `if (!ctx.entry && QUEUE[POS] && QUEUE[POS].link) { openPage(…); }`.
     for (i, _) in mount.match_indices("openPage(") {
-        assert!(mount[..i].contains("!ctx.entry"), "never when Lock in is the app's first page (start-up or a reload): {mount}");
+        let line = &mount[mount[..i].rfind('\n').map_or(0, |n| n + 1)..i];
+        assert!(
+            line.contains("if (") && line.contains("!ctx.entry"),
+            "never when Lock in is the app's first page (start-up or a reload): the call sits behind `if (!ctx.entry …` on its own line: {mount}"
+        );
     }
     let next = fn_body(&js, "function next(");
     let moved = next.find("MODE = \"focus\"").expect("Start next moves on");

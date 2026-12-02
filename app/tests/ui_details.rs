@@ -257,16 +257,18 @@ fn details_edits_the_fourteen_fields() {
 
 /// v0.4.7, spec D10 (plan T1a; Quinn, 2026-12-02: "Details and Lock in only"): an **Open** button, `data-dt-open`, in
 /// the actions row, drawn only behind the note's `link`, which the read model sets only for a link that would open
-/// (D9). The page reads the read model's `link`, never `frontmatter.link`. Red until T8.
+/// (D9). The check is on the button's own line, before it (`n.link ? '<button … data-dt-open>Open</button>' : ""`), so
+/// an earlier check of the link elsewhere in the function does not count. The page reads the read model's `link`,
+/// never `frontmatter.link`. Red until T8.
 #[test]
 fn details_draws_open_only_behind_the_notes_link() {
     let js = details_js();
     let acts = fn_body(&js, "function actsHtml(");
     let at = acts.find("data-dt-open").expect("the actions row draws Open, data-dt-open");
-    let line = acts[..at].rfind('\n').map_or(0, |i| i + 1);
-    let line = &acts[line..at + acts[at..].find('\n').unwrap_or(acts.len() - at)];
+    let start = acts[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line = &acts[start..at + acts[at..].find('\n').unwrap_or(acts.len() - at)];
     assert!(line.contains("<button") && line.contains(">Open<"), "Open is a button: {line}");
-    assert!(checked_before(acts, "link", at), "Open is drawn only behind the note's link: {acts}");
+    assert!(checked_before(line, "link", at - start), "Open is drawn only behind the note's link, on its own line: {line}");
     let draws = js.lines().filter(|l| l.contains("data-dt-open") && l.contains("<button")).count();
     assert_eq!(draws, 1, "Details draws Open in one place");
     for no in ["frontmatter.link", "fm.link", "\"link\"", "'link'"] {
