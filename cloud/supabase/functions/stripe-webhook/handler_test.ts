@@ -12,6 +12,7 @@ import {
   accountIdFromEvent,
   chargeDate,
   type Deps,
+  duplicateNotice,
   entitlementFromSubscription,
   handle,
   type Mail,
@@ -66,8 +67,9 @@ function noopGuards() {
   };
 }
 
-/** The catalog, and a mailer that must not be reached by any event but `trial_will_end` and
- * `checkout.session.completed` (no test using this helper sends either). */
+/** The catalog, and a mailer that must not be reached by any event but `trial_will_end`,
+ * `checkout.session.completed` and a marked `customer.subscription.deleted` (no test using this helper
+ * sends any of them). */
 function billing(catalog: ResolvedCatalog = catalogOf()) {
   return {
     catalog,
@@ -2452,4 +2454,368 @@ Deno.test("index.ts reads the stored customer and the row's subscription by acco
   // `accountEmail`'s pin still holds: the email read is not folded into the customer read.
   const email = text.match(/accountEmail: async \(accountId\) => \{[\s\S]*?\n {6}\},/);
   assert(email && email[0].includes("`id=eq.${encodeURIComponent(accountId)}&select=email&limit=1`"));
+});
+
+// ---------------------------------------------------------------------------------------------
+// The second-subscription guard, T2b (guard note G8): the order on each event, the skips, the
+// duplicate notice and the cancel lines it shares with the confirmation.
+
+const NOTICE_SUBJECT = "We cancelled a second Knowlu subscription";
+const NOTICE_OPENING =
+  "Your account had two Knowlu subscriptions, started moments apart. You need only one, " +
+  "so we kept the one you started first and cancelled the other straight away.";
+const NOTICE_REPLY = "If you meant to keep the other one, reply to this message and we will sort it out.";
+const MONEY_LINES: Record<Outcome, string> = {
+  nothing_charged: "The cancelled one had not charged you anything.",
+  // G0 (U1) did not show the tax coming back, so the line does not say "in full" (G8, review M3).
+  refunded: "Its charge is refunded, to the card or account you paid with.",
+  held: "Its charge has not been refunded yet. Reply to this message and we will refund it.",
+};
+const OUR_MISTAKE = "This refund is for our mistake. It is not a money-back refund.";
+const OUTCOMES: Outcome[] = ["nothing_charged", "refunded", "held"];
+
+/** The yearly price's item, laid over a `stripeSub`. */
+const YEARLY_ITEMS = {
+  items: {
+    data: [{
+      current_period_end: T + 365 * DAY,
+      price: {
+        id: YEARLY_ID,
+        unit_amount: 8437,
+        currency: "usd",
+        recurring: { interval: "year", interval_count: 1 },
+      },
+    }],
+  },
+};
+
+/** A duplicate the guard has marked `outcome` and cancelled, as its `deleted` event carries it (U4). */
+function markedSub(id: string, created: number, outcome: string, over: Record<string, unknown> = {}): Json {
+  return stripeSub(id, created, {
+    status: "canceled",
+    metadata: { account_id: "acc-1", [MARK_KEY]: outcome },
+    ...over,
+  });
+}
+
+/** `guardDeps`, with every send and record joining `stripe.log` (as `send` and `record`). */
+function loggedDeps(stripe: FakeStripe, row?: Row, over: Partial<Deps> = {}) {
+  const out = guardDeps(stripe, row, over);
+  const send = out.deps.sendEmail;
+  const record = out.deps.recordEvent;
+  out.deps.sendEmail = (m) => (stripe.log.push("send"), send(m));
+  out.deps.recordEvent = (id, type, created) => (stripe.log.push("record"), record(id, type, created));
+  return out;
+}
+
+const ROW_ON_A: () => Row = () => ({ sub: "sub_A", status: "active", at: at(T) });
+
+Deno.test("a_guard_failure_on_checkout_completed_answers_502_before_any_send", async () => {
+  // A's checkout completes while B, a later paid duplicate, is live: the guard runs before the mail.
+  const failures: [string, string, unknown, string][] = [
+    ["the list, a 503", "list", new GuardStripeError(503, null), "list (503)"],
+    ["the re-read, a 500", "fetch sub_B", new SubscriptionReadError(500), "re-read (500)"],
+    [
+      "the refund, a key in use",
+      "refund",
+      new GuardStripeError(409, "idempotency_key_in_use"),
+      "refund (409)",
+    ],
+    ["the mark, a 429", "mark", new GuardStripeError(429, "rate_limit"), "mark (429)"],
+    ["the cancel, the network", "cancel", new GuardStripeError("network", null), "cancel (network)"],
+  ];
+  for (const [name, step, failure, line] of failures) {
+    const a = stripeSub("sub_A", T - 100);
+    const b = stripeSub("sub_B", T - 50);
+    const stripe = new FakeStripe(a, b).paid("sub_B", "in_B", "pi_B", 1299).fail(step, failure);
+    const recorded = new Set<string>();
+    const { deps, seen } = loggedDeps(stripe, undefined, {
+      seenEvent: (id) => Promise.resolve(recorded.has(id)),
+      recordEvent: (id) => (recorded.add(id), seen.recorded.push(id), Promise.resolve()),
+    });
+    const event = checkoutEvent({ subscription: "sub_A" });
+    const first = await run(event, deps);
+    assertEquals(first.res.status, 502, name);
+    assertEquals(writes(seen)[0]?.[0], "sub_A", `${name}: the row was written first`);
+    assert(!stripe.log.includes("send"), `${name}: no send was tried: ${stripe.log.join(", ")}`);
+    assertEquals(seen.mails, [], `${name}: nothing sent`);
+    assertEquals(seen.recorded, [], `${name}: nothing recorded, so Stripe redelivers`);
+    assertEquals(
+      first.logged,
+      [`stripe-webhook: checkout.session.completed: the guard could not ${line}`],
+      name,
+    );
+    // Stripe redelivers: the guard finishes, then the confirmation, then the record, once.
+    const second = await run(event, deps);
+    assertEquals(second.res.status, 200, name);
+    assertEquals(seen.mails.map((m) => m.subject), ["Your Knowlu subscription has started"], name);
+    assertEquals(
+      stripe.log.slice(stripe.log.lastIndexOf("cancel sub_B")),
+      ["cancel sub_B", "write sub_A", "send", "record"],
+      `${name}: the guard, the row, the confirmation, the record`,
+    );
+    assertEquals(stripe.subs.get("sub_B").status, "canceled", name);
+    assertEquals(seen.recorded, ["evt_checkout_1"], name);
+  }
+});
+
+Deno.test("no_confirmation_and_no_reminder_for_a_duplicate", async () => {
+  {
+    // B's own checkout: this run cancels B, so B gets no confirmation (D6b), though its read said active.
+    const a = stripeSub("sub_A", T - 100);
+    const b = stripeSub("sub_B", T - 50);
+    const stripe = new FakeStripe(a, b).paid("sub_B", "in_B", "pi_B", 1299);
+    const { deps, seen } = loggedDeps(stripe);
+    const { res } = await run(checkoutEvent({ subscription: "sub_B" }), deps);
+    assertEquals(res.status, 200);
+    assertEquals(await res.json(), { ok: true, confirmed: false });
+    assertEquals(stripe.subs.get("sub_B").status, "canceled");
+    assertEquals(seen.mails, [], "no confirmation for the duplicate this run cancelled");
+    assertEquals(seen.recorded, ["evt_checkout_1"]);
+  }
+  {
+    // B carries the mark (an earlier run marked it and its cancel was refused) and this run's list is
+    // not whole, so the guard leaves it: the mark alone skips the confirmation.
+    const a = stripeSub("sub_A", T - 100);
+    const b = stripeSub("sub_B", T - 50, { metadata: { account_id: "acc-1", [MARK_KEY]: "held" } });
+    const stripe = new FakeStripe(a, b);
+    stripe.listAs = { object: "list", has_more: true, data: [] };
+    const { deps, seen } = loggedDeps(stripe);
+    const { res } = await run(checkoutEvent({ subscription: "sub_B" }), deps);
+    assertEquals(res.status, 200);
+    assertEquals(await res.json(), { ok: true, confirmed: false });
+    assertEquals(seen.mails, [], "no confirmation for a marked subscription");
+    assertEquals(seen.recorded, ["evt_checkout_1"]);
+  }
+  {
+    // A's own checkout: the kept one's confirmation goes as today, after the guard cancels B.
+    const a = stripeSub("sub_A", T - 100);
+    const b = stripeSub("sub_B", T - 50);
+    const stripe = new FakeStripe(a, b);
+    const { deps, seen } = loggedDeps(stripe);
+    const { res } = await run(checkoutEvent({ subscription: "sub_A" }), deps);
+    assertEquals(await res.json(), { ok: true, confirmed: true });
+    assertEquals(seen.mails.map((m) => m.subject), ["Your Knowlu subscription has started"]);
+    assertEquals(stripe.subs.get("sub_B").status, "canceled");
+  }
+  for (const outcome of OUTCOMES) {
+    // The reminder: a fresh read carrying the mark is recorded and answered 200, with nothing sent.
+    const marked = { ...trialEvent().data.object, metadata: { account_id: "acc-1", [MARK_KEY]: outcome } };
+    const { deps, seen } = trialDeps({ fetchSubscription: readAs(marked) });
+    const res = await handle(await signed(trialEvent()), deps);
+    assertEquals(res.status, 200, outcome);
+    assert("ignored" in await res.json(), outcome);
+    assertEquals(seen.mails, [], `${outcome}: no reminder for a marked subscription`);
+    assertEquals(seen.recorded, ["evt_trial_1"], outcome);
+  }
+  {
+    // Unmarked, the same read is reminded, as today.
+    const { deps, seen } = trialDeps({ fetchSubscription: readAs(trialEvent().data.object) });
+    await handle(await signed(trialEvent()), deps);
+    assertEquals(seen.mails.length, 1);
+  }
+});
+
+Deno.test("the_notice_is_sent_once_on_the_marked_cancel", async () => {
+  const a = stripeSub("sub_A", T - 100);
+  const b = markedSub("sub_B", T - 50, "nothing_charged");
+  const event = aboutSub("deleted", b, T + 20, "evt_guard_d");
+  {
+    // A failed send: 502 and nothing recorded; Stripe redelivers and the notice goes once.
+    const stripe = new FakeStripe(a, b);
+    const recorded = new Set<string>();
+    let refuse = true;
+    const { deps, seen } = loggedDeps(stripe, ROW_ON_A(), {
+      seenEvent: (id) => Promise.resolve(recorded.has(id)),
+      recordEvent: (id) => (recorded.add(id), seen.recorded.push(id), Promise.resolve()),
+      sendEmail: (m) =>
+        refuse
+          ? Promise.reject(new Error("mail to a@example.invalid refused by the relay"))
+          : (seen.mails.push(m), Promise.resolve()),
+    });
+    const first = await run(event, deps);
+    assertEquals(first.res.status, 502);
+    assertEquals(stripe.log, ["list", "send"], "the guard's list, then the send");
+    assertEquals(seen.recorded, [], "nothing recorded, so Stripe redelivers");
+    assertEquals(seen.mails, []);
+    assertEquals(first.logged, ["stripe-webhook: acc-1: the duplicate notice could not be sent"]);
+    assertCleanLines(first.logged);
+
+    refuse = false;
+    const second = await run(event, deps);
+    assertEquals(second.res.status, 200);
+    assertEquals(await second.res.json(), { ok: true });
+    assertEquals(stripe.log.slice(2), ["list", "send", "record"], "the list, the notice, the record");
+    assertEquals(seen.mails.length, 1, "sent once");
+    assertEquals(seen.mails[0].to, "a@example.invalid", "to the account's own address");
+    assertEquals(seen.mails[0].subject, NOTICE_SUBJECT);
+    assertEquals(seen.recorded, ["evt_guard_d"]);
+    assertEquals(seen.written, [], "a marked event writes no row");
+
+    const third = await run(event, deps);
+    assertEquals(await third.res.json(), { duplicate: "evt_guard_d" });
+    assertEquals(seen.mails.length, 1, "and never again");
+  }
+  {
+    // A failed record after a send: one line, the account id only, and 200, or Stripe mails twice.
+    const stripe = new FakeStripe(a, b);
+    const { deps, seen } = guardDeps(stripe, ROW_ON_A(), {
+      recordEvent: () => Promise.reject(new Error("database down for a@example.invalid")),
+    });
+    const { res, logged } = await run(event, deps);
+    assertEquals(res.status, 200);
+    assertEquals(seen.mails.length, 1);
+    assertEquals(logged, ["stripe-webhook: acc-1: the duplicate notice was sent but not recorded"]);
+    assertCleanLines(logged);
+  }
+  {
+    // It does not wait behind the stale check.
+    const stripe = new FakeStripe(a, b);
+    const { deps, seen } = guardDeps(stripe, { sub: "sub_A", status: "active", at: at(T + 100) });
+    const { res } = await run(event, deps);
+    assertEquals(await res.json(), { stale: "evt_guard_d" });
+    assertEquals(seen.mails.map((m) => m.subject), [NOTICE_SUBJECT]);
+  }
+  {
+    // No address on the account: nothing sent, recorded, 200.
+    const stripe = new FakeStripe(a, b);
+    const { deps, seen } = guardDeps(stripe, ROW_ON_A(), { accountEmail: () => Promise.resolve(null) });
+    const { res } = await run(event, deps);
+    assertEquals(res.status, 200);
+    assertEquals(seen.mails, []);
+    assertEquals(seen.recorded, ["evt_guard_d"]);
+  }
+  {
+    // An unmarked cancel sends nothing, and a deleted account's event is ignored before any of it.
+    const unmarked = stripeSub("sub_B", T - 50, { status: "canceled" });
+    const stripe = new FakeStripe(a, unmarked);
+    const { deps, seen } = guardDeps(stripe, ROW_ON_A());
+    await run(aboutSub("deleted", unmarked, T + 20, "evt_guard_d"), deps);
+    assertEquals(seen.mails, [], "no notice without the mark");
+    const gone = guardDeps(new FakeStripe(a, b), ROW_ON_A(), { accountExists: () => Promise.resolve(false) });
+    const { res } = await run(event, gone.deps);
+    assertEquals(await res.json(), { ignored: "no such account" });
+    assertEquals(gone.seen.mails, []);
+  }
+});
+
+Deno.test("the_notice_texts_whole", async () => {
+  // Invented tax and money-back words: the notice takes the catalog's tax words, never its money-back.
+  const levy = catalogOf({
+    ...TABLE,
+    words: { tax: "and an invented levy", moneyBack: "An invented promise about yearly refunds" },
+  });
+  const kept = stripeSub("sub_A", T - 100);
+  const keptLine = "Kept: Knowlu, Every 4 weeks, $12.99 every 4 weeks, and an invented levy.";
+  const yearly = "Cancelled: Knowlu, Yearly, $84.37 once a year, and an invented levy.";
+  const fourWeekly = "Cancelled: Knowlu, Every 4 weeks, $12.99 every 4 weeks, and an invented levy.";
+  const whole = (lines: string[]) =>
+    [NOTICE_OPENING, "", ...lines, "", NOTICE_REPLY, "", ...CANCEL_LINES].join("\n");
+  const cases: [string, Json, Json | null, string[]][] = [];
+  for (const outcome of OUTCOMES) {
+    for (const withKept of [true, false]) {
+      const head = withKept ? [keptLine] : [];
+      const mistake = outcome === "refunded" ? [OUR_MISTAKE] : [];
+      cases.push([
+        `yearly, ${outcome}, kept line ${withKept}`,
+        markedSub("sub_B", T - 50, outcome, YEARLY_ITEMS),
+        withKept ? kept : null,
+        [...head, yearly, MONEY_LINES[outcome], ...mistake],
+      ]);
+      cases.push([
+        `4-week, ${outcome}, kept line ${withKept}`,
+        markedSub("sub_B", T - 50, outcome),
+        withKept ? kept : null,
+        [...head, fourWeekly, MONEY_LINES[outcome]],
+      ]);
+    }
+  }
+  for (const [name, cancelled, k, lines] of cases) {
+    const mail = duplicateNotice(cancelled, k, levy, "a@example.invalid");
+    assertEquals(mail, { to: "a@example.invalid", subject: NOTICE_SUBJECT, text: whole(lines) }, name);
+    assert(!mail.text.includes(WORDS.tax), `${name}: not the real tax words`);
+    assert(!mail.text.includes("An invented promise"), `${name}: never the money-back words`);
+  }
+  // A mark of a value the guard never writes: no money line is guessed.
+  assertEquals(
+    duplicateNotice(markedSub("sub_B", T - 50, "something_else"), kept, levy, "a@example.invalid").text,
+    whole([keptLine, fourWeekly]),
+  );
+
+  // Through the webhook: the Kept line is the kept one in the guard's list, only while it is live there.
+  const lists: [string, (s: FakeStripe) => void, boolean][] = [
+    ["a whole list", () => {}, true],
+    [
+      "a list that still shows the duplicate",
+      (s) => (s.listAs = {
+        object: "list",
+        has_more: false,
+        data: [kept, { ...markedSub("sub_B", T - 50, "refunded", YEARLY_ITEMS), status: "active" }],
+      }),
+      true,
+    ],
+    ["a refused list", (s) => s.fail("list", new GuardStripeError(403, null)), false],
+    ["a list that is not whole", (s) => (s.listAs = { object: "list", has_more: true, data: [] }), false],
+    [
+      "the kept one ended in the list",
+      (s) => (s.listAs = { object: "list", has_more: false, data: [{ ...kept, status: "canceled" }] }),
+      false,
+    ],
+  ];
+  for (const [name, setUp, withKept] of lists) {
+    const b = markedSub("sub_B", T - 50, "refunded", YEARLY_ITEMS);
+    const stripe = new FakeStripe(kept, b);
+    setUp(stripe);
+    const { deps, seen } = guardDeps(stripe, ROW_ON_A(), { catalog: levy });
+    const { res } = await run(aboutSub("deleted", b, T + 20, "evt_guard_d"), deps);
+    assertEquals(res.status, 200, name);
+    assertEquals(seen.mails.length, 1, name);
+    assertEquals(
+      seen.mails[0].text,
+      whole([...(withKept ? [keptLine] : []), yearly, MONEY_LINES.refunded, OUR_MISTAKE]),
+      name,
+    );
+  }
+});
+
+Deno.test("the_cancel_lines_are_one_constant_for_the_confirmation_and_the_notice", async () => {
+  const text = await Deno.readTextFile(new URL("./handler.ts", import.meta.url));
+  assertEquals(
+    text.split(CANCEL_LINES[0]).length - 1,
+    1,
+    "the pair's first line is written once in handler.ts",
+  );
+  // The second line is also the reminder's own pair's, which stays as it is: twice, never more.
+  assertEquals(text.split(CANCEL_LINES[1]).length - 1, 2, "the constant's and the reminder's");
+  const pair = `\n\n${CANCEL_LINES.join("\n")}`;
+  const catalog = catalogOf();
+  assert(subscribeConfirmation(confirmSub(), catalog, "a@example.invalid").text.endsWith(pair));
+  for (const outcome of OUTCOMES) {
+    const notice = duplicateNotice(
+      markedSub("sub_B", T - 50, outcome),
+      stripeSub("sub_A", T - 100),
+      catalog,
+      "a",
+    );
+    assert(notice.text.endsWith(pair), notice.text);
+  }
+  const reminder = trialReminder(trialEvent().data.object, catalog, "a@example.invalid").text;
+  assert(!reminder.includes(CANCEL_LINES[0]), "the reminder keeps its own lines");
+});
+
+Deno.test("the_notice_holds_no_id", async () => {
+  for (const outcome of OUTCOMES) {
+    for (const items of [{}, YEARLY_ITEMS]) {
+      const b = markedSub("sub_B", T - 50, outcome, { discounts: ["di_test_1"], ...items });
+      const stripe = new FakeStripe(stripeSub("sub_A", T - 100), b).paid("sub_B", "in_B", "pi_B", 1299);
+      const { deps, seen } = guardDeps(stripe, ROW_ON_A());
+      await run(aboutSub("deleted", b, T + 20, "evt_guard_d"), deps);
+      assertEquals(seen.mails.length, 1, outcome);
+      const all = `${seen.mails[0].subject}\n${seen.mails[0].text}`;
+      const nevers = ["sub_", "cus_", "pi_", "in_", "price_", "di_", "evt_", "acc-1", "http", "@", "onthly"];
+      for (const never of [...nevers, MARK_KEY, "nothing_charged"]) {
+        assert(!all.includes(never), `${outcome}: never "${never}": ${all}`);
+      }
+    }
+  }
 });

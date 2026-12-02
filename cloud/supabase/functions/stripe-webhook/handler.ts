@@ -8,9 +8,11 @@
  *
  * The plan comes from the price id, through the price catalog (v0.4.1 note D2, D13): never from the
  * interval, because after a price change two prices share one key and one cadence. It also sends the
- * two emails Stripe does not: the confirmation when someone subscribes (D6b), on
- * `checkout.session.completed`, and the reminder before a trial's first charge (D6), on
- * `customer.subscription.trial_will_end`, which writes no entitlement.
+ * emails Stripe does not: the confirmation when someone subscribes (D6b), on
+ * `checkout.session.completed`; the reminder before a trial's first charge (D6), on
+ * `customer.subscription.trial_will_end`, which writes no entitlement; and the notice that the
+ * second-subscription guard cancelled a duplicate (guard note G8), on that duplicate's marked
+ * `customer.subscription.deleted`. A duplicate gets neither the confirmation nor the reminder.
  */
 import { EntitlementStatus } from "../_shared/entitlement.ts";
 import { fail, json, methodNotAllowed } from "../_shared/http.ts";
@@ -27,7 +29,7 @@ import {
   listSubscriptions,
   runGuard,
 } from "./guard.ts";
-import { type GuardStripe, MARK_KEY } from "./guard_stripe.ts";
+import { type GuardStripe, MARK_KEY, type Outcome } from "./guard_stripe.ts";
 import {
   lookupPrice,
   type PlanKey,
@@ -87,8 +89,8 @@ export interface Deps {
   fetchSubscription: (id: string) => Promise<Json | null>;
   /** The price catalog, every variable optional: an unset one matches no id, never a 500 (D2). */
   catalog: ResolvedCatalog;
-  /** `accounts.email` for this account: the confirmation (D6b) and the reminder (D6) go only to the
-   * account's own address. */
+  /** `accounts.email` for this account: the confirmation (D6b), the reminder (D6) and the duplicate
+   * notice (guard note G8) go only to the account's own address. */
   accountEmail: (accountId: string) => Promise<string | null>;
   sendEmail: (m: Mail) => Promise<void>;
 }
@@ -204,6 +206,16 @@ export function trialReminder(sub: Json, catalog: ResolvedCatalog, to: string): 
 }
 
 /**
+ * How to cancel, in the confirmation (D6b) and the duplicate notice (guard note G8), written once: the
+ * reminder's wording without "before then", which the reminder keeps; "Manage subscription" on one
+ * line, as there.
+ */
+const CANCEL_LINES: readonly string[] = [
+  "To cancel, open Knowlu and go to Settings, then Membership, then",
+  "Manage subscription, or reply to this message and we will cancel it for you.",
+];
+
+/**
  * D6b: the confirmation the terms promise when someone subscribes: the plan, the price, how often it
  * renews and how to cancel. The plan and price are `planWords`, the tax phrase and the money-back
  * sentence the catalog's own words. The date is the first charge when trialing, else the period end
@@ -226,11 +238,61 @@ export function subscribeConfirmation(sub: Json, catalog: ResolvedCatalog, to: s
     "It renews automatically until you cancel.",
     entry?.key === "yearly" ? `${catalog.words.moneyBack}.` : null,
     "",
-    // The reminder's wording without "before then"; "Manage subscription" on one line, as there.
-    "To cancel, open Knowlu and go to Settings, then Membership, then",
-    "Manage subscription, or reply to this message and we will cancel it for you.",
+    ...CANCEL_LINES,
   ];
   return { to, subject: started, text: lines.filter((l) => l !== null).join("\n") };
+}
+
+/**
+ * The notice's money line, from the duplicate's mark (guard note G8). The G0 sandbox read (U1) did not
+ * show a refund made through the API returning tax, so `refunded` does not say "in full" (review M3).
+ */
+const MONEY_LINES: Record<Outcome, string> = {
+  nothing_charged: "The cancelled one had not charged you anything.",
+  refunded: "Its charge is refunded, to the card or account you paid with.",
+  held: "Its charge has not been refunded yet. Reply to this message and we will refund it.",
+};
+
+/**
+ * Guard note G8: the notice that a second subscription was cancelled, built from the duplicate as its
+ * `customer.subscription.deleted` carries it (the mark included, U4) and the kept one as the guard's
+ * list shows it (U6), or `null`, which leaves the Kept line out. The plan lines are `planWords` with the
+ * catalog's tax words, as the confirmation's is. A mark of a value the guard never writes gets no money
+ * line rather than a guessed one. The refund of a yearly duplicate is Knowlu's error, never the
+ * money-back (Quinn, 2026-12-02), and its line says so. No id, no link.
+ */
+export function duplicateNotice(
+  cancelled: Json,
+  kept: Json | null,
+  catalog: ResolvedCatalog,
+  to: string,
+): Mail {
+  const tax = catalog.words.tax;
+  const gone = planWords(cancelled, catalog);
+  const mark = cancelled?.metadata?.[MARK_KEY];
+  const money = typeof mark === "string" && Object.hasOwn(MONEY_LINES, mark)
+    ? MONEY_LINES[mark as Outcome]
+    : null;
+  const lines: (string | null)[] = [
+    "Your account had two Knowlu subscriptions, started moments apart. You need only one, so we kept the " +
+    "one you started first and cancelled the other straight away.",
+    "",
+    kept ? `Kept: ${planWords(kept, catalog).what}, ${tax}.` : null,
+    `Cancelled: ${gone.what}, ${tax}.`,
+    money,
+    gone.entry?.key === "yearly" && mark === "refunded"
+      ? "This refund is for our mistake. It is not a money-back refund."
+      : null,
+    "",
+    "If you meant to keep the other one, reply to this message and we will sort it out.",
+    "",
+    ...CANCEL_LINES,
+  ];
+  return {
+    to,
+    subject: "We cancelled a second Knowlu subscription",
+    text: lines.filter((l) => l !== null).join("\n"),
+  };
 }
 
 /** Stripe's status vocabulary is longer than ours; this is the whole of the mapping. */
@@ -285,6 +347,7 @@ export function accountIdFromEvent(event: Json): string | null {
 
 const TRIAL_WILL_END = "customer.subscription.trial_will_end";
 const CHECKOUT_COMPLETED = "checkout.session.completed";
+const SUBSCRIPTION_DELETED = "customer.subscription.deleted";
 
 const SUBSCRIPTION_EVENTS = new Set([
   "customer.subscription.created",
@@ -382,8 +445,11 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
     await writeOwn();
     rowMs = Math.max(rowMs, createdMs);
   }
+  // G8's order: the row, the guard, then the event's mail, then the record. A guard failure that
+  // answers 502 comes before any send.
+  let guarded: GuardSeen;
   try {
-    await guardAndRow(
+    guarded = await guardAndRow(
       { type, accountId, sub, rowMs, ownCopyDue: !stale && !marked && ended, writeOwn },
       deps,
     );
@@ -396,7 +462,21 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
   }
   const body = stale ? { stale: eventId } : { ok: true };
   if (type === CHECKOUT_COMPLETED) {
-    return await confirmSubscription(event?.data?.object, sub, eventId, accountId, createdIso, body, deps);
+    // G8: a subscription carrying the mark, or one this run settled, gets no confirmation.
+    const duplicate = marked || (typeof sub?.id === "string" && guarded.settled.has(sub.id));
+    return await confirmSubscription(
+      event?.data?.object,
+      sub,
+      duplicate,
+      eventId,
+      accountId,
+      createdIso,
+      body,
+      deps,
+    );
+  }
+  if (type === SUBSCRIPTION_DELETED && marked) {
+    return await noticeDuplicate(sub, guarded.kept, eventId, accountId, createdIso, body, deps);
   }
   await deps.recordEvent(eventId, type, createdIso);
   return json(200, body);
@@ -420,6 +500,17 @@ interface GuardRun {
   writeOwn: () => Promise<void>;
 }
 
+/**
+ * What a guard run leaves for the event's mail (G8). `kept` is the kept one as the guard's list shows
+ * it, for the notice's Kept line: the earliest counted one without the mark, or `null` when the list
+ * did not run, was refused or not whole, or shows none of the account's live. `settled` holds the
+ * duplicates this run marked or cancelled, which get no confirmation.
+ */
+interface GuardSeen {
+  kept: Json | null;
+  settled: Set<string>;
+}
+
 /** A failure the handler logs as "left as they are": the reason, then the status when there is one. */
 function leftLine(accountId: string, reason: LeaveReason, failure: Failure | null): string {
   const what = failure ? `, ${failure.what}` : "";
@@ -439,8 +530,9 @@ function leftLine(accountId: string, reason: LeaveReason, failure: Failure | nul
  * The lines (G10) name the account id, the event type, a step, a status and Stripe's error code, never
  * a Stripe id, a path or an address.
  */
-async function guardAndRow(run: GuardRun, deps: Deps): Promise<void> {
+async function guardAndRow(run: GuardRun, deps: Deps): Promise<GuardSeen> {
   const { type, accountId } = run;
+  const unlisted: GuardSeen = { kept: null, settled: new Set() };
   const left = (reason: LeaveReason, failure: Failure | null = null) =>
     console.error(leftLine(accountId, reason, failure));
 
@@ -498,20 +590,26 @@ async function guardAndRow(run: GuardRun, deps: Deps): Promise<void> {
   if (!stored || run.sub?.customer !== stored) {
     left(LEFT.anotherCustomer);
     if (run.ownCopyDue) await run.writeOwn();
-    return;
+    return unlisted;
   }
 
   const list = await listSubscriptions(calls, stored);
   if (!list.whole) {
     left(list.reason, list.failure);
     if (run.ownCopyDue) await run.writeOwn();
-    return;
+    return unlisted;
   }
   const counted = countedOf(list.subscriptions, accountId);
+  const seen: GuardSeen = {
+    kept: counted.find((s) => !carriesMark(s.subscription))?.subscription ?? null,
+    settled: new Set(),
+  };
   const result = await runGuard(accountId, list.subscriptions, calls);
 
   if (result.kind !== "nothing") {
     for (const d of result.duplicates) {
+      // Marked (its mark not refused) or cancelled: the guard has seen it as a duplicate.
+      if (d.cancelled || d.markRefused === null) seen.settled.add(d.id);
       if (d.refundRefused) {
         const code = d.refundRefused.code ? `, ${d.refundRefused.code}` : "";
         console.error(`stripe-webhook: ${type}: the guard could not refund (${d.refundRefused.what}${code})`);
@@ -531,12 +629,12 @@ async function guardAndRow(run: GuardRun, deps: Deps): Promise<void> {
     const acted = result.kind === "done" || result.duplicates.some((d) => d.cancelled);
     if (result.kept && acted) {
       await writeFrom(result.kept);
-      return;
+      return seen;
     }
     // A refused read changes nothing more: the event's own copy where it is due, as before (G4).
     if (result.kind === "left" && result.failure) {
       if (run.ownCopyDue) await run.writeOwn();
-      return;
+      return seen;
     }
   }
 
@@ -545,7 +643,7 @@ async function guardAndRow(run: GuardRun, deps: Deps): Promise<void> {
   if (run.ownCopyDue) {
     const target = counted.find((s) => s.status === "active" || s.status === "trialing") ?? counted[0];
     if (!target || !(await writeFrom(await readAgain(target.id)))) await run.writeOwn();
-    return;
+    return seen;
   }
 
   // G7 (f): one counted, and the row names another (a delivery that wrote after the guard): the row
@@ -553,6 +651,7 @@ async function guardAndRow(run: GuardRun, deps: Deps): Promise<void> {
   if (counted.length === 1 && (await deps.currentSubscriptionId(accountId)) !== counted[0].id) {
     await writeFrom(await readAgain(counted[0].id));
   }
+  return seen;
 }
 
 /**
@@ -561,10 +660,14 @@ async function guardAndRow(run: GuardRun, deps: Deps): Promise<void> {
  * write only: `customer.subscription.created` often lands first with the same or a later timestamp.
  * A failed send answers 502 and records nothing, so Stripe retries; the retry's write is stale and
  * skipped, and the mail goes. After a send nothing answers 5xx, or the retry would mail twice.
+ *
+ * `duplicate` (guard note G8): the subscription carries the guard's mark, or this run settled it; it
+ * gets no confirmation, though its read, made before the guard ran, may still say it started.
  */
 async function confirmSubscription(
   session: Json,
   sub: Json,
+  duplicate: boolean,
   eventId: string,
   accountId: string,
   createdIso: string,
@@ -575,7 +678,7 @@ async function confirmSubscription(
   const subscriptionCheckout = mode === "subscription" ||
     (mode == null && typeof session?.subscription === "string");
   const started = sub?.status === "trialing" || sub?.status === "active";
-  const to = subscriptionCheckout && started ? await deps.accountEmail(accountId) : null;
+  const to = subscriptionCheckout && started && !duplicate ? await deps.accountEmail(accountId) : null;
   if (!to) {
     await deps.recordEvent(eventId, CHECKOUT_COMPLETED, createdIso);
     return json(200, { ...body, confirmed: false });
@@ -593,6 +696,42 @@ async function confirmSubscription(
     console.error(`stripe-webhook: ${accountId}: the confirmation was sent but not recorded`);
   }
   return json(200, { ...body, confirmed: true });
+}
+
+/**
+ * Guard note G8: one notice per marked `customer.subscription.deleted`, to the account's own address,
+ * after the guard's list (which gives the Kept line) and before the record, under D6b's rules. It does
+ * not wait behind the stale guard. A failed send answers 502 and records nothing, so Stripe redelivers
+ * and the notice goes once; after a send nothing answers 5xx, and a record that fails is logged (the
+ * account id only) and answered 200. No address: recorded, nothing sent. The body is the event's own.
+ */
+async function noticeDuplicate(
+  sub: Json,
+  kept: Json | null,
+  eventId: string,
+  accountId: string,
+  createdIso: string,
+  body: Record<string, unknown>,
+  deps: Deps,
+): Promise<Response> {
+  const to = await deps.accountEmail(accountId);
+  if (!to) {
+    await deps.recordEvent(eventId, SUBSCRIPTION_DELETED, createdIso);
+    return json(200, body);
+  }
+  try {
+    await deps.sendEmail(duplicateNotice(sub, kept, deps.catalog, to));
+  } catch {
+    // The account id only: never the address, the error (which can echo it) or an id of Stripe's.
+    console.error(`stripe-webhook: ${accountId}: the duplicate notice could not be sent`);
+    return fail(502, "the duplicate notice could not be sent");
+  }
+  try {
+    await deps.recordEvent(eventId, SUBSCRIPTION_DELETED, createdIso);
+  } catch {
+    console.error(`stripe-webhook: ${accountId}: the duplicate notice was sent but not recorded`);
+  }
+  return json(200, body);
 }
 
 /** A reminder that arrives within the hour of the charge reminds nobody (D6, changed 2026-11-28). */
@@ -638,6 +777,11 @@ async function remindBeforeFirstCharge(
     console.error(`stripe-webhook: ${TRIAL_WILL_END}: Stripe has no such subscription`);
     await deps.recordEvent(eventId, TRIAL_WILL_END, createdIso);
     return json(200, { ignored: `no subscription on ${TRIAL_WILL_END}` });
+  }
+  if (carriesMark(sub)) {
+    // Guard note G8: a second subscription the guard has marked gets no reminder.
+    await deps.recordEvent(eventId, TRIAL_WILL_END, createdIso);
+    return json(200, { ignored: "a second subscription" });
   }
   if (sub.status !== "trialing" || sub.cancel_at_period_end === true || typeof sub.trial_end !== "number") {
     await deps.recordEvent(eventId, TRIAL_WILL_END, createdIso);
