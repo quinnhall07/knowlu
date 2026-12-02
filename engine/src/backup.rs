@@ -157,6 +157,10 @@ fn is_local_card(text: &str) -> bool {
 /// overwritten.
 pub fn export(vault: &Path, dest: &Path, today: jiff::civil::Date) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    // A zip inside the vault would be walked into itself, and every later export would carry it.
+    if let (Ok(d), Ok(v)) = (dest.canonicalize(), vault.canonicalize()) {
+        if d.starts_with(&v) { return Err("Choose a folder outside your Knowlu folder.".to_string()); }
+    }
     let mut out = dest.join(format!("Knowlu export {today}.zip"));
     let mut n = 2;
     while out.exists() { out = dest.join(format!("Knowlu export {today} ({n}).zip")); n += 1; }
@@ -460,6 +464,17 @@ mod tests {
         let third = export(&v, &t, today).unwrap();
         assert_eq!(third, t.join("Knowlu export 2026-12-02 (3).zip"));
         assert_eq!(zip_entries(&first), zip_entries(&third));
+    }
+
+    #[test]
+    fn an_export_into_the_vault_is_refused_and_writes_nothing() {
+        let v = fixture();
+        let today: jiff::civil::Date = "2026-12-02".parse().unwrap();
+        let before = tree_bytes(&v);
+        for dest in [v.join("tasks"), v.clone()] {
+            assert_eq!(export(&v, &dest, today), Err("Choose a folder outside your Knowlu folder.".to_string()), "{}", dest.display());
+            assert_eq!(tree_bytes(&v), before, "{}", dest.display());
+        }
     }
 
     #[test]
