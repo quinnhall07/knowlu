@@ -125,8 +125,10 @@ pub fn save_session(target: &str, account_id: &str, s: &Session) -> Result<(), S
 /// again" is the one thing a user can act on.
 const UNREADABLE_SESSION: &str = "the stored session is unreadable; sign in again";
 
+/// Read through this system's credential store (v0.4.4 D7, D11 item 2), as every other read and write
+/// of a session is; on Windows that is `CredReadW`, with its messages as they were.
 pub fn load_session(target: &str) -> Result<(String, Session), String> {
-    let cred = knowlu_engine::wincred::read_credential(target).map_err(|e| e.to_string())?;
+    let cred = knowlu_engine::credstore::system().read(target).map_err(|e| e.to_string())?;
     let s: Session = serde_json::from_str(cred.password.expose()).map_err(|_| UNREADABLE_SESSION.to_string())?;
     Ok((cred.username, s))
 }
