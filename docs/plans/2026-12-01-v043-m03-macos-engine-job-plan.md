@@ -6,6 +6,7 @@ again.
 
 **Status:** draft r2, 2026-12-01, after review r1 (`docs/reports/2026-12-01-v043-review.md`).
 - **Waits on draft A** (`docs/specs/2026-12-01-amendment-draft-a-mac.md`, worktree `draft-a`, unsigned). No line of Mac work comes before it is signed (constraint 10, roadmap `:552-554`), and this plan's review of record follows the signature (constraint 8, `:547-549`). If draft A is signed too late for v0.4.3, this plan's PR ships in the first release to tag after the signature, ahead of v0.4.4's T10c (the parent's §4).
+  - **Changed 2026-12-02:** this no longer holds. Asked which holds for the two unsigned amendment drafts, A (the Mac) and C (school sign-in): Quinn, 2026-12-02: "Build on my rulings, sign later (Recommended)", whose description read: "v0.4.4's sign-in panel and the Mac work are built and merged on what you have already ruled. Both amendment texts are written and signed in the pre-pilot pass." So this plan is built on Quinn's rulings and does not wait for draft A's signature, which is in the pre-pilot pass. It still needs its one review before it is built.
 - **Parent:** `docs/specs/2026-12-01-v043-shown-design.md`, D12.
 - **Why Contract:** one of the three byte comparisons is a sync test, and the sync tests are on the contract list (roadmap `:1235`). No fixture is touched (draft A, U5).
 - **No student sees it**, so there is no live proof; the PR says so.
@@ -90,7 +91,7 @@ again.
 
 | Source | What it says | This plan |
 |---|---|---|
-| Ruling 19 (roadmap `:102-104`); constraint 10 | The Mac is approved; its sentence is signed before any work | Starts only after draft A is signed |
+| Ruling 19 (roadmap `:102-104`); constraint 10 | The Mac is approved; its sentence is signed before any work | Starts only after draft A is signed *(Changed 2026-12-02: not so; it starts after this plan's one review, with draft A signed in the pre-pilot pass)* |
 | Draft A, C3 (`:125-128`; the amendment's (5), `:235-238`) | "Each note, config file and journal or ledger line Knowlu writes takes the line ending of the system that writes it: CRLF on Windows, LF on a Mac. … The engine reads either" | On a Mac, each comparison expects LF: the restored notes by C3's first sentence; the snapshot and the roster, which C3 does not name, by what `pystr::write_text` does (change 1) |
 | Draft A, U5; roadmap `:1055` | References keep their bytes and are never re-encoded; tests deal with line endings inside the test | Fixtures untouched; the conversion is in memory |
 | Draft A, §5 (`:174-178`) | `macos-latest`, not yet required; a one-page Contract plan; `planner` writes the plan, `contract-engineer` writes the test, `contract-reviewer` reviews | The same; the rest of the PR is this plan's choice ("Who builds") |
@@ -104,7 +105,7 @@ again.
 - **The engine does not compile on macOS** without a source change outside these test files. Stop: that is v0.4.4's seams (`:1056`), and the plan is redone.
 - **A test not named here fails on the first macOS run.** Stop and list it. It is not gated or loosened in this PR without a new plan.
 - **A Windows comparison would get weaker.** Stop.
-- **Draft A is not signed.** Do not start.
+- **Draft A is not signed.** Do not start. *(Changed 2026-12-02: this stop condition no longer holds; Quinn's answer in the status block sets the signature in the pre-pilot pass. Do not start before this plan's one review.)*
 
 ## Not verified
 
@@ -139,4 +140,4 @@ again.
 
 ## Questions that are Quinn's
 
-None of this plan's own. It waits on draft A's signature, and the questions about draft A are draft A's.
+None of this plan's own. It waits on draft A's signature, and the questions about draft A are draft A's. *(Changed 2026-12-02: it no longer waits on the signature; see the status block.)*

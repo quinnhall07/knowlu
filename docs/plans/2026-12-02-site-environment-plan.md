@@ -78,7 +78,7 @@ below).
    1127-1128`; the refusal is `site.yml:111-118`). That narrows when W1 can run (P6).
 7. **Another lane edits `workflows.rs`.** v0.4.3's M-03 plan adds `cfg` gates and a pin
    (`docs/plans/2026-12-01-v043-m03-macos-engine-job-plan.md:27, 47-55`) and waits on draft A's signature (`:8`). It
-   touches other tests; whichever PR merges second rebases on the first.
+   touches other tests; whichever PR merges second rebases on the first. *(Changed 2026-12-02: the M-03 plan no longer waits on draft A's signature, by Quinn's answer in its status block; it still needs its one review before it is built.)*
 
 ## Decisions this plan makes
 

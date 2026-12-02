@@ -249,7 +249,7 @@ The owning task decides each type's internals. A change to a name, an argument o
 - The integration branch merges to `main` after Proof 1, on green CI and a passing review, once v0.4.4's shared tasks
   below are merged to `main` (or §11 Q1 puts v0.4.6 first). It waits for no tag: constraint 2 (roadmap `:515-516`) no
   longer holds work back (Quinn's answer in the steer above; PR #125's marker). The v0.4.6 tag is still Quinn's (§10).
-- **No task waits for a tag.** v0.4.4's tag waits on Draft C. v0.4.4's D12 says that if v0.4.4 is ready first, "the
+- **No task waits for a tag.** v0.4.4's tag waits on Draft C. *(Changed 2026-12-02: it does not; Quinn, 2026-12-02: "Build on my rulings, sign later (Recommended)", whose description read: "v0.4.4's sign-in panel and the Mac work are built and merged on what you have already ruled. Both amendment texts are written and signed in the pre-pilot pass." v0.4.4's login panel (T9a, T9b step 2) and release are built and merged on Quinn's rulings, and Draft C is signed in the pre-pilot pass.)* v0.4.4's D12 says that if v0.4.4 is ready first, "the
   whole release waits" (`docs/specs/2026-12-01-sources-in-the-console-design.md:1004-1005`, main), and its §8 Q9
   records that Draft C is not written yet (`:1620-1628`). Draft C is parked under Quinn's steer. Under Quinn's answer,
   nothing in this plan waits on v0.4.4's tag; tasks here wait only for v0.4.4's named tasks to be merged to `main`:
@@ -1168,7 +1168,7 @@ of meetings in a retake, what counts as "new", and the `CLAUDE.md` line are all 
 1. **If v0.4.4's shared tasks are late, should v0.4.6 go first?** No task here waits for v0.4.4's tag (Quinn's answer,
    in the steer above), but C10, C11, C15a, C15b and C18 wait for v0.4.4's named tasks to be merged to `main`. PR #125's
    parked note says T9a's login panel waits on Draft C's signature, and that T1 to T8 and T9a's site rows can merge
-   first (`docs/notes/2026-12-02-parked-for-the-pre-pilot-pass.md`, section 5). v0.4.6's ties to v0.4.4 are shared
+   first (`docs/notes/2026-12-02-parked-for-the-pre-pilot-pass.md`, section 5). *(Changed 2026-12-02: that sentence is superseded; T9a's login panel does not wait on Draft C's signature, by Quinn's answer in the same note.)* v0.4.6's ties to v0.4.4 are shared
    files, not shared behaviour (B1 to B6).
    - As planned, most v0.4.6 tasks build before v0.4.4 merges. C10, C11, C15a and C15b wait for v0.4.4's T5, T6 and
      T9a on `main`, and C18 waits for its shared tasks (§4).
@@ -1177,7 +1177,7 @@ of meetings in a retake, what counts as "new", and the `CLAUDE.md` line are all 
      - v0.4.4's T5, T6, T7 and T9a rebase on v0.4.6;
      - C18 starts once this plan's own tasks are in, and the merge to `main` and the tag follow Proof 1.
    - **Recommendation:** v0.4.6 goes first as soon as v0.4.4's shared tasks cannot all be on `main` in time: when one
-     of them waits on Draft C's signature, or when they are not all merged by 2026-12-28, whichever comes first. *Why:* 2027-01-11 is the day, the merge
+     of them waits on Draft C's signature, or when they are not all merged by 2026-12-28, whichever comes first. *(Changed 2026-12-02: the Draft C reason is gone, since no v0.4.4 task waits for Draft C's signature (Quinn's answer, "Build on my rulings, sign later (Recommended)", whose description read: "v0.4.4's sign-in panel and the Mac work are built and merged on what you have already ruled. Both amendment texts are written and signed in the pre-pilot pass."). The date reason stays: 2026-12-28 is the trigger as written.)* *Why:* 2027-01-11 is the day, the merge
      train, Proof 1, the tag and Proof 2 need about two weeks, and the date should not hang on a parked draft.
 2. **Should Proof 2's copy of a real fall vault run as This computer only?**
    - What it does: the vault copy and its journal are not stored in staging's account (`site/privacy.html:61`, `:80`,

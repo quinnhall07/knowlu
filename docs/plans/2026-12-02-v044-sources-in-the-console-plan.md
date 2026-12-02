@@ -5,7 +5,7 @@ the spec's nine questions on 2026-12-02, each as recommended; each answer is rec
 `:1550-1631`). This plan re-asks none of them.
 **Status.** Reviewed twice, 2026-12-02. Round 2 (`docs/reports/2026-12-02-v044-plan-rereview.md`, PASS with six Minor findings) is
 applied by its author ("What round 2 changed", at the end); there is no third review, and `contract-reviewer` reads each
-contract-list diff when its task is built. One question is with Quinn (P1). Draft r2 was written by `planner` on branch `docs/v044-plan`, cut from `origin/main` at
+contract-list diff when its task is built. One question was with Quinn (P1); changed 2026-12-02: he answered it, and both §11 questions are answered. Draft r2 was written by `planner` on branch `docs/v044-plan`, cut from `origin/main` at
 `84b60c85`. Round 1 (`docs/reports/2026-12-02-v044-plan-review.md`, FAIL: three Important and seven Minor findings,
 plus a fact-check of the cites) is applied; "What round 1 changed", at the end, gives one line per finding.
 **Citations.** Every `path:line` was read in this worktree at `84b60c85`. Where a line has moved since the spec
@@ -26,14 +26,14 @@ make it well. Then, before the pilot, we can work out what needs to be updated."
   a class page lists the sites its work comes from. Nothing on Windows changes because of the Mac seams.
 - **What changes from the spec:** nothing waits for a signature any more. The credential interface, the Mac seams,
   the new comment lines in a new vault's config, the gated URL opener and the widened password-field guard all ship in
-  v0.4.4 (P1). That is the controller's reading; whether any build waits for Draft A or Draft C is with Quinn, so
-  the guard and the login panel are built last and merged after the answer (P1, §2). No task edits the terms or the
+  v0.4.4 (P1). That was the controller's reading; whether any build waits for Draft A or Draft C was with Quinn, so
+  the guard and the login panel were to be built last and merged after the answer (P1, §2). *(Changed 2026-12-02: Quinn answered, and no build waits for either signature; see P1.)* No task edits the terms or the
   privacy page. §9 lists every signed or published sentence this release
   makes stale, for one pass before the pilot.
 - **Starts today:** T0, R0 (two records the steers change, docs only) and the two wrong-password checks C17 and C18
   (main session), then T1, T2a, T2b, T4a and T10a in parallel (§2).
 - **Waits for Quinn's word:** three steps (§8). None moves money or touches production.
-- **Quinn's questions:** two (§11).
+- **Quinn's questions:** two (§11). *(Changed 2026-12-02: both answered, each under its question.)*
 - **The live proof needs live courses,** so it should run before mid-December finals (P15).
 
 ## 1. The plan's decisions
@@ -41,7 +41,7 @@ make it well. Then, before the pilot, we can work out what needs to be updated."
 Each is numbered so the review can cite it, with its reason and one recommendation.
 
 **P1. Nothing waits on a signature, a notice or a published sentence.** *(The controller's reading of the steers; one
-question on it is open with Quinn, below.)* Drafts A (the Mac), C (onboarding and the
+question on it was open with Quinn, below. Changed 2026-12-02: Quinn answered it, below.)* Drafts A (the Mac), C (onboarding and the
 school sign-in) and E (the relay re-cut) are parked; Draft D is signed (Amendment 2026-11-21d: PR #112, merged on
 2026-12-02 as `b18cdccd`). `HANDOFF.md:35-36` still calls it unsigned, in this worktree and on `origin/main` alike,
 since HANDOFF has not changed since `84b60c85`; PR #125 refreshes HANDOFF §1, which records the signature. So, against
@@ -59,12 +59,14 @@ its questions 1, 2, 4 and 5 were answered on 2026-12-02, and its signature waits
 amendment before its first line of work", roadmap `:552-554`) is not followed. No Mac build is offered (spec D8.4,
 `:812-814`), so no student sees a Mac; §9 lists the signature as owed. **Recommend:** as above.
 
-*Open with Quinn (asked 2026-12-02, unanswered):* whether any build waits for Draft A or Draft C to be signed. This
+*Open with Quinn (asked 2026-12-02, unanswered; changed 2026-12-02: answered, below):* whether any build waits for Draft A or Draft C to be signed. This
 decision applies the controller's reading, that neither gates anything. Until Quinn answers, T9b step 2 (the
 password-field guard) and T9a's login panel are built last and merged into the lane only after the answer (§2);
 everything else goes ahead on this reading. PR #125's `HANDOFF.md` §1 holds the same two pieces. If the answer is that
 they wait for Draft C, the panel, the guard, the live proof and the lane PR wait for its signature, and P15's date is
 at risk.
+
+**Changed 2026-12-02: answered.** Asked which holds for the two unsigned amendment drafts, A (the Mac) and C (school sign-in): Quinn, 2026-12-02: "Build on my rulings, sign later (Recommended)", whose description read: "v0.4.4's sign-in panel and the Mac work are built and merged on what you have already ruled. Both amendment texts are written and signed in the pre-pilot pass." So no build waits for Draft A or Draft C to be signed, and this decision's reading stands: the login panel (T9a), the guard's widening (T9b step 2) and the release are built and merged without waiting, and the "merged after the answer" holds in §0, §2 and T9 below are lifted. Both drafts are written and signed in the pre-pilot pass.
 
 **P2. The guard says Quinn's words.** T9b's widened test states, in its doc comment and its failure message, the rule
 Quinn took in Q3: "password fields only for homework-site logins in the site table: setup's two and Settings' one;
@@ -199,12 +201,12 @@ lane.
 | 4 | T5 | T4b, C17, C18 | |
 | 5 | T7; T9b step 1, then T9a's site rows and class page | T7: T5, T6, T10b. T9b step 1 and T9a: v0.4.3's T13 and T4 (and T15, if it merges first) merged to `main`; until they are, the reviewed branches that carry them (`feat/v043-records-settings`, `feat/v043-read-model`), rebasing onto `main` when they land | T9b step 1 and T9a may start in any earlier wave: no other v0.4.4 task touches their files, and no task waits for a tag (P5) |
 | 6 | The T9 branch's rows merge into the lane | T9b step 1, T9a's rows, T7 | Not the login panel or its checks |
-| 7 | T9a's login panel (with step 1's checks of it), then T9b step 2; and T11 | Panel and step 2: wave 6, built last. T11: T7, T8, wave 6, T10b | The panel and the guard are built while Quinn's answer on Drafts A and C is awaited, and merge into the lane only after it (P1). T11 does not wait for T10c |
+| 7 | T9a's login panel (with step 1's checks of it), then T9b step 2; and T11 | Panel and step 2: wave 6, built last. T11: T7, T8, wave 6, T10b | The panel and the guard are built while Quinn's answer on Drafts A and C is awaited, and merge into the lane only after it (P1). *(Changed 2026-12-02: the answer is in, no hold remains.)* T11 does not wait for T10c |
 | last | The live proof, then the lane PR, then the tag | T11; the panel and step 2 merged | The tag is Quinn's word (§8). T10c is not on this path |
 | beside | T10c, then the required check | T10c: T7, T8, T10b, and v0.4.3's T16 if it is on `main`; if it is not, T10c carries it (T10c's row). The check: T10c green on `main`, and Quinn's go (§8) | T10c joins the lane PR if it is green before that PR opens. If not, it follows as its own PR, and the tag does not wait for it |
 
 **The longest chain** is T0 → T2a/T2b → T3 → T4b → T5 → T7 → the T9 rows → T9a's login panel → T9b step 2 → Quinn's
-answer on Drafts A and C (P1) → the live proof. No step on it waits for a tag (P5). T11 runs beside the panel; T10c is
+answer on Drafts A and C (P1; answered 2026-12-02, no longer a step) → the live proof. No step on it waits for a tag (P5). T11 runs beside the panel; T10c is
 off the chain.
 
 **Files that force an order.**
@@ -288,6 +290,7 @@ line, the three ignored tests still three). Every implementer runs tests in the 
   record already says the same, leave it and cite it.
 - **Who.** The main session: it records Quinn's own steers and answer, not a new ruling, and it fits one screen.
 - **Files and test.** The two documents above. None on the list. No test: documents only.
+- *Changed 2026-12-02:* Quinn's answer on Drafts A and C (P1) has since been written as dated lines into v0.4.3's note (§4) and the M-03 plan (status block, stop condition) by the docs commit that recorded that day's answers; that part of R0 is done. The tag-hold half (P5) is as R0 says, read against `origin/main` before writing.
 
 ### C17 and C18. How the two sites answer a wrong password — main session, today
 
@@ -618,7 +621,7 @@ One branch, `feat/v0.4.4-pages`. It branches from `main` once v0.4.3's T13 and T
 merged there; until they are, from the reviewed branches that carry them (`feat/v043-records-settings`,
 `feat/v043-read-model`), rebasing onto `main` when they land. It waits for no tag (P5). The login panel, the Sign in
 again and Add actions that open it, and step 1's checks of them are built last and merged into the lane only after
-Quinn's answer on Drafts A and C (P1, §2 waves 6 and 7); the site rows and the class page merge first.
+Quinn's answer on Drafts A and C (P1, §2 waves 6 and 7); the site rows and the class page merge first. *(Changed 2026-12-02: the answer is in and nothing waits for it.)*
 - **T9b step 1, the tests (`test-writer`).** New `app/tests/ui_sources_sites.rs` (P12), in `ui_shell.rs`'s style,
   reading the files as text: Settings asks `sources_status` and builds one row per entry; the five states of D6.2 each
   have their words and action, with the red only on "needs sign-in on this computer"; the class page hides its Sources
@@ -663,7 +666,7 @@ Quinn's answer on Drafts A and C (P1, §2 waves 6 and 7); the site rows and the 
   (each shown in the report, on a scratch copy, never committed).
 - **Files.** `app/tests/ui_shell.rs` (the guard only). None on the list. After T7 merges, so the file has one writer at
   a time. Built last, with T9a's login panel, and merged into the lane only after Quinn's answer on Drafts A and C
-  (P1, §2 wave 7).
+  (P1, §2 wave 7). *(Changed 2026-12-02: the answer is in and nothing waits for it.)*
 
 ### T10a. App data on any system, in the engine — `contract-engineer` (Opus 5.5, xhigh); `contract-reviewer`
 
@@ -901,7 +904,7 @@ today.
    and key, which sync. *Still true* for the journal; *incomplete* for the items.
 2. `site/terms.html:75`: "disconnect the source in Settings", and `:74`: "If a site or your school tells you to stop,
    disconnect it." zyBooks and VHL have no Disconnect in Settings, before or after v0.4.4. *Untrue today* for those two;
-   v0.4.4 makes Settings' rows more visible. Q1.
+   v0.4.4 makes Settings' rows more visible. Q1. *(Changed 2026-12-02: Q1 is answered; the Disconnect is the next release's, so this stays on the list until it ships.)*
 3. `site/privacy.html:65` and `:84` name "Windows Credential Manager", and so does `:227` ("Your Knowlu sign-in lives
    in Windows Credential Manager"), whose session reads T8 moves behind the interface. Settings' new panel says "your
    operating system's credential store", and a new vault's config says the same (D9.2). *All true* on Windows; two
@@ -923,9 +926,9 @@ today.
    target Sign in again writes and who closes the item (Q6's four), and also in the item's title ("Your zyBooks password
    no longer works", `:321-322`) and the place it points to ("Settings → Logins", `:13`, `:327`). Draft E (parked) records them;
    the title and the place are two more than Q6 named.
-9. Draft C (parked) must describe the password-field guard in Q3's words when it is written; v0.4.4's test already
+9. *(Changed 2026-12-02: Draft C is written and signed in the pre-pilot pass, by Quinn's answer in P1.)* Draft C (parked) must describe the password-field guard in Q3's words when it is written; v0.4.4's test already
    states them (P2).
-10. Draft A (parked): the signature, pending one wording check. v0.4.4 builds the Mac seams first, which sets aside the
+10. *(Changed 2026-12-02: signed in the pre-pilot pass, by Quinn's answer in P1.)* Draft A (parked): the signature, pending one wording check. v0.4.4 builds the Mac seams first, which sets aside the
     roadmap's constraint 10 (P1).
 11. v0.4.2's privacy update (B2, parked) uses "operating system's credential store"; item 3 applies.
 
@@ -980,7 +983,7 @@ The reviewer starts here. Each item has the check that settles it and the task i
 
 ## 11. Questions that are Quinn's
 
-Only two. Everything else is ruled: the spec's Q1–Q9 (2026-12-02) and the two steers.
+Only two (changed 2026-12-02: both answered below). Everything else is ruled: the spec's Q1–Q9 (2026-12-02) and the two steers.
 
 1. **A way to turn off zyBooks or VHL in Settings.** The terms say a student can "disconnect the source in Settings"
    (`site/terms.html:75`, and `:74`), but neither site has a Disconnect, today or after v0.4.4; only a hand-edit turns
@@ -988,12 +991,16 @@ Only two. Everything else is ruled: the spec's Q1–Q9 (2026-12-02) and the two 
    writer beside Add. **Recommend:** keep it out of v0.4.4, give it a short design note of its own in the next release
    with room, and keep it on §9's list until it ships. *Why:* v0.4.4 is already long and has a live-course deadline
    (P15); the missing button is old, not new.
+
+   Quinn, 2026-12-02: "Next release (Recommended)", whose description read: "v0.4.4 is already long; Disconnect gets a short design note of its own and ships in the next release with room."
 2. **Two CLAUDE.md lines that become less exact** (§9 items 14 and 15): `:104`, the engine's `wincred.rs` reads the
    target; `:107`, `state::app_data_root()` is the one place the app-data path is decided. Both stay true on Windows.
    **Recommend:** the main session rewords both in the lane PR's last commit, shown in the diff: the engine reads
    through `credstore.rs` (`wincred.rs` on Windows), and `entitle::app_data_base()` decides the base that
    `state::app_data_root()` builds on. *Why:* agents follow these lines, and a stale pointer is how a third place to
    read `LOCALAPPDATA` gets written.
+
+   Quinn approved all three small CLAUDE.md edits the releases need (this one is the third, "Two pointers reworded"), 2026-12-02: "Two pointers reworded". The main session makes the edit in the lane PR's last commit; it is not made yet.
 
 ## What round 1 changed
 

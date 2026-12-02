@@ -323,7 +323,7 @@ is now `64e6b302`, with every v0.4.2 small fix merged; what that moved is §8, i
 - Small, done by `implementer`.
 
 **D12. M-03/M-04 is Contract, with its own plan.**
-- No work starts before draft A is signed (constraint 10, `:552-554`).
+- No work starts before draft A is signed (constraint 10, `:552-554`). *(Changed 2026-12-02: no longer; Quinn's answer in §4 sets draft A's signature in the pre-pilot pass, and the work is built on his rulings. The plan still needs its one review before it is built.)*
 
 **D13. Named here, not designed.**
 - **H-19:** an out-of-credit answer spends no attempt, and a lapse is undone inside a grace period.
@@ -387,7 +387,7 @@ What runs at the same time:
 - **Group A:** the chain T1 → T3's call → T8 → T11; T3's `grades.rs` half; the chain T9 → T5; T7; T10.
 - **Group B, after the engine tasks it needs:** T2 after T1; T4 after T3; T14 after T11; T6 after T5 and its plan's
   review; T12 after T5, T6 and T7; then T13.
-- **Group C, after a signature:** T15 (draft D), T16 (draft A).
+- **Group C, after a signature:** T15 (draft D), T16 (draft A). *(Changed 2026-12-02: T15's draft D is signed; T16 no longer waits for draft A's signature, see §4.)*
 - At most four builds at once (constraint 12, `:558`).
 
 ## 4. What can be built now, and what waits
@@ -399,6 +399,12 @@ constraint 2). Draft D was signed on 2026-12-02 as Amendment 2026-11-21d, so T15
 is built after both task groups. Whether T16 waits for draft A's signature is with Quinn (asked 2026-12-02,
 unanswered here); until the answer, T16 waits, and so does the M-03 plan it is built from.
 
+**Changed 2026-12-02, after the paragraph above; this one governs where the text below differs.** Quinn answered the
+question that paragraph left open. Asked which holds for the two unsigned amendment drafts, A (the Mac) and C (school
+sign-in): Quinn, 2026-12-02: "Build on my rulings, sign later (Recommended)", whose description read: "v0.4.4's sign-in panel and the Mac work are built and merged on what you have already ruled. Both amendment texts are written and signed in the pre-pilot pass." So T16 no longer waits for draft A's signature: it and the M-03 plan are built on Quinn's rulings,
+and draft A is signed in the pre-pilot pass. The M-03 plan still needs its one review before it is built. T15 and draft D
+are as the paragraph above says.
+
 Built and reviewed now on `bf0e0ffb` or later (`64e6b302` today), then held until v0.4.2 is tagged (constraint 2,
 `:515-516`; v0.4.2 is not tagged yet):
 - T1, T2, T3, T4, T5, T7, T8, T9, T10, T11 and T14.
@@ -409,7 +415,7 @@ Waited for the F-23 plan's review, which passed in the re-review (its N2 is now 
 Waits for a signature:
 - **T15 waits on draft D.** Its plan rests on ruling 18, which so far exists only in the ledger, so the plan's review of
   record follows D's signature (constraint 8, `:547-549`), and T15 is built after that review.
-- **T16 waits on draft A.** No line of Mac work comes before A is signed (constraint 10).
+- **T16 waits on draft A.** No line of Mac work comes before A is signed (constraint 10). *(Changed 2026-12-02: it does not wait; see the second paragraph of this section.)*
 - Neither signature holds anything else in the lane (`:1244`).
 
 If a signature comes too late for v0.4.3's tag, its task rides a later release:
@@ -421,7 +427,7 @@ If a signature comes too late for v0.4.3's tag, its task rides a later release:
   - In the release it rides, the tasks that are ordered after it wait for it: v0.4.4's T9a on `class.js` (v0.4.4's §6, wave 6)
     if it rides v0.4.4; v0.4.6's C14 on `surface.rs` and C15b on `class.js` (v0.4.6's §3.2) either way. If it rides
     v0.4.6, v0.4.4's T9a goes first and T15 rebases on it.
-- **T16 rides the first release to tag after draft A is signed and the M-03 plan reviewed.** It merges before v0.4.4's
+- **T16 rides the first release to tag after draft A is signed and the M-03 plan reviewed.** *(Changed 2026-12-02: the signature is no longer a condition; read it as the first release to tag after the M-03 plan is reviewed.)* It merges before v0.4.4's
   T10c, which builds on its job (v0.4.4's D10 and T10c). So if draft A comes after v0.4.4 tags, T16 goes first in the
   release that carries the Mac seams v0.4.4 holds back (v0.4.4's D12).
 

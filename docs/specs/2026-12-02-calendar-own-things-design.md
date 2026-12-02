@@ -5,6 +5,8 @@
 `docs/reports/2026-12-02-v048-calendar-own-things-spec-rereview.md` (round 2). Nothing is built. Two product questions
 and one rule yes/no for Quinn, in §12.
 
+**Changed 2026-12-02, later the same day; this paragraph governs where the text below differs.** Quinn answered all three questions of §12, each recorded under its question: Q1 "Yes (Recommended)", Q2 "Yes (Recommended)", and Q3 (the CLAUDE.md line, approved with two others as "commitments names --add, --skip"). So the Q2-conditional text ("only if Q2 is yes": the `at` form, E-3 and U-1's build of it, test 16, live-proof step 6) now holds, and the Q3 fallback of §4 does not apply. The CLAUDE.md edit (the main session's, in the lane PR that needs it) and the A19 line (D-2's) are not yet made. Quinn also answered whether any build waits for Draft A or Draft C to be signed (§9, "What waits for Quinn"): none does.
+
 **Size: Contract** (roadmap §4, `docs/plans/2026-11-21-v04x-to-v050-roadmap.md:613`; §5.14, `:1410-1435`). Three things
 make it Contract:
 - a decline marker for one meeting syncs, and its key is a new namespace beside today's series keys;
@@ -526,7 +528,7 @@ the sources spec's D4.6, `docs/specs/2026-12-01-sources-in-the-console-design.md
 **Waits on** v0.4.6's `relink_school_calendar` being merged. It is not in this worktree's `app/` yet. v0.4.6 depends
 on v0.4.4, whose release origin/main (`5ca43c5a`) marks as waiting on draft C, which is parked. Whether any build
 waits for Draft A or Draft C to be signed is with Quinn, asked 2026-12-02 and unanswered; this spec decides nothing
-there. D12 never holds the other pieces: only A-3, U-2 and the live proof's step 7 wait on it (§9, P-1).
+there. *(Changed 2026-12-02: answered; no build waits for either signature, and v0.4.4's release no longer waits on draft C. Quinn, 2026-12-02: "Build on my rulings, sign later (Recommended)", whose description read: "v0.4.4's sign-in panel and the Mac work are built and merged on what you have already ruled. Both amendment texts are written and signed in the pre-pilot pass.")* D12 never holds the other pieces: only A-3, U-2 and the live proof's step 7 wait on it (§9, P-1).
 
 **Recommend:** as decided. Task A-3 is `implementer` at high, because a calendar address is "a password in disguise"
 (`site/privacy.html:82`).
@@ -676,10 +678,10 @@ always exits 0.
 `docs/reference/app.md` gain the two modes and three commands (task D-1).
 - CLAUDE.md's line "`commitments` without `--confirm` or `--registrar` always exits 0" becomes "without `--confirm`,
   `--registrar`, `--add` or `--skip`". That is a rule file, so Quinn's word is asked now, as §12 Q3, not after the
-  code merges. E-2, which adds `--add`, does not merge until the line is changed (task D-2). Otherwise main would ship
+  code merges. *(Changed 2026-12-02: asked and approved; see §12 Q3.)* E-2, which adds `--add`, does not merge until the line is changed (task D-2). Otherwise main would ship
   an exit 2 against the rule's literal text, and a reviewer applying CLAUDE.md would fail E-2, E-3 and A-2 or wave
   the rule through.
-- **If Q3 is no,** the fallback is to carry `add` and `skip` as two more keys in `--confirm`'s JSON input
+- **If Q3 is no,** *(Changed 2026-12-02: Q3 is approved, so this does not apply)* the fallback is to carry `add` and `skip` as two more keys in `--confirm`'s JSON input
   (`main.rs:94`), which the existing rule already covers: it writes as the student and exits 2 having written
   nothing. D3's and D5's checks, bytes and exits stay as specified; only the flag changes. The plan would then
   restate §4 for it.
@@ -897,7 +899,7 @@ runs on Fable. Every task that changes code ends with `reviewer` (Opus 5.5, high
 | 3 | E-4a, then E-3 (with 18b), then E-4b; A-2 | E-2. A-2 needs E-2 and A-1. |
 | 4 | U-1; A-3 | U-1 needs A-2 and E-3. A-3 needs A-2 and v0.4.6's command merged. |
 | 5 | U-2, D-1 | A-3; all code merged |
-| 6 | P-1 | steps 1-6, 8 and 9: everything but A-3 and U-2 merged; step 7: A-3 landed. Whether any build waits for Draft A or Draft C to be signed is with Quinn, asked 2026-12-02 and unanswered. |
+| 6 | P-1 | steps 1-6, 8 and 9: everything but A-3 and U-2 merged; step 7: A-3 landed. Whether any build waits for Draft A or Draft C to be signed is with Quinn, asked 2026-12-02 and unanswered. *(Changed 2026-12-02: answered, none does; see below.)* |
 
 **Files that force an order:**
 - `engine/src/commitments.rs`: E-1, E-2, E-4a, E-3, E-4b, one at a time.
@@ -913,7 +915,7 @@ runs on Fable. Every task that changes code ends with `reviewer` (Opus 5.5, high
   names the resolution for `contract-reviewer`.
 
 **What waits for Quinn:** the v0.4.8 tag; D-2 (signed text and a rule); Q1 before E-1 and A-1 merge; Q3 before E-2
-merges; Q2 before the `at` form is built (E-3 and U-1 build it only on a yes). Nothing moves money or touches
+merges; Q2 before the `at` form is built (E-3 and U-1 build it only on a yes). *(Changed 2026-12-02: Q1, Q2 and Q3 are answered yes; only the tag waits for Quinn.)* Nothing moves money or touches
 production. No task waits for any tag: finished work merges to main on green CI and a passing review, and every tag
 is still asked of Quinn (PR #125, which records this in HANDOFF §1 and in dated roadmap markers). Asked whether
 finished work waits for a v0.4.2 release:
@@ -922,6 +924,8 @@ Quinn, 2026-12-02: "Merge as it passes, tag later (Recommended)"
 
 Whether any build waits for Draft A or Draft C to be signed is with Quinn, asked 2026-12-02 and unanswered; it bears
 on A-3 through v0.4.6 and v0.4.4 (D12, "Waits on").
+
+**Changed 2026-12-02: answered.** Asked which holds for the two unsigned amendment drafts, A (the Mac) and C (school sign-in): Quinn, 2026-12-02: "Build on my rulings, sign later (Recommended)", whose description read: "v0.4.4's sign-in panel and the Mac work are built and merged on what you have already ruled. Both amendment texts are written and signed in the pre-pilot pass." So no build waits for either signature. A-3 and U-2 still wait for v0.4.6's `relink_school_calendar` to be merged, which is a code dependency; the hold on draft C is gone. Q1, Q2 and Q3 of §12 are answered too (below), so D-2 no longer waits for Quinn's word; the A19 line and the CLAUDE.md line are still not written.
 
 ## 10. Unverified
 
@@ -976,16 +980,22 @@ No sentence is edited now (Quinn, 2026-12-02). These should be read again before
    card to accept or skip. Undoing the edit does not hand the field back to the calendar. **Recommend: yes.** *Why:* a
    student who knows the room moved should not wait for the calendar to catch up, and the rule that keeps their edit
    already exists.
+
+   Quinn, 2026-12-02: "Yes (Recommended)"
 2. **May "No" also apply to an event from their own calendar that they never added?** Today the Calendar draws such an
    event, on today only, as a soft block marked "from your calendar", and it always counts as busy. The Calendar's
    design brief draws it as a dashed "is this yours?" block. With yes, No frees that time on every computer. The synced
    marker holds the date and times, never the title. **Recommend: yes.** *Why:* the design brief has the Calendar ask
    "is this yours?", so a No is the other half of that question. Without it, a shared or family event blocks the plan
    with no way out but editing their own calendar.
+
+   Quinn, 2026-12-02: "Yes (Recommended)"
 3. **A rule, not a product question: may CLAUDE.md's line "`commitments` without `--confirm` or `--registrar` always
    exits 0" also name `--add` and `--skip`?** Both write as the student and exit 2 having written nothing on bad input,
    as `--confirm` does. The edit lands before `--add` merges, so main never ships against the rule. **Recommend: yes.**
    With no, `add` and `skip` ride inside `--confirm`'s input instead (§4).
+
+   Quinn approved all three small CLAUDE.md edits the releases need, among them "commitments names --add, --skip" (v0.4.8: the commitments line also names `--add` and `--skip`, which write as the student and exit 2 on bad input, like `--confirm`; this is this question, 2026-12-02). The main session makes the edit in the lane PR that needs it; it is not made yet.
 
 ## 13. What round 1 changed
 
