@@ -1,5 +1,7 @@
 # v0.4.6: a new semester, the core (design spec)
 
+**Status, 2026-12-02.** Draft D signed as worded; §5's eight questions answered as recommended; no decision changed.
+
 2026-12-01. Round 1: `docs/reports/2026-12-01-v046-review.md`. Re-review: `docs/reports/2026-12-01-v046-re-review.md`,
 verdict FAIL (one Important, N1). Open items applied as worded after the re-review; not reviewed again.
 
@@ -28,6 +30,9 @@ worktree names it. Anything not read is marked `unverified`, with the check that
 ledger. That is a private file: `.superpowers/sdd/2026-11-21-v04x-roadmap/progress.md`. Rows are by time (UTC) and
 round, and the numbers are the roadmap's (`:85`, `:94-101`, `:173-177`).
 
+Signed, 2026-12-02: Quinn signed Draft D ("I sign Draft D as worded"), with `ends:` in D2, and "from v0.4.6 on" and the
+per-class card in D3.
+
 | # | Ledger row | Quinn's words | The controller's record (not Quinn's words) |
 |---|---|---|---|
 | 13 | 08:14, round 3, item (2) | "That also just reminded me; we need to for starting a new semester. How that will behave within the app, etc." | new scope: new-semester behaviour |
@@ -51,6 +56,7 @@ quoted.
   - D4: one vault, and onboarding's steps again.
   - D5: the deadline. S1: lifting the syllabus spec's choice 11(a).
   - U1, U5 and U6, and its §5, the list of what it leaves to this spec.
+  - Signed, 2026-12-02: signed by Quinn as worded (§0).
 - **The v0.4.3 note**, draft r2 (worktree `v043-note`, `docs/specs/2026-12-01-v043-shown-design.md:8`).
   - D8: a class keeps the colour of its first `create` record.
   - D9: T-04 is Contract.
@@ -69,6 +75,8 @@ reopened before the plan is written.
 - A sentence that Draft D adds for `ends:` (Q2) is an addition, not a change. Signed with the meaning Q2 gives it, it
   reopens nothing. Worded by Quinn to a different effect, it reopens only the decisions that cite it: D1.1 (a), D2.4 to
   D2.6, and D10's `ends`.
+
+Signed, 2026-12-02: Draft D was signed as worded, with `ends:` in D2, so this stop condition reopens nothing.
 
 ## 1. What a student sees
 
@@ -242,6 +250,7 @@ ruling reaches it is Draft D's Q2.
 - Draft D (r3) now carries this field in D2's signed sentence: "A class note made from the school's list may also carry
   `ends:`, the school system's own end date for that class, as a date: the class's own date, never a school's calendar
   in code." Its §6 item (2) names it ("D2's with `term:` from v0.4.6 on and with `ends:`"). Q2 asks Quinn to sign it.
+- Signed, 2026-12-02: Draft D is signed as worded, with this sentence in D2 (§0; Q2's answer, §5).
 
 **D2.5 The setup wizard** writes `term:`, as Draft D's D2 requires ("Every class note Knowlu makes from v0.4.6 on carries
 a `term:` field, set when the note is created"). It also writes `ends:` when the captured course carries one.
@@ -859,6 +868,8 @@ follows it:
   agents, ahead of C4, C14 and C15b in this release's train. It adds no signature to wait for, because v0.4.6 and T15
   both rest on draft D's (roadmap `:611`). It does add T15's plan review and build to this release's train.
 
+Signed, 2026-12-02: Draft D is signed (§0), so the signature half of T15's condition is met; its plan review remains.
+
 | # | From | The assumption | Used by |
 |---|---|---|---|
 | A1 | v0.4.3, T-04 plan change 1 | `CourseEntry.id` exists, taken from the note's `id:` | D5.1 step 2, D10 |
@@ -1194,12 +1205,18 @@ recommended, and a different answer reopens the decision it names.
    `cs-100-2027-01`, and a class added in December for spring reads `2026-12`. **Recommend: `YYYY-MM`, the year and
    month of the day Knowlu makes the class's note, with drop/add joining the newest label.** *Why:* it holds no season
    or school dates, it sorts by time, and what it costs is only a label.
+
+   Quinn, 2026-12-02: "Year-month (Recommended)"
+
 2. **Sign `ends:` as Draft D's D2 now words it** (D2.4). Draft D (r3) adds to D2's signed sentence: "A class note made
    from the school's list may also carry `ends:`, the school system's own end date for that class, as a date: the
    class's own date, never a school's calendar in code." Its §6 item (2) carries it. **Recommend: sign it with D2, in
    those words or Quinn's own to the same effect.** *Why:* without `ends:`, a class taken from the school's list is
    dated only by its meetings, and meetings typed into a card have no end, so such classes would rarely be listed; §0's
    stop condition already says what other words would reopen.
+
+   Quinn, 2026-12-02: "Yes (Recommended)"
+
 3. **Which release adds a personal calendar link after setup** (D5.1 step 5). The roadmap gives F-26 whole to v0.4.4
    (`:609`). This spec takes only the school's feed, which a new term may need (T-07). The v0.4.4 spec now places the
    personal link at v0.4.8 and asks it here, once (its D4.6 and §8 Q4, worktree `v044-spec`). The other choice is
@@ -1209,9 +1226,15 @@ recommended, and a different answer reopens the decision it names.
    time on the Calendar and is pasted, not captured (`personal_calendar`, `app/src/onboarding.rs:446-448`;
    `paste_calendar_link` and `validate_for`, `app/src/lms_link.rs:883`, `:827-835`), so it has no January need and can
    reuse `relink_school_calendar`'s store.
+
+   Quinn, 2026-12-02: "v0.4.8 (Recommended)"
+
 4. **The final-mark fields** (D2.7): `final_pct:` and `final_letter:`, named now and written in v0.4.15. **Recommend:
    name them now**, as the roadmap asks (`:1657-1658`). *Why:* nothing writes them before v0.4.15, so that release's
    spec can still change them while no vault holds them.
+
+   Quinn, 2026-12-02: "Name them now (Recommended)"
+
 5. **Past-due tasks that the add flow files under a new class** (D5.4): keep them on the list, or archive them as
    `imported-past`? They reached the list before the class existed, with no class. A class added mid-term then brings
    its overdue items under its name, the student closes the stale ones by hand, and the gradebook already closes the
@@ -1219,20 +1242,31 @@ recommended, and a different answer reopens the decision it names.
    them, which reverses M13. **Recommend: keep them on the list.** *Why:* they were already on the student's list, and
    archiving them when the class is added would hide work the student may still owe without the student doing
    anything, which `ingest`'s own first-run rule calls the worse error (`ingest.rs:894-895`).
+
+   Quinn, 2026-12-02: "Keep them on the list (Recommended)"
+
 6. **Does a snoozed leftovers card hold back a second one?** (D6.2 condition 3; re-review N1) **Recommend: yes,
    "pending or snoozed", as D4.2's condition 3 has it for the term-end card.** *Why:* counting only pending cards lets a
    snoozed card start a loop that files and withdraws a card on every slot, charging the day's cap each time, or
    withdraws the snoozed card and loses the student's snooze.
+
+   Quinn, 2026-12-02: "Yes (Recommended)"
+
 7. **Ending a class and adding its retake in one add** (D5.1 step 4, D4.6; re-review N2). The re-review's other fix is
    that `term::meetings_of` give a shared code to the ended class for a meeting made before the current class's note.
    **Recommend: `classes::add` ends the ticked classes' meetings, as `agent:knowlu.term`, before it makes the retake's
    note.** *Why:* once the retake exists, a meeting that names the old class only by its code belongs to no class and
    quietly covers the retake, so last term's times block every week of the new one.
+
+   Quinn, 2026-12-02: "Yes (Recommended)"
+
 8. **What makes a class "new" for D5.6** (re-review N3). The re-review's other fix keeps "no task carries the slug" and
    says, with a test, that D5.4's attachments end a class's newness. The recommended rule holds whichever way Q5 is
    answered. **Recommend: a class is new when its note's `create` record is later than the start of the last `ingest`
    run.** *Why:* D5.4 runs first and would otherwise switch D5.6 off for the case D5.6 exists for, a new class's past
    items arriving at its first `ingest`.
+
+   Quinn, 2026-12-02: "Yes (Recommended)"
 
 **Settled since the re-review** (its "For Quinn" item 9, the edits it asked of other documents, as those documents read
 now): Draft D's D2 carries the `ends:` sentence (Q2); the v0.4.4 spec's D4.6 and §8 Q4 place the personal link at
@@ -1312,6 +1346,8 @@ One line per item of the read across Draft D, the v0.4.3 note and its T-04 plan,
   `ends:` (Quinn words it; an example is given) instead of a separate signature. D2.4's last line points to Q2. §0's
   stop condition treats that sentence as an addition and names the decisions it reopens if worded differently. Draft D
   still has to add the sentence; this document cannot.
+
+  Signed, 2026-12-02: Draft D is signed as worded, with the `ends:` sentence in D2 (§0).
 - **The personal calendar link has no owner** (v0.4.4 D4.6, §8 Q4). Changed. Q3 is now the single question to Quinn:
   which release adds it, with v0.4.8 recommended and v0.4.4 named as the other choice. No document names a release
   today. The v0.4.4 spec still has to replace its Q4 with the split and the release Quinn picks.
