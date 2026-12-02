@@ -255,6 +255,27 @@ fn contains_bounded(haystack: &str, fragment: &str) -> bool {
     false
 }
 
+/// A gradebook uid pin in its one form, `_<digits>_<digits>` exactly (§14.46).
+fn is_pin_form(fragment: &str) -> bool {
+    let mut parts = fragment.split('_');
+    let digits = |p: Option<&str>| p.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    parts.next() == Some("") && digits(parts.next()) && digits(parts.next()) && parts.next().is_none()
+}
+
+/// Pass (a) for one fragment: a case-sensitive substring of the uid. A fragment in the pin form
+/// matches only where no ASCII letter, digit or `_` precedes it and no ASCII digit follows it, so
+/// `_71_1` claims neither `…-_71_10` nor `…-_5_71_1`. Every other fragment keeps the substring test.
+fn uid_claims(uid: &str, fragment: &str) -> bool {
+    if !is_pin_form(fragment) {
+        return uid.contains(fragment);
+    }
+    uid.match_indices(fragment).any(|(start, found)| {
+        let before_ok = uid[..start].chars().next_back().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'));
+        let after_ok = uid[start + found.len()..].chars().next().is_none_or(|c| !c.is_ascii_digit());
+        before_ok && after_ok
+    })
+}
+
 /// The two passes [`match_course`] runs, over haystacks the caller supplies.
 ///
 /// Split out so `judge`'s tier-1 course heuristic is the same rule this module applies to a feed
@@ -273,7 +294,7 @@ pub fn match_course_fields(
     course_map: &[(String, String)],
 ) -> Option<String> {
     for (fragment, slug) in course_map {
-        if uid.contains(fragment.as_str()) {
+        if uid_claims(uid, fragment) {
             return Some(slug.clone());
         }
     }
@@ -2688,6 +2709,90 @@ mod tests {
             let (_, lines, notes) = without;
             assert!(!lines.iter().any(|l| l.contains("turned in") || l.starts_with("marked done")), "{lines:?}");
             assert_eq!(notes.iter().filter(|n| n.0 == "tasks").count(), 2, "only the future feed items are live: {notes:?}");
+        }
+    }
+
+    /// The bounded uid pin (§14.46). A fragment of the exact form `_<digits>_<digits>` matches the
+    /// uid only when no ASCII letter, digit or `_` precedes it and no ASCII digit follows it.
+    /// Synthetic codes and ids only.
+    mod bounded_pin {
+        use super::*;
+
+        const GB: &str = "_blackboard.platform.gradebook2.GradableItem-";
+
+        fn pins(order: &[(&str, &str)]) -> Vec<(String, String)> {
+            order.iter().map(|(f, s)| (f.to_string(), s.to_string())).collect()
+        }
+
+        fn attributed(uid: &str, map: &[(String, String)]) -> Option<String> {
+            match_course_fields(&format!("{GB}{uid}"), "Quiz", map)
+        }
+
+        #[test]
+        fn pin_71_1_does_not_claim_71_10_in_either_order() {
+            for order in [[("_71_1", "a-101"), ("_71_10", "b-202")], [("_71_10", "b-202"), ("_71_1", "a-101")]] {
+                let map = pins(&order);
+                assert_eq!(attributed("_71_10", &map), Some("b-202".to_string()), "{order:?}");
+                assert_eq!(attributed("_71_1", &map), Some("a-101".to_string()), "{order:?}");
+            }
+        }
+
+        #[test]
+        fn a_lone_pin_does_not_claim_a_longer_id_that_starts_with_it() {
+            let map = pins(&[("_71_1", "a-101")]);
+            assert_eq!(attributed("_71_10", &map), None);
+            assert_eq!(attributed("_71_1", &map), Some("a-101".to_string()));
+        }
+
+        /// The plan's own example, kept as written: `_171_1` never contains `_71_1`, so this holds
+        /// today and must keep holding.
+        #[test]
+        fn a_lone_pin_does_not_claim_171_1() {
+            let map = pins(&[("_71_1", "a-101")]);
+            assert_eq!(attributed("_171_1", &map), None);
+        }
+
+        /// What the "not preceded" half of the bound is for: a pin inside a longer id whose front
+        /// part is a digit or an underscore (`_5_71_1` holds `_71_1`; so does `__71_1`).
+        #[test]
+        fn a_lone_pin_does_not_claim_an_id_it_sits_inside_the_tail_of() {
+            let map = pins(&[("_71_1", "a-101")]);
+            assert_eq!(attributed("_5_71_1", &map), None, "preceded by a digit");
+            assert_eq!(attributed("x_71_1", &map), None, "preceded by a letter");
+            assert_eq!(attributed("_9__71_1", &map), None, "preceded by an underscore");
+        }
+
+        #[test]
+        fn a_pin_at_the_very_end_of_the_uid_matches() {
+            let map = pins(&[("_71_1", "a-101")]);
+            assert_eq!(match_course_fields("x-_71_1", "", &map), Some("a-101".to_string()));
+            assert_eq!(match_course_fields("_71_1", "", &map), Some("a-101".to_string()));
+        }
+
+        #[test]
+        fn a_pin_followed_by_a_non_digit_matches() {
+            let map = pins(&[("_71_1", "a-101")]);
+            assert_eq!(match_course_fields("x-_71_1@x", "", &map), Some("a-101".to_string()));
+            assert_eq!(match_course_fields("x-_71_1.ics", "", &map), Some("a-101".to_string()));
+        }
+
+        /// Only the exact pin form is bounded; every other fragment keeps today's substring test.
+        #[test]
+        fn a_fragment_that_is_not_a_pin_keeps_the_substring_test() {
+            let map = pins(&[("SYN-110", "syn-110"), ("_71_1_", "odd"), ("_71", "short")]);
+            assert_eq!(match_course_fields("xSYN-110x", "", &map), Some("syn-110".to_string()));
+            assert_eq!(match_course_fields("a_71_1_9", "", &pins(&[("_71_1_", "odd")])), Some("odd".to_string()));
+            assert_eq!(match_course_fields("a_71_9", "", &pins(&[("_71", "short")])), Some("short".to_string()));
+        }
+
+        /// A pin that fails its bound still falls through to pass (b), the title test, unchanged.
+        #[test]
+        fn a_pin_that_fails_the_bound_falls_through_to_the_title_pass() {
+            let map = pins(&[("_71_1", "a-101"), ("SYN 110", "syn-110")]);
+            assert_eq!(
+                match_course_fields(&format!("{GB}_71_10"), "SYN 110 Quiz", &map),
+                Some("syn-110".to_string())
+            );
         }
     }
 }
