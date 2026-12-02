@@ -1705,7 +1705,10 @@ pub fn open_portal(cs: tauri::State<'_, crate::state::ConsoleState>) -> Value {
 /// `app/tests/account.rs` can drive it over scratch folders and prove the list is exactly this long.
 /// **Everything it removes is named here and nowhere else**: the vault folder, THIS profile's
 /// subtree of the backups root, this profile's app-data folder, this profile's row in
-/// `profiles.json`, its session credential and its two coursework logins.
+/// `profiles.json`, its session credential and its homework-site logins: the derived target of every
+/// site-table row with a login, and each target the vault's config names that passes D3.3's guard
+/// (v0.4.4 D11). The config is read first, while the vault is still there ([`config_login_targets`]),
+/// and handed to [`delete_local_data_with_config_logins`], which does the rest.
 ///
 /// **`backup_root` is the ROOT** — `%USERPROFILE%\Knowlu\Backups` for every profile on the machine —
 /// and `backup::tick` writes `<root>\<profile_id>\` inside it. Removing the root would destroy a
@@ -1714,7 +1717,7 @@ pub fn open_portal(cs: tauri::State<'_, crate::state::ConsoleState>) -> Value {
 ///
 /// **So the id is checked before it names anything** (R-C1-57, I3): an id that is not
 /// [`is_profile_id`]-shaped — empty, `"../.."`, anything with a separator in it — removes nothing
-/// keyed to an id. Not the backups subtree, not the registry row, not a credential. The vault and
+/// keyed to an id. Not the backups subtree, not the registry row, not a login. The vault and
 /// the app-data folder are paths the CALLER named and are still removed, because those two are what
 /// *delete my data* is about; `delete_my_data` gets its id from `profile_id_of`, which has already
 /// fallen back to the vault's own derivation, so in the real flow this guard never fires.
@@ -1734,6 +1737,42 @@ pub fn delete_local_data(
     profile_id: &str,
     app_root: Option<&std::path::Path>,
     session_credential_target: &str,
+) {
+    let named = config_login_targets(vault);
+    delete_local_data_with_config_logins(vault, data_dir, backup_root, profile_id, app_root, session_credential_target, &named);
+}
+
+/// D11: `coursework.<id>.credential_target` for every site-table row with a login, as the vault's
+/// `config/ingest.yaml` names it, in table order. Read through the engine's own loader and read as the
+/// engine reads a target (a value that is not truthy names none), so the login deleted is the one the
+/// engine reads. Best effort: a config that is absent, unreadable or has no such block names nothing.
+/// Nothing here is checked; [`delete_local_data_with_config_logins`] puts each one through the guard.
+fn config_login_targets(vault: &std::path::Path) -> Vec<(&'static str, String)> {
+    use knowlu_engine::{pystr, yaml};
+    let Ok((config, _)) = knowlu_engine::coursework::load_coursework_config(vault) else { return Vec::new() };
+    let Some(blocks) = yaml::get(&config, "coursework").and_then(|v| v.as_mapping()) else { return Vec::new() };
+    knowlu_engine::sites::SITES
+        .iter()
+        .filter(|row| row.login.is_some())
+        .filter_map(|row| {
+            let block = yaml::get(blocks, row.id)?.as_mapping()?;
+            let target = yaml::get(block, "credential_target").filter(|v| pystr::yaml_truthy(v))?;
+            Some((row.id, pystr::yaml_str(target)))
+        })
+        .collect()
+}
+
+/// [`delete_local_data`] with the targets the vault's config named, read before the vault went
+/// (`(site id, target)`, [`config_login_targets`]). Every step and its order are `delete_local_data`'s
+/// as they were; the logins are the last step, the derived ones first, then the named ones.
+fn delete_local_data_with_config_logins(
+    vault: &std::path::Path,
+    data_dir: &std::path::Path,
+    backup_root: Option<&std::path::Path>,
+    profile_id: &str,
+    app_root: Option<&std::path::Path>,
+    session_credential_target: &str,
+    config_logins: &[(&str, String)],
 ) {
     let _ = std::fs::remove_dir_all(vault);
     let _ = crate::mail_session::forget_all(data_dir);
@@ -1759,9 +1798,16 @@ pub fn delete_local_data(
     }
     // The coursework logins are keyed to the PROFILE, not the account (`credentials::target_for`),
     // and they are this machine's — deleting the account does not delete them, so this does.
-    for source in ["zybooks", "vhl"] {
+    for source in knowlu_engine::sites::SITES.iter().filter(|row| row.login.is_some()).map(|row| row.id) {
         let t = crate::credentials::target_for(profile_id, source);
         if crate::credentials::exists(&t) { let _ = crate::credentials::delete(&t); }
+    }
+    // …and the ones the config names: a restored or moved vault names the profile it was made under,
+    // and Sign in again saves there (D11). A config can be hand-edited to name any entry in the store,
+    // so only a target D3.3's guard passes is deleted: never one Knowlu did not write.
+    for (id, t) in config_logins {
+        let own = crate::credentials::is_own_login_target(t, id, session_credential_target).is_ok();
+        if own && crate::credentials::exists(t) { let _ = crate::credentials::delete(t); }
     }
 }
 
@@ -1964,7 +2010,11 @@ impl DeleteSteps for LiveDelete<'_> {
         let backup = self.cs.settings.lock().map(|s| s.backup_dir.clone()).unwrap_or_default();
         let profile_id = profile_id_of(self.cs);
         let root = crate::state::app_data_root();
-        delete_local_data(&self.cs.vault, &self.cs.data_dir, backup.as_deref(), &profile_id, root.as_deref(), &self.cfg.session_credential_target);
+        // D11: the logins the config names are read here, beside the session target the config named,
+        // while the vault is still there to read.
+        let named = config_login_targets(&self.cs.vault);
+        let session = &self.cfg.session_credential_target;
+        delete_local_data_with_config_logins(&self.cs.vault, &self.cs.data_dir, backup.as_deref(), &profile_id, root.as_deref(), session, &named);
     }
 }
 
