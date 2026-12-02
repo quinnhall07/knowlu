@@ -3,7 +3,7 @@ import { sha256Hex } from "../_shared/crypto.ts";
 import { asResponse, fail } from "../_shared/http.ts";
 import { CATALOG, resolveCatalog } from "../_shared/price_catalog.ts";
 import { stripeGetFrom, stripePostFrom } from "../_shared/stripe.ts";
-import { handle, openCheckoutsPath, unloggedRefusals } from "./handler.ts";
+import { handle, openCheckoutsPath, subscriptionsPath, unloggedRefusals } from "./handler.ts";
 
 function env(name: string): string {
   const v = Deno.env.get(name);
@@ -66,8 +66,26 @@ Deno.serve(async (req) => {
           `/v1/checkout/sessions/${encodeURIComponent(id)}/expire`,
           {},
         ),
-      saveCustomerId: (id, cid) =>
-        restPatch(rest, "accounts", `id=eq.${encodeURIComponent(id)}`, { stripe_customer_id: cid }),
+      // G2: this customer's subscriptions, through the same GET helper, on the handler's path.
+      listSubscriptions: (customer) =>
+        stripeGetFrom(stripeKey, globalThis.fetch)(subscriptionsPath(customer)),
+      // G3: the store changes the row only where no customer is held (Postgres checks the filter again
+      // on a row another request has just updated), then the held one is read back. Pinned by
+      // `handler_test.ts`, which reads this file as text.
+      saveCustomerId: async (id, cid) => {
+        await restPatch(
+          rest,
+          "accounts",
+          `id=eq.${encodeURIComponent(id)}&stripe_customer_id=is.null`,
+          { stripe_customer_id: cid },
+        );
+        const rows = await restSelect<{ stripe_customer_id: string | null }>(
+          rest,
+          "accounts",
+          `id=eq.${encodeURIComponent(id)}&select=stripe_customer_id&limit=1`,
+        );
+        return rows[0]?.stripe_customer_id ?? null;
+      },
       recordConsent: async (c) => {
         const hash = await sha256Hex(c.subject_email);
         await restUpsert(rest, "consents", [{

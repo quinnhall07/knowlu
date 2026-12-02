@@ -7,6 +7,7 @@ import {
   OPEN_PAGE_SIZE,
   OPEN_ROUND_BOUND,
   openCheckoutsPath,
+  subscriptionsPath,
   unloggedRefusals,
 } from "./handler.ts";
 import { stripePostFrom } from "../_shared/stripe.ts";
@@ -59,6 +60,9 @@ function goodPrice(c: ResolvedCatalog, id: string): Record<string, unknown> | nu
 /** T1b: Stripe's list of a customer's open Checkout Sessions, when there are none. */
 const NOTHING_OPEN: Record<string, unknown> = { object: "list", data: [], has_more: false };
 
+/** G2: Stripe's list of a customer's subscriptions, when there are none. */
+const NO_SUBSCRIPTIONS: Record<string, unknown> = { object: "list", data: [], has_more: false };
+
 interface Seen {
   calls: string[];
   consents: ConsentRecord[];
@@ -85,7 +89,10 @@ function fakes(over: Partial<Deps> = {}): { deps: Deps; seen: Seen } {
     // T1b: nothing open, unless a test says otherwise. Not recorded, so every order above is today's.
     listOpenCheckouts: () => Promise.resolve(NOTHING_OPEN),
     expireCheckout: (id) => (seen.calls.push(`expire:${id}`), Promise.resolve({ id, status: "expired" })),
-    saveCustomerId: () => (seen.calls.push("saveCustomerId"), Promise.resolve()),
+    // G2: no subscription at Stripe, unless a test says otherwise. Not recorded, as T1b's list is not.
+    listSubscriptions: () => Promise.resolve(NO_SUBSCRIPTIONS),
+    // G3: the store took, so the account holds the id it was handed.
+    saveCustomerId: (_a, c) => (seen.calls.push("saveCustomerId"), Promise.resolve(c)),
     recordConsent: (c) => {
       seen.calls.push("recordConsent");
       seen.consents.push(c);
@@ -563,7 +570,7 @@ Deno.test("an account with no Stripe customer gets one, once, and it is saved", 
       }),
     saveCustomerId: (a, c) => {
       saved = [a, c];
-      return Promise.resolve();
+      return Promise.resolve(c);
     },
   });
   const res = await run(buy("four_weekly"), deps);
@@ -652,7 +659,8 @@ function testerDeps(caseId: string, seen: string[]): Deps {
     getPrice: (id) => Promise.resolve(goodPrice(catalog, id)),
     listOpenCheckouts: () => (seen.push("listOpenCheckouts"), Promise.resolve(NOTHING_OPEN)),
     expireCheckout: () => (seen.push("expireCheckout"), Promise.resolve({})),
-    saveCustomerId: () => (seen.push("saveCustomerId"), Promise.resolve()),
+    listSubscriptions: () => (seen.push("listSubscriptions"), Promise.resolve(NO_SUBSCRIPTIONS)),
+    saveCustomerId: (_a, c) => (seen.push("saveCustomerId"), Promise.resolve(c)),
     recordConsent: () => (seen.push("recordConsent"), Promise.resolve()),
     stripe: (path) => {
       seen.push(path);
@@ -1194,5 +1202,368 @@ Deno.test("index.ts lists and expires the open pages through the pinned helpers,
     openCheckoutsPath("cus_1&status=complete&starting_after=cs_open_b"),
     "/v1/checkout/sessions?customer=cus_1%26status%3Dcomplete%26starting_after%3Dcs_open_b" +
       "&status=open&limit=100",
+  );
+});
+
+// The second-subscription guard, G2 (docs/specs/2026-12-01-second-subscription-guard-design.md): before it
+// makes a page for an account that already has a Stripe customer, checkout lists that customer's
+// subscriptions, and a live one there gets D5's 409, whatever the account's row says. G3: a customer is
+// stored only where none is, and a request that finds another request's customer stored first uses that
+// one, with G2's list after its own customer (the one exception to "every refusal before the customer").
+
+const ALREADY = "This account already has a subscription. Manage it in Settings, then Membership.";
+const SUBSCRIPTIONS_REFUSED = "the payment provider did not list this account's subscriptions";
+const SUBSCRIPTIONS_LOGGED = "billing-checkout: the account's subscriptions could not be listed";
+
+/** One subscription, as Stripe lists it: only the fields the handler reads, and its customer. */
+const subscription = (id: string, status: string, customer = "cus_1") => ({
+  id,
+  object: "subscription",
+  customer,
+  status,
+});
+
+/** One page of a customer's subscriptions. */
+const subscriptionList = (items: unknown[], hasMore: unknown = false): Record<string, unknown> => ({
+  object: "list",
+  data: items,
+  has_more: hasMore,
+});
+
+/** The fakes, with G2's list recorded as `subscriptions:<customer>` and answering `reply`, and T1b's
+ * list recorded as `list:<customer>`. */
+function listing(
+  reply: (customer: string) => Promise<Record<string, unknown> | null>,
+  over: Partial<Deps> = {},
+): { deps: Deps; seen: Seen } {
+  const made: { deps: Deps; seen: Seen } = fakes({
+    listSubscriptions: (customer) => (made.seen.calls.push(`subscriptions:${customer}`), reply(customer)),
+    listOpenCheckouts: (
+      customer,
+    ) => (made.seen.calls.push(`list:${customer}`), Promise.resolve(NOTHING_OPEN)),
+    ...over,
+  });
+  return made;
+}
+
+/** An account with no stored customer, recorded as `getAccount` is. */
+const noCustomerYet = (seen: () => Seen) => () => {
+  seen().calls.push("getAccount");
+  return Promise.resolve({
+    email: "a@example.invalid",
+    stripe_customer_id: null,
+    age_attested_at: "2026-09-17T12:00:00Z",
+  });
+};
+
+/** The gates every purchase passes, in order, before G2's list. */
+const THE_GATES = ["getAccount", "isTester", "subscriptionState"];
+
+Deno.test("a_live_subscription_at_stripe_is_refused_before_anything_is_written", async () => {
+  for (const status of ["active", "trialing", "past_due", "unpaid"]) {
+    // The row says nothing (the webhook has not written it yet), and a row that names an ended one.
+    for (const row of [null, { stripe_subscription_id: "sub_old", status: "canceled" }]) {
+      const what = `${status}, row ${JSON.stringify(row)}`;
+      const made: { deps: Deps; seen: Seen } = listing(
+        () =>
+          Promise.resolve(
+            subscriptionList([subscription("sub_ended", "canceled"), subscription("sub_live", status)]),
+          ),
+        { subscriptionState: () => (made.seen.calls.push("subscriptionState"), Promise.resolve(row)) },
+      );
+      const res = await run(buy("yearly"), made.deps);
+      assertEquals(res.status, 409, what);
+      assertEquals(await res.json(), { error: ALREADY }, `${what}: D5's sentence, word for word`);
+      assertEquals(
+        made.seen.calls,
+        [...THE_GATES, "subscriptions:cus_1"],
+        `${what}: no price read, no expiry, no customer, no consent row, no session`,
+      );
+      assertEquals(made.seen.consents, [], what);
+      assertEquals(made.seen.forms, [], what);
+    }
+  }
+});
+
+Deno.test("an_ended_incomplete_or_paused_subscription_at_stripe_is_not_refused", async () => {
+  for (const status of ["canceled", "incomplete_expired", "incomplete", "paused"]) {
+    const { deps, seen } = listing(() =>
+      Promise.resolve(subscriptionList([subscription("sub_other", status)]))
+    );
+    const res = await run(buy("four_weekly"), deps);
+    assertEquals(res.status, 200, status);
+    assertEquals(await res.json(), { url: "https://checkout.stripe.com/c/cs_1" }, status);
+    assertEquals(
+      seen.calls,
+      [
+        ...THE_GATES,
+        "subscriptions:cus_1",
+        `getPrice:${PRICE_ID.four_weekly}`,
+        "list:cus_1",
+        "recordConsent",
+        "/v1/checkout/sessions",
+      ],
+      status,
+    );
+    // The trial rule is the row's, unchanged: no row, so a trial.
+    assertEquals(seen.forms[0]["subscription_data[trial_period_days]"], "14", status);
+    assertEquals(seen.forms[0]["customer"], "cus_1", status);
+  }
+});
+
+Deno.test("a_failed_or_partial_subscription_list_is_502_and_writes_nothing", async () => {
+  const listed = (items: unknown[], hasMore: unknown = false) => () =>
+    Promise.resolve(subscriptionList(items, hasMore));
+  const cases: { name: string; reply: () => Promise<Record<string, unknown> | null> }[] = [
+    {
+      name: "a list Stripe refuses (`stripeGetFrom` answers null on any non-2xx)",
+      reply: () => Promise.resolve(null),
+    },
+    {
+      // A network failure: Deno's message carries the URL, so the handler must not log it.
+      name: "a list call that never reached Stripe",
+      reply: () =>
+        Promise.reject(new Error("error sending request for url (/v1/subscriptions?customer=cus_1)")),
+    },
+    { name: "a list with no data", reply: () => Promise.resolve({ object: "list", has_more: false }) },
+    {
+      name: "a list whose data is not an array",
+      reply: () => Promise.resolve({ object: "list", data: {}, has_more: false }),
+    },
+    { name: "a list with more to come", reply: listed([], true) },
+    { name: "a list with no has_more", reply: () => Promise.resolve({ object: "list", data: [] }) },
+    { name: "a list whose has_more is not a boolean", reply: listed([], "false") },
+    { name: "an item that is null", reply: listed([null]) },
+    { name: "an item with no id", reply: listed([{ object: "subscription", status: "canceled" }]) },
+    { name: "an id that is not a subscription's", reply: listed([subscription("cs_open_a", "canceled")]) },
+    { name: "an id with a slash", reply: listed([subscription("sub_a/b", "canceled")]) },
+    { name: "a bare prefix for an id", reply: listed([subscription("sub_", "canceled")]) },
+    { name: "a number for an id", reply: listed([{ id: 42, status: "canceled" }]) },
+    { name: "an item with no status", reply: listed([{ id: "sub_a", object: "subscription" }]) },
+    { name: "a status that is not a string", reply: listed([{ id: "sub_a", status: 1 }]) },
+    // The list is checked whole before it is read: a bad item beside a live one is still the 502.
+    {
+      name: "a bad item beside a live one",
+      reply: listed([subscription("sub_live", "active"), { id: "sub_b" }]),
+    },
+  ];
+  for (const c of cases) {
+    await capturingLogs(async (logged) => {
+      const { deps, seen } = listing(c.reply);
+      const res = await run(buy("yearly"), deps);
+      assertEquals(res.status, 502, c.name);
+      const text = await res.text();
+      assertEquals(JSON.parse(text), { error: SUBSCRIPTIONS_REFUSED }, c.name);
+      assertEquals(seen.calls, [...THE_GATES, "subscriptions:cus_1"], `${c.name}: nothing after the list`);
+      assertEquals(seen.consents, [], `${c.name}: no consent row`);
+      assertEquals(seen.forms, [], `${c.name}: no session`);
+      assertEquals(logged, [SUBSCRIPTIONS_LOGGED], `${c.name}: one fixed line`);
+      namesNobody(text, `${c.name}: the refusal`);
+    });
+  }
+});
+
+Deno.test("no_list_for_a_customer_made_and_stored_by_this_request", async () => {
+  const made: { deps: Deps; seen: Seen } = listing(
+    () => Promise.resolve(subscriptionList([subscription("sub_live", "active")])),
+    {
+      getAccount: noCustomerYet(() => made.seen),
+    },
+  );
+  const res = await run(buy("four_weekly"), made.deps);
+  assertEquals(res.status, 200);
+  assertEquals(
+    made.seen.calls,
+    [
+      ...THE_GATES,
+      `getPrice:${PRICE_ID.four_weekly}`,
+      "/v1/customers",
+      "saveCustomerId",
+      "recordConsent",
+      "/v1/checkout/sessions",
+    ],
+    "a customer this request made and stored has no subscription and no page: no list of either",
+  );
+  assertEquals(made.seen.forms[0]["customer"], "cus_new");
+});
+
+Deno.test("a_customer_stored_first_by_another_request_is_the_one_used", async () => {
+  // This request made `cus_new`, but another request stored `cus_first` a moment before, so the
+  // conditional store left the row as it was and the read back names `cus_first`.
+  const losing = (reply: () => Promise<Record<string, unknown> | null>) => {
+    const made: { deps: Deps; seen: Seen } = listing(reply, {
+      getAccount: noCustomerYet(() => made.seen),
+      listOpenCheckouts: (customer) => (
+        made.seen.calls.push(`list:${customer}`),
+          Promise.resolve({ object: "list", data: [openSession("cs_open_a", customer)], has_more: false })
+      ),
+      saveCustomerId: (
+        a,
+        c,
+      ) => (made.seen.calls.push(`saveCustomerId:${a}:${c}`), Promise.resolve("cus_first")),
+    });
+    return made;
+  };
+  {
+    const { deps, seen } = losing(() => Promise.resolve(NO_SUBSCRIPTIONS));
+    const res = await run(buy("yearly"), deps);
+    assertEquals(res.status, 200);
+    assertEquals(
+      seen.calls,
+      [
+        ...THE_GATES,
+        `getPrice:${PRICE_ID.yearly}`,
+        "/v1/customers",
+        "saveCustomerId:acc-1:cus_new",
+        "subscriptions:cus_first",
+        "list:cus_first",
+        "expire:cs_open_a",
+        "recordConsent",
+        "/v1/checkout/sessions",
+      ],
+      "G2's list, the expiry and the session all on the stored customer",
+    );
+    assertEquals(seen.forms.length, 1);
+    assertEquals(seen.forms[0]["customer"], "cus_first", "the page is the stored customer's");
+    assertEquals(seen.consents.length, 1);
+  }
+  // A live subscription on the stored customer: the 409, after this request's own customer, with no
+  // expiry, no consent row and no session.
+  for (const status of ["active", "trialing", "past_due", "unpaid"]) {
+    const { deps, seen } = losing(() =>
+      Promise.resolve(subscriptionList([subscription("sub_live", status, "cus_first")]))
+    );
+    const res = await run(buy("yearly"), deps);
+    assertEquals(res.status, 409, status);
+    assertEquals(await res.json(), { error: ALREADY }, status);
+    assertEquals(
+      seen.calls,
+      [
+        ...THE_GATES,
+        `getPrice:${PRICE_ID.yearly}`,
+        "/v1/customers",
+        "saveCustomerId:acc-1:cus_new",
+        "subscriptions:cus_first",
+      ],
+      status,
+    );
+    assertEquals(seen.consents, [], status);
+    assertEquals(seen.forms, [], status);
+  }
+  // A list that fails there: the 502, after this request's own customer and before the rest.
+  await capturingLogs(async (logged) => {
+    const { deps, seen } = losing(() => Promise.resolve(null));
+    const res = await run(buy("yearly"), deps);
+    assertEquals(res.status, 502);
+    assertEquals(await res.json(), { error: SUBSCRIPTIONS_REFUSED });
+    assertEquals(seen.calls.at(-1), "subscriptions:cus_first");
+    assertEquals(seen.consents, []);
+    assertEquals(seen.forms, []);
+    assertEquals(logged, [SUBSCRIPTIONS_LOGGED]);
+  });
+});
+
+Deno.test("a_customer_that_reads_back_as_nothing_is_502_and_writes_nothing_more", async () => {
+  await capturingLogs(async (logged) => {
+    const made: { deps: Deps; seen: Seen } = listing(() => Promise.resolve(NO_SUBSCRIPTIONS), {
+      getAccount: noCustomerYet(() => made.seen),
+      saveCustomerId: () => (made.seen.calls.push("saveCustomerId"), Promise.resolve(null)),
+    });
+    const res = await run(buy("four_weekly"), made.deps);
+    assertEquals(res.status, 502);
+    const text = await res.text();
+    assertEquals(JSON.parse(text), { error: "the account's payment customer was not saved" });
+    assertEquals(made.seen.calls.at(-1), "saveCustomerId", "nothing after the store");
+    assertEquals(made.seen.consents, []);
+    assertEquals(made.seen.forms, []);
+    assertEquals(logged, ["billing-checkout: the account's customer could not be read back after the store"]);
+    namesNobody(text, "the refusal");
+  });
+});
+
+Deno.test("the_ordinary_order_lists_a_stored_customers_subscriptions_before_the_price", async () => {
+  // A stored customer: D5's row, G2's list, D4, T1b's expiry, the consent row, the session.
+  {
+    const { deps, seen } = listing(() => Promise.resolve(NO_SUBSCRIPTIONS));
+    assertEquals((await run(buy("yearly"), deps)).status, 200);
+    assertEquals(seen.calls, [
+      ...THE_GATES,
+      "subscriptions:cus_1",
+      `getPrice:${PRICE_ID.yearly}`,
+      "list:cus_1",
+      "recordConsent",
+      "/v1/checkout/sessions",
+    ]);
+  }
+  // No stored customer: D5's row, D4, the customer and its store, the consent row, the session.
+  {
+    const made: { deps: Deps; seen: Seen } = listing(() => Promise.resolve(NO_SUBSCRIPTIONS), {
+      getAccount: noCustomerYet(() => made.seen),
+    });
+    assertEquals((await run(buy("yearly"), made.deps)).status, 200);
+    assertEquals(made.seen.calls, [
+      ...THE_GATES,
+      `getPrice:${PRICE_ID.yearly}`,
+      "/v1/customers",
+      "saveCustomerId",
+      "recordConsent",
+      "/v1/checkout/sessions",
+    ]);
+  }
+});
+
+Deno.test("the_losing_requests_order", async () => {
+  const made: { deps: Deps; seen: Seen } = listing(() => Promise.resolve(NO_SUBSCRIPTIONS), {
+    getAccount: noCustomerYet(() => made.seen),
+    saveCustomerId: () => (made.seen.calls.push("saveCustomerId"), Promise.resolve("cus_first")),
+  });
+  assertEquals((await run(buy("four_weekly"), made.deps)).status, 200);
+  assertEquals(made.seen.calls, [
+    ...THE_GATES,
+    `getPrice:${PRICE_ID.four_weekly}`,
+    "/v1/customers",
+    "saveCustomerId",
+    "subscriptions:cus_first",
+    "list:cus_first",
+    "recordConsent",
+    "/v1/checkout/sessions",
+  ]);
+});
+
+// Review I3: `index.ts` is never loaded by `deno test`, so G3's conditional store is pinned as text, as
+// the tester view's read is above.
+Deno.test("index.ts stores a customer only where none is, then reads the held one back", async () => {
+  const text = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
+  const m = text.match(/saveCustomerId: async \(id, cid\) => \{[\s\S]*?\n {6}\},/);
+  assert(m, "could not find saveCustomerId's body in index.ts");
+  const body = m[0];
+  const patch = body.search(/restPatch\(\s*rest,\s*"accounts",/);
+  const read = body.search(/restSelect<[^>]*>\(\s*rest,\s*"accounts",/);
+  assert(patch >= 0, `the store patches accounts: ${body}`);
+  assert(read > patch, `then reads accounts back: ${body}`);
+  assert(
+    body.includes("`id=eq.${encodeURIComponent(id)}&stripe_customer_id=is.null`"),
+    `the store changes the row only where no customer is held: ${body}`,
+  );
+  assert(body.includes("{ stripe_customer_id: cid }"), body);
+  assert(
+    body.includes("`id=eq.${encodeURIComponent(id)}&select=stripe_customer_id&limit=1`"),
+    `the read is the caller's own row, its customer only: ${body}`,
+  );
+  // G2's list goes through the pinned GET helper, on the handler's path.
+  assert(
+    /listSubscriptions: \(customer\) =>\s*stripeGetFrom\(stripeKey, globalThis\.fetch\)\(subscriptionsPath\(customer\)\)/
+      .test(text),
+    "the list goes through stripeGetFrom, on the handler's path",
+  );
+});
+
+// Plan 2.4 (c) and 2.3: the account deletion's own list path, built here, since `index.ts` may hold no
+// number of three digits. Stripe's default list leaves ended subscriptions out.
+Deno.test("the_subscription_list_is_one_page_of_this_customers_subscriptions_the_id_encoded", () => {
+  assertEquals(subscriptionsPath("cus_1"), "/v1/subscriptions?customer=cus_1&limit=100");
+  assertEquals(
+    subscriptionsPath("cus_1&status=all&starting_after=sub_b"),
+    "/v1/subscriptions?customer=cus_1%26status%3Dall%26starting_after%3Dsub_b&limit=100",
   );
 });
