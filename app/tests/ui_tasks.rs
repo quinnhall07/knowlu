@@ -139,11 +139,11 @@ fn a_closed_row_carries_its_class() {
     assert!(!tasks_css().contains("a close names no class"), "tasks.css still says a close names no class");
 }
 
-/// v0.4.3 F-20 (note D5, T14): "Show earlier" sits at the foot of Done (and of All, whose last part is Done), outside
-/// the list, so it shows on an empty week too. It asks `closed_tasks` (120 days, `State`'s row shape) only when the
+/// v0.4.3 F-20 (note D5, T14): "Show earlier" sits at the foot of Done, and Done only (review M1: on All, under open
+/// rows, it would read as earlier open tasks), outside the list, so it shows on an empty week too. It asks `closed_tasks` (120 days, `State`'s row shape) only when the
 /// student presses it, never on the poll: data.js never names it. Once loaded, Done lists that answer as it comes (the
 /// week is its tail), with Undo where the engine set it; a change to the week's closes, or an Undo, asks again, so the
-/// term never goes stale. With nothing older than the week the foot says so. Leaving Tasks forgets the term.
+/// term never goes stale, and an Undo whose week change already asked again does not ask a second time (review M2). With nothing older than the week the foot says so. Leaving Tasks forgets the term.
 #[test]
 fn show_earlier_loads_the_term_on_request_and_undo_works_on_it() {
     let js = tasks_js();
@@ -170,9 +170,11 @@ fn show_earlier_loads_the_term_on_request_and_undo_works_on_it() {
     assert!(draw[term..].starts_with("if (EARLIER) {\n      if (weekKey(st) !== EARLIER_WEEK) { loadEarlier(null, weekKey(st)); }\n      closedAll = EARLIER;"), "a changed week asks again; Done lists the term: {draw}");
     assert!(!draw.contains("EARLIER.sort(") && !draw.contains("sorted(EARLIER"), "the term keeps the engine's order: {draw}");
     assert!(draw.contains("FOOT.hidden = !footHtml;") && draw.contains("FOOT.innerHTML = footHtml;"), "the foot hides when it has nothing to say: {draw}");
-    assert!(draw.contains("var footHtml = TAB === \"open\" ? \"\" : !EARLIER ? EARLIER_HTML : EARLIER.length <= week.length ? NONE_EARLIER_HTML : \"\";"), "Done and All only; the button until asked, then a line only when nothing is older: {draw}");
+    assert!(draw.contains("var footHtml = TAB !== \"done\" ? \"\" : !EARLIER ? EARLIER_HTML : EARLIER.length <= week.length ? NONE_EARLIER_HTML : \"\";"), "Done only; the button until asked, then a line only when nothing is older: {draw}");
     let undo = fn_body(&js, "function undoClose(");
-    assert!(undo.contains("if (EARLIER) { loadEarlier(null, weekKey(KnowluData.state())); }"), "an Undo on an older close asks again: {undo}");
+    assert!(undo.contains("var asked = EARLIER_SEQ;"), "the ask in hand before the write: {undo}");
+    assert!(undo.find("var asked = EARLIER_SEQ;") < undo.find("KnowluData.call(\"set_fields\""), "recorded before set_fields is sent: {undo}");
+    assert!(undo.contains("if (EARLIER && EARLIER_SEQ === asked) { loadEarlier(null, weekKey(KnowluData.state())); }"), "an Undo on an older close asks again, once; one draw() already re-asked for does not: {undo}");
     let row = fn_body(&js, "function closedHtml(");
     assert!(row.contains("k.undo && k.id ?"), "an older close offers Undo where the engine set it: {row}");
     let unmount = &js[js.find("unmount: function (").expect("unmount")..];

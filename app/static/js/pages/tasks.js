@@ -5,10 +5,10 @@
            student picks another. S.list.unreadable is a line above the list, whatever the tab (I1).
    Done    S.closed_this_week as the engine sends it (closed tasks only, in the order of each latest close; S-02):
            the title, the class as an open row draws it (F-19), when and who, and Undo only on a row whose undo the
-           engine set (set_fields status active). "Show earlier" at the foot of Done and All (F-20, v0.4.3 D5) asks
+           engine set (set_fields status active). "Show earlier" at the foot of Done (F-20, v0.4.3 D5) asks
            closed_tasks, the last 120 days in the same row shape, only when pressed and never on the poll; Done then
            lists that answer as it comes (the week is its tail), asks again when the week's closes change or after an
-           Undo, and forgets it when the page unmounts.
+           Undo (once: not when the week's change already asked), and forgets it when the page unmounts.
    All     both, Done last.
    Columns check, Task, Class, Due, Estimate. No Priority column (ruling 7) and no Type: no row carries a type.
    Sort    priority (the engine's order, the default), due date, name, class, estimate.
@@ -230,7 +230,7 @@
     }
     EMPTY.hidden = !empty;
     EMPTY.innerHTML = empty ? emptyHtml(empty, filtered && empty === "No tasks match.") : "";
-    var footHtml = TAB === "open" ? "" : !EARLIER ? EARLIER_HTML : EARLIER.length <= week.length ? NONE_EARLIER_HTML : "";
+    var footHtml = TAB !== "done" ? "" : !EARLIER ? EARLIER_HTML : EARLIER.length <= week.length ? NONE_EARLIER_HTML : "";
     FOOT.hidden = !footHtml;
     FOOT.innerHTML = footHtml;
     KnowluKit.watchSeen();
@@ -260,11 +260,12 @@
 
   /* ---- writes ---- */
   function undoClose(id, btn) {
+    var asked = EARLIER_SEQ;   /* set_fields is viewed: draw() may re-ask before .then, and then this does not */
     btn.disabled = true;
     KnowluData.call("set_fields", { id: id, fields: { status: "active" } }).then(function (env) {
       if (env && env.ok) {
         KnowluKit.toast("Back on your list");
-        if (EARLIER) { loadEarlier(null, weekKey(KnowluData.state())); }
+        if (EARLIER && EARLIER_SEQ === asked) { loadEarlier(null, weekKey(KnowluData.state())); }
         return;
       }
       btn.disabled = false;
