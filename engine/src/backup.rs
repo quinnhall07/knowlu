@@ -141,6 +141,56 @@ pub fn snapshot(vault: &Path, target: &Path, profile_id: &str, today: jiff::civi
     Ok(out)
 }
 
+/// `true` when `text` is a card of a [`crate::commitments::LOCAL_CARD_KINDS`] kind, read from the
+/// frontmatter (never a body line), with the list named, never copied.
+fn is_local_card(text: &str) -> bool {
+    if !text.contains("kind: commitment-") { return false; }
+    let Ok((meta, _)) = crate::models::split_frontmatter(text) else { return false };
+    crate::yaml::get(&meta, "kind").and_then(crate::yaml::text)
+        .is_some_and(|k| crate::commitments::LOCAL_CARD_KINDS.contains(&k.as_str()))
+}
+
+/// F-25: one zip of the student's notes, `<dest>/Knowlu export <today>.zip`, for a student to keep
+/// or hand to someone. Unlike a backup (which goes to the student's own storage) it carries only
+/// the note folders and `profile/`: never `config/` (a capability address lives there) nor
+/// `state/`, and never a local commitment card. A taken name gets ` (2)`, ` (3)`; nothing is
+/// overwritten.
+pub fn export(vault: &Path, dest: &Path, today: jiff::civil::Date) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    // A zip inside the vault would be walked into itself, and every later export would carry it.
+    if let (Ok(d), Ok(v)) = (dest.canonicalize(), vault.canonicalize()) {
+        if d.starts_with(&v) { return Err("Choose a folder outside your Knowlu folder.".to_string()); }
+    }
+    let mut out = dest.join(format!("Knowlu export {today}.zip"));
+    let mut n = 2;
+    while out.exists() { out = dest.join(format!("Knowlu export {today} ({n}).zip")); n += 1; }
+    let tmp = out.with_file_name(format!("{}{TMP_MARK}{}", out.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
+    let written = (|| {
+        let file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        let mut zip = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for folder in ids::NOTE_FOLDERS.iter().copied().chain(["profile"]) {
+            let src_dir = vault.join(folder);
+            if !src_dir.is_dir() { continue; }
+            let mut files = Vec::new(); walk(&src_dir, &mut files);
+            files.sort();
+            for src in files {
+                let body = std::fs::read(&src).map_err(|e| e.to_string())?;
+                // Read as the engine reads a vault note: CRLF translated to LF.
+                if is_local_card(&String::from_utf8_lossy(&body).replace("\r\n", "\n")) { continue; }
+                let rel = src.strip_prefix(vault).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
+                zip.start_file(rel, opts).map_err(|e| e.to_string())?;
+                zip.write_all(&body).map_err(|e| e.to_string())?;
+            }
+        }
+        zip.finish().map_err(|e| e.to_string())?;
+        Ok::<(), String>(())
+    })();
+    if let Err(e) = written { let _ = std::fs::remove_file(&tmp); return Err(e); }
+    std::fs::rename(&tmp, &out).map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })?;
+    Ok(out)
+}
+
 pub fn prune_snapshots(target: &Path, profile_id: &str, keep: usize) -> Result<Vec<PathBuf>, String> {
     let dir = profile_root(target, profile_id).join("snapshots");
     let mut zips: Vec<PathBuf> = std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten().map(|e| e.path())
@@ -349,6 +399,82 @@ mod tests {
         assert!(!stray.exists(), "leftover snapshot temps are swept");
         assert!(z.exists());
         assert!(std::fs::metadata(&z).unwrap().len() > 0);
+    }
+
+    fn zip_entries(z: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(z).unwrap()).expect("the export opens as a zip");
+        let names: Vec<String> = archive.file_names().map(|s| s.expect("entry name").to_string()).collect();
+        let mut out = std::collections::BTreeMap::new();
+        for n in names {
+            let mut body = Vec::new();
+            std::io::Read::read_to_end(&mut archive.by_name(&n).unwrap(), &mut body).unwrap();
+            out.insert(n, body);
+        }
+        out
+    }
+
+    #[test]
+    fn an_export_holds_the_note_folders_and_profile_and_no_config_state_or_local_card() {
+        let (v, t) = (fixture(), target());
+        // Made-up capability addresses, written into the scratch copy only.
+        let lms = "https://lms.example.invalid/feeds/calendars/user_madeupexporttoken.ics";
+        let cal = "https://calendar.example.invalid/calendar/ical/x/private-madeupexport/basic.ics";
+        std::fs::write(v.join("config/ingest.yaml"), format!(
+            "timezone: America/Chicago\r\nlms:\r\n  ics_url: '{lms}'\r\ncalendars:\r\n  - name: personal\r\n    ics_url: '{cal}'\r\n")).unwrap();
+        let card = |kind: &str| format!("---\r\ntype: approval\r\nkind: {kind}\r\ntitle: \"Is this a class?\"\r\nstatus: pending\r\nproposed_at: 2026-09-01\r\ncreated_by: agent:commitments\r\nid: appr_{}\r\nfirst_proposed_at: 2026-09-01\r\n---\r\n", kind.replace('-', ""));
+        for kind in crate::commitments::LOCAL_CARD_KINDS {
+            std::fs::write(v.join("approvals").join(format!("{kind}-card.md")), card(kind)).unwrap();
+        }
+        // An answered card filed under archive/ stays local too.
+        std::fs::create_dir_all(v.join("archive/approvals")).unwrap();
+        std::fs::write(v.join("archive/approvals/commitment-ask-card.md"), card("commitment-ask")).unwrap();
+        let today: jiff::civil::Date = "2026-12-02".parse().unwrap();
+        let z = export(&v, &t, today).unwrap();
+        assert_eq!(z, t.join("Knowlu export 2026-12-02.zip"));
+        let entries = zip_entries(&z);
+        let mut expected = std::collections::BTreeMap::new();
+        for folder in crate::ids::NOTE_FOLDERS.iter().copied().chain(["profile"]) {
+            let d = v.join(folder);
+            if !d.is_dir() { continue; }
+            for (rel, body) in tree_bytes(&d) { expected.insert(format!("{folder}/{rel}"), body); }
+        }
+        for kind in crate::commitments::LOCAL_CARD_KINDS { assert!(expected.remove(&format!("approvals/{kind}-card.md")).is_some()); }
+        assert!(expected.remove("archive/approvals/commitment-ask-card.md").is_some());
+        assert!(expected.keys().any(|k| k.starts_with("approvals/")), "every other approval is carried");
+        assert!(expected.keys().any(|k| k.starts_with("profile/")), "profile/ is carried");
+        assert_eq!(entries, expected, "the export holds exactly the note folders and profile/, byte for byte");
+        assert!(!entries.keys().any(|k| k.starts_with("config/") || k.starts_with("state/")), "{:?}", entries.keys());
+        let raw = std::fs::read(&z).unwrap();
+        for addr in [lms, cal] {
+            let needle = addr.as_bytes();
+            assert!(!raw.windows(needle.len()).any(|w| w == needle), "{addr} is in the zip's bytes");
+            assert!(!entries.values().any(|b| b.windows(needle.len()).any(|w| w == needle)), "{addr} is in an entry");
+        }
+    }
+
+    #[test]
+    fn a_second_export_the_same_day_takes_a_numbered_name_and_overwrites_nothing() {
+        let (v, t) = (fixture(), target());
+        let today: jiff::civil::Date = "2026-12-02".parse().unwrap();
+        let first = export(&v, &t, today).unwrap();
+        let first_bytes = std::fs::read(&first).unwrap();
+        let second = export(&v, &t, today).unwrap();
+        assert_eq!(second, t.join("Knowlu export 2026-12-02 (2).zip"));
+        assert_eq!(std::fs::read(&first).unwrap(), first_bytes, "the first export is untouched");
+        let third = export(&v, &t, today).unwrap();
+        assert_eq!(third, t.join("Knowlu export 2026-12-02 (3).zip"));
+        assert_eq!(zip_entries(&first), zip_entries(&third));
+    }
+
+    #[test]
+    fn an_export_into_the_vault_is_refused_and_writes_nothing() {
+        let v = fixture();
+        let today: jiff::civil::Date = "2026-12-02".parse().unwrap();
+        let before = tree_bytes(&v);
+        for dest in [v.join("tasks"), v.clone()] {
+            assert_eq!(export(&v, &dest, today), Err("Choose a folder outside your Knowlu folder.".to_string()), "{}", dest.display());
+            assert_eq!(tree_bytes(&v), before, "{}", dest.display());
+        }
     }
 
     #[test]

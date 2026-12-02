@@ -34,8 +34,9 @@ no contract-list file.
      system's ending (`engine/src/pystr.rs:84-97`), which would change lines the student never touched.
 2. **The marker, then the file, each written beside and renamed over.**
    - First `state/schedule-changed.json`: `{"local": {"at": "<ts>", "was": ["12:00", "18:00"]}}`. `at` is from
-     `journal::now_ts` (`engine/src/journal.rs:61`); `was` is the `local` runner's times as the file held them before
-     the save, as `load_runners_config` read them (re-review N2). The object goes through `ledger::dumps_value`
+     `journal::now_ts` (`engine/src/journal.rs:61`); `was` is the times on the list without a break since before any
+     save in the last 24 hours, read as `load_runners_config` reads them (re-review N2; branch review I1, so a time
+     an earlier save that day added never reads as kept). The object goes through `ledger::dumps_value`
      (`engine/src/ledger.rs:379`) plus a newline, as `grades.rs:575-588` writes `state/grades.json`. An existing marker
      keeps its other runners' keys.
    - Then `config/runners.yaml`, the same way (`commitments.rs:2230-2238` is the pattern).

@@ -6,6 +6,7 @@ use knowlu::commands::{
     delete_note_inner, get_settings_inner, mark_seen_inner, note_inner, open_issue_inner,
     dropped_events_inner, profile_inner, resolve_issue_inner, set_body_inner, set_fields_inner, set_interests_inner,
     set_preferences_inner, set_settings_inner, state_inner, sync_inner, ui_event_inner, remove_lane_date_inner,
+    source_reads_inner, update_times_inner, set_update_times_inner, export_vault_inner,
 };
 use knowlu::scheduler::{lock, LiveSlot, RunSummary, Scheduler};
 
@@ -1232,4 +1233,83 @@ fn remove_lane_date_takes_the_date_off_the_day_before_returning() {
     assert_eq!(nope["ok"], false, "{nope}");
     assert!(nope["error"].as_str().unwrap().contains("lx:nothing:1") && nope["state"].is_object(), "{nope}");
     assert_eq!(ledger(), before, "a refusal writes nothing");
+}
+
+/// v0.4.3 T12 (note D4, F-17): `source_reads` serves `runs::source_reads` as `{ok, sources}` on the
+/// console's clock (a run inside the last 14 days of the pinned day counts) and writes nothing.
+/// The config and the run are made up.
+#[test]
+fn source_reads_lists_each_configured_source_with_its_last_read_and_writes_nothing() {
+    let (v, cs) = open_scratch("source-reads");
+    cs.set_test_today(Some("2026-10-07".parse().unwrap()));
+    std::fs::write(v.join("config/ingest.yaml"), "timezone: America/Chicago\ncoursework:\n  zybooks:\n    enabled: true\n").unwrap();
+    let when: jiff::Timestamp = "2026-10-06T14:00:00Z".parse().unwrap();
+    let rid = knowlu_engine::runs::start_run(&v, "coursework", Some(when), Some("desk"), None);
+    knowlu_engine::runs::add_step(&v, &rid, "zybooks", "ok", &[("items", 3)], "", Some(when));
+    let end = knowlu_engine::runs::end_run(&v, &rid, "ok", "x", 0, Some(when), None, &[], Some("coursework"));
+    let before = tree_bytes(&v);
+    let env = source_reads_inner(&cs).unwrap();
+    assert_eq!((env["ok"].clone(), env["error"].clone()), (json!(true), json!(null)), "{env}");
+    assert_eq!(env["sources"], json!([{ "kind": "coursework", "id": "zybooks", "last_read": end["ts"] }]), "{env}");
+    assert_eq!(tree_bytes(&v), before, "nothing was written");
+}
+
+/// `config/runners.yaml` as the wizard writes it on Windows (`scaffold::runners_yaml`, CRLF).
+const WIZARD_RUNNERS: &str = "runners:\r\n  - name: local\r\n    times: ['12:00', '18:00']\r\n    tz: America/Chicago\r\n    grace_minutes: 20\r\n    device: desk\r\n    scheduler: app\r\n";
+
+/// v0.4.3 T12 (note D6, the F-23 plan's step 4): `update_times` returns the times the file holds,
+/// even ones a save would refuse; `set_update_times` saves through `runs::set_local_times` and
+/// returns the times as saved, or the engine's refusal with nothing written.
+#[test]
+fn update_times_reads_the_file_and_set_update_times_saves_or_refuses_by_name() {
+    let (v, cs) = open_scratch("update-times");
+    let path = v.join("config/runners.yaml");
+    std::fs::write(&path, WIZARD_RUNNERS).unwrap();
+    assert_eq!(update_times_inner(&cs).unwrap(), json!({ "ok": true, "error": null, "times": ["12:00", "18:00"] }));
+
+    let env = set_update_times_inner(&cs, vec!["18:00".into(), "08:00".into()]).unwrap();
+    assert_eq!(env, json!({ "ok": true, "error": null, "times": ["08:00", "18:00"] }));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), WIZARD_RUNNERS.replace("['12:00', '18:00']", "['08:00', '18:00']"), "only the times line changed");
+    let marker = v.join("state/schedule-changed.json");
+    let was = serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&marker).unwrap()).unwrap()["local"]["was"].clone();
+    assert_eq!(was, json!(["12:00", "18:00"]));
+    assert_eq!(update_times_inner(&cs).unwrap()["times"], json!(["08:00", "18:00"]));
+
+    let (file, mark) = (std::fs::read(&path).unwrap(), std::fs::read(&marker).unwrap());
+    for (times, words) in [(vec!["06:00", "10:00", "14:00", "20:00"], "at most three"), (vec!["12:00", "14:00"], "less than three hours apart"), (vec!["noon"], "is not a time")] {
+        let env = set_update_times_inner(&cs, times.iter().map(|t| t.to_string()).collect()).unwrap();
+        assert_eq!((env["ok"].clone(), env["times"].clone()), (json!(false), json!(null)), "{times:?}: {env}");
+        assert!(env["error"].as_str().unwrap().contains(words), "{times:?}: {env}");
+        assert_eq!((std::fs::read(&path).unwrap(), std::fs::read(&marker).unwrap()), (file.clone(), mark.clone()), "{times:?}: nothing written");
+    }
+
+    std::fs::write(&path, WIZARD_RUNNERS.replace("'18:00'", "'13:00'")).unwrap();
+    assert_eq!(update_times_inner(&cs).unwrap()["times"], json!(["12:00", "13:00"]), "a list the rules refuse is still shown");
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(update_times_inner(&cs).unwrap(), json!({ "ok": true, "error": null, "times": [] }), "no file, no times");
+}
+
+/// v0.4.3 T12 (note D7, F-25): `export_vault` writes `backup::export`'s zip into the folder the page
+/// picked, dated on the console's clock, never overwrites, refuses a missing folder by name and
+/// writes nothing in the vault.
+#[test]
+fn export_vault_writes_one_zip_into_the_chosen_folder_and_refuses_no_folder() {
+    let (v, cs) = open_scratch("export-vault");
+    cs.set_test_today(Some("2026-10-07".parse().unwrap()));
+    let dest = std::env::temp_dir().join(format!("qo-export-dest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dest);
+    let before = tree_bytes(&v);
+    let first = dest.join("Knowlu export 2026-10-07.zip");
+    let env = export_vault_inner(&cs, dest.to_str().unwrap()).unwrap();
+    assert_eq!(env, json!({ "ok": true, "error": null, "path": first.to_string_lossy() }));
+    assert!(first.is_file());
+    let env = export_vault_inner(&cs, dest.to_str().unwrap()).unwrap();
+    assert_eq!(env["path"], json!(dest.join("Knowlu export 2026-10-07 (2).zip").to_string_lossy()), "{env}");
+    for bad in ["", "relative/folder"] {
+        let env = export_vault_inner(&cs, bad).unwrap();
+        assert_eq!((env["ok"].clone(), env["path"].clone()), (json!(false), json!(null)), "{bad:?}: {env}");
+        assert_eq!(env["error"], json!("Choose a folder to export to."), "{env}");
+    }
+    assert_eq!(tree_bytes(&v), before, "nothing was written in the vault");
+    let _ = std::fs::remove_dir_all(&dest);
 }
