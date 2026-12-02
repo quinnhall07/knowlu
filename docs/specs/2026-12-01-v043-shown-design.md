@@ -392,6 +392,13 @@ What runs at the same time:
 
 ## 4. What can be built now, and what waits
 
+**Changed 2026-12-02; this paragraph governs where the text below differs.** Asked whether finished work waits for a
+v0.4.2 release, Quinn answered: "Merge as it passes, tag later (Recommended)". So no task below is held for v0.4.2's
+tag: each merges to `main` on green CI and a passing review (`HANDOFF.md` §1; the roadmap's dated marker at
+constraint 2). Draft D was signed on 2026-12-02 as Amendment 2026-11-21d, so T15 no longer waits for a signature and
+is built after both task groups. Whether T16 waits for draft A's signature is with Quinn (asked 2026-12-02,
+unanswered here); until the answer, T16 waits, and so does the M-03 plan it is built from.
+
 Built and reviewed now on `bf0e0ffb` or later (`64e6b302` today), then held until v0.4.2 is tagged (constraint 2,
 `:515-516`; v0.4.2 is not tagged yet):
 - T1, T2, T3, T4, T5, T7, T8, T9, T10, T11 and T14.
