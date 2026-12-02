@@ -1,5 +1,8 @@
 # The second-subscription guard: design note
 
+**Status, 2026-12-02:** Quinn answered the eight questions of §12, each as recommended (the answer is under each
+question); the plan is `docs/plans/2026-12-02-second-subscription-guard-plan.md`.
+
 **Status, 2026-12-01:** round-1 review `docs/reports/2026-12-01-guard-review.md`; re-review
 `docs/reports/2026-12-01-guard-rereview.md`, verdict PASS; open items applied as worded after the re-review;
 not reviewed again.
@@ -908,6 +911,7 @@ rejoin notes cite them.
    could mean the student changed their mind.
    *Recommendation: yes, keep the first.* *Reason:* a choice that depends on neither status nor plan is what
    guarantees an honest subscription is never cancelled (H), and the notice offers the undo by reply.
+   Quinn, 2026-12-02: keep the first subscription, even when the two are on different plans.
 2. **Should the guard refund a yearly duplicate, without using up the student's yearly money-back, and
    should the notice say so?** No terms case covers it. Cases (a) to (d) are about 4-week charges
    (`site/terms.html:98`). The only yearly refund the terms name is the money-back, one in any 12 months
@@ -915,20 +919,33 @@ rejoin notes cite them.
    *Recommendation: yes to all three, and if you want a terms line, it goes into the terms change after B2's.*
    *Reason:* the duplicate is Knowlu's error, not the student's choice, and B2's text is frozen too early for
    a new line to join it (C1 note D6 and D2; B2 note D12).
+   Quinn, 2026-12-02: yes to all three: refund a yearly duplicate in full, without using up the yearly
+   money-back, and the notice says so; a terms line, if wanted, goes into the terms change after B2.
+   Amended by Quinn's money-back ruling, 2026-12-02: the money-back covers only the first yearly charge an account
+   ever makes, and renewals are not refundable; so a yearly duplicate is still refunded in full, as Knowlu's error
+   and never as a money-back refund, the kept subscription keeps exactly the money-back the terms give it
+   (30 days from the first yearly charge an account ever makes, none on a renewal), and
+   the notice says the refund is not a money-back refund.
+   Withdrawn in part, 2026-12-02: the terms line is the money-back amendment draft's P12b, which Quinn took; it rides B2's terms version.
 3. **When the guard cannot finish (`held`, a "left as they are" line, or a "could not mark" line), is a log
    line enough for now?**
    *Recommendation: yes for v0.4.2. An alert to Knowlu's support mailbox joins the v0.5.0 billing lane, beside
    the incident plan (C14), before sales open.* *Reason:* paid sign-ups still wait on Amendment 2026-10-16b's
    gate (`docs/specs/2026-11-19-v041-pricing-design.md:1227-1228`), so production's only subscribers are your
    test accounts, and for `held` the notice already asks the student to reply to you.
+   Quinn, 2026-12-02: a log line is enough for v0.4.2; the alert to the support mailbox joins the v0.5.0
+   billing lane.
 4. **Production proof: the trial path only?** On a scratch production account, two trial checkouts on your
    card, which moves no money: one is kept, one is cancelled, and the notice arrives.
    *Recommendation: yes.* *Reason:* the refund path is proven in the sandbox (S-c), and in live mode it would
    move money and pay Link's fee.
+   Quinn, 2026-12-02: the production proof is by the trial path only.
 5. **If G0 shows that Managed Payments refuses refunds made through the API, ship the guard with every outcome
    `held` (cancel at once, refund by hand), or hold it?**
    *Recommendation: ship it.* *Reason:* the cancel alone stops every later charge, and the notice tells the
    student the truth.
+   Quinn, 2026-12-02: if Managed Payments refuses API refunds, ship the guard anyway, with every outcome
+   `held` (cancel at once, refund by hand).
 6. **Does the guard go to production on its own, on your word, apart from the v0.4.2 tag?** The roadmap lets
    only v0.4.2 carry two Contract pieces, B2 and C1 (roadmap `:651-652, 1202-1207`), and HANDOFF puts the guard
    first in v0.4.2 (`HANDOFF.md:107-110`). Once B2 has merged, every `main` carries B2's terms version, which
@@ -938,15 +955,19 @@ rejoin notes cite them.
    deploy after the site deploy, with question 4's proof after it, and does not count as a third Contract
    piece.* *Reason:* the guard changes no app file, so no app release has to carry it, and deploying it once
    its staging proof passes closes the money gap sooner while the tag keeps its two pieces.
+   Quinn, 2026-12-02: yes, the guard goes to production on its own, on Quinn's word, ahead of the v0.4.2 tag,
+   from a `main` commit before B2 merges; if B2 merges first, it rides the tag's deploy.
 7. **A definite refusal of the mark (re-review N2): applied as recommended; say if you want otherwise.** G6
    step 2: the guard logs "could not mark", cancels anyway, sends no notice and answers 200, and you send the
    notice by hand (§6 item 3). Test: `a_definite_mark_refusal_still_cancels_and_is_left_for_a_by_hand_notice`.
    The other choices were to answer 502 or to stop before the cancel.
    *Recommendation: keep it.* *Reason:* stopping the charges matters more than the notice, which a by-hand
    message covers, while a 502 would stall the account's events for days.
+   Quinn, 2026-12-02: keep the rule for a definite refusal of the mark, as written.
 8. **The row race (re-review N3): applied as recommended; say if you want otherwise.** G7 (f): when the guard
    counts exactly one live subscription and the row names a different one, the guard writes the row from the
    counted one's re-read. Test: `a_row_left_on_a_cancelled_duplicate_is_moved_to_the_one_counted`. The other
    choice was a known-limit line only.
    *Recommendation: keep the rule.* *Reason:* it costs one row read and a rare write, and it removes the last
    way the row can name a cancelled subscription.
+   Quinn, 2026-12-02: keep the row-race rule, as written.
