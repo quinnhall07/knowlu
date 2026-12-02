@@ -730,7 +730,8 @@ pub struct CourseGrade {
     pub pending: usize,
     pub fetched_at: Option<String>,
     pub entries: Vec<GradeEntry>,
-    /// The class is no longer current (v0.4.6 D8): its standing reads as final. Omitted when false.
+    /// The class has ended (`status: archived`, v0.4.6 D8): its standing reads as final. Any other
+    /// status, `dropped` included, is not ended here. Omitted when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ended: bool,
 }
@@ -791,7 +792,9 @@ pub fn course_grades(vault: &Path) -> Vec<CourseGrade> {
             let stem = path.file_stem()?.to_string_lossy().to_string();
             let slug = meta_text(&meta, "slug").unwrap_or(stem);
             let title = meta_text(&meta, "title").unwrap_or_else(|| slug.clone());
-            Some((slug, title, !is_current(&meta)))
+            // D8: `ended` is the spec's "ended class", `status: archived`, and nothing wider.
+            let ended = meta_text(&meta, "status").as_deref().map(str::trim) == Some("archived");
+            Some((slug, title, ended))
         })
         .collect();
     courses.sort_by(|a, b| (a.1.to_lowercase(), &a.1, &a.0).cmp(&(b.1.to_lowercase(), &b.1, &b.0)));
@@ -1378,9 +1381,10 @@ mod tests {
                 ("qx-101.md", "title: \"QX 101 - Invented\"\nslug: qx-101\ncode: \"_7101_1\"\nstatus: archived\n"),
                 ("zz-210.md", "title: \"ZZ 210 - Invented\"\nslug: zz-210\ncode: \"_7210_1\"\nstatus: active\n"),
                 ("yy-300.md", "title: \"YY 300 - Invented\"\nslug: yy-300\ncode: \"_7300_1\"\n"),
+                ("ww-400.md", "title: \"WW 400 - Invented\"\nslug: ww-400\ncode: \"_7400_1\"\nstatus: dropped\n"),
             ],
         );
-        for (file, course) in [("a", "qx-101"), ("b", "zz-210"), ("c", "yy-300")] {
+        for (file, course) in [("a", "qx-101"), ("b", "zz-210"), ("c", "yy-300"), ("d", "ww-400")] {
             let text = format!("---\nid: grade_000000000{file}\ntype: grade\ncourse: {course}\nsource: blackboard\nkind: item\nstatus: graded\nscore: 8\npossible: 10\n---\n");
             std::fs::write(v.0.join("grades").join(format!("{file}.md")), text).unwrap();
         }
@@ -1390,6 +1394,7 @@ mod tests {
         assert_eq!(ended("qx-101"), Some(Some(json!(true))));
         assert_eq!(ended("zz-210"), Some(None), "omitted when false");
         assert_eq!(ended("yy-300"), Some(None), "no status reads as current");
+        assert_eq!(ended("ww-400"), Some(None), "only `archived` is ended (spec: \"Ended class\")");
     }
 
     #[test]
