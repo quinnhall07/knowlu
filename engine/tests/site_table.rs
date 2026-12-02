@@ -302,15 +302,18 @@ fn every_host_the_readers_call_in_code_is_allowed_by_its_row() {
 
 /// D1.5: every site the setup wizard offers is a row with a login. The wizard is read as text: each
 /// password field in its markup, and the source its own `storeCredentials` saves that field under (the
-/// `source` `store_credentials` derives the credential target from).
+/// `source` `store_credentials` derives the credential target from). A password field is found in any
+/// case and with any quoting (`type="password"`, `type='password'`, escaped inside a JS string, or bare),
+/// so a field written another way cannot slip past. Every save triple names a row with a login too.
 #[test]
 fn every_site_the_wizard_offers_is_a_row_with_a_login() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("app").join("static").join("js").join("wizard.js");
     let wizard = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
-    let inputs = Regex::new(r"<input\b[^>]*>").expect("a valid pattern");
+    let inputs = Regex::new(r"(?i)<input\b[^>]*>").expect("a valid pattern");
+    let password = Regex::new(r#"(?i)\btype\s*=\s*\\?["']?password\b"#).expect("a valid pattern");
     let mut offered = Vec::new();
-    for tag in inputs.find_iter(&wizard).map(|m| m.as_str()).filter(|tag| tag.contains(r#"type="password""#)) {
-        let pass = captures(r#"\sid="([^"]+)""#, tag)
+    for tag in inputs.find_iter(&wizard).map(|m| m.as_str()).filter(|tag| password.is_match(tag)) {
+        let pass = captures(r#"\sid=["']([^"']+)["']"#, tag)
             .first()
             .copied()
             .unwrap_or_else(|| panic!("a password field with no id: {tag}"));
@@ -326,6 +329,16 @@ fn every_site_the_wizard_offers_is_a_row_with_a_login() {
         offered.push(source);
     }
     assert!(!offered.is_empty(), "wizard.js offers no login; this test no longer reads it");
+    // Every `[source, user field, password field]` triple the wizard saves, whether or not its fields
+    // were found in the markup above. A list of three element ids (`["wiz-tz", "wiz-slot1", "wiz-slot2"]`)
+    // is not a save: no site id starts with `wiz-`, since an id is lowercase letters and digits (D2).
+    let saves: Vec<&str> =
+        captures(r#"\[\s*["']([^"']+)["']\s*,\s*["']wiz-[^"']+["']\s*,\s*["']wiz-[^"']+["']\s*\]"#, &wizard)
+            .into_iter()
+            .filter(|source| !source.starts_with("wiz-"))
+            .collect();
+    assert!(!saves.is_empty(), "wizard.js saves no login; this test no longer reads it");
+    offered.extend(saves);
     for source in offered {
         let row = SITES.iter().find(|row| row.id == source);
         assert!(
