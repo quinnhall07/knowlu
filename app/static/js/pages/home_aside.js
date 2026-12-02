@@ -61,17 +61,9 @@
     }
     return "";
   }
-  /* the engine's sentence, with an old or new value that is a stamp said by the date rule (BR-04): the sentence quotes
-     each value as JSON writes it, so that quoted stamp is what is replaced */
-  function recordText(r) {
-    var text = String(r.text || "");
-    [r.old, r.new].forEach(function (v) {
-      if (typeof v === "string" && KnowluFmt.parse(v)) { text = text.split(JSON.stringify(v)).join(KnowluFmt.due(v)); }
-    });
-    return text;
-  }
+  /* the engine's sentence, with an old or new value that is a stamp said by the date rule (BR-04; kit.js) */
   function recordHtml(r) {
-    return '<li class="ha-rec">' + h(recordText(r)) + "</li>";
+    return '<li class="ha-rec">' + h(KnowluKit.recordText(r)) + "</li>";
   }
   function movedHtml(st) {
     var m = st.moved;

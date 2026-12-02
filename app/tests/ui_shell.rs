@@ -1234,16 +1234,25 @@ fn every_shown_time_goes_through_fmt_in_twelve_hour_time() {
         let body = fn_body(&aside, f);
         assert!(body.contains("KnowluFmt.span(") && !body.contains("b.start + \" to \" + b.end"), "{f} says its times by the rule, never raw: {body}");
     }
-    assert!(fn_body(&aside, "function recordHtml(").contains("h(recordText(r))"), "a record's line is its said text");
-    let said = fn_body(&aside, "function recordText(");
+    // review I1: What changed and the Details history say the same journal record (surface's describe()), so they
+    // say it through one function, kit.js's
+    let kit = code_of("js/kit.js");
+    let said = fn_body(&kit, "function recordText(");
     for part in ["r.old", "r.new", "KnowluFmt.parse(", "KnowluFmt.due(", "JSON.stringify("] {
         assert!(said.contains(part), "a record's stamp values are said by the rule ({part}): {said}");
     }
+    assert!(kit.contains("recordText: recordText"), "kit.js hands recordText out");
+    assert!(fn_body(&aside, "function recordHtml(").contains("h(KnowluKit.recordText(r))"), "a record's line is its said text");
+    assert!(!aside.contains("function recordText("), "one recordText, kit.js's");
     let week = code_of("js/carried/week.js");
     let meets = fn_body(&week, "function regMeets(");
-    assert!(meets.contains("regClock(m.start)") && meets.contains("regClock(m.end)") && !meets.contains("m.start + \""), "a registrar meeting's times are 12-hour: {meets}");
-    let clock = fn_body(&week, "function regClock(");
-    assert!(clock.contains("KnowluFmt.parse(") && clock.contains("KnowluFmt.clock(p.d)"), "through fmt.js: {clock}");
+    assert!(meets.contains("regSpan(m.start, m.end)") && !meets.contains("m.start + \"") && !meets.contains("–"), "a registrar meeting is a window by the rule: {meets}");
+    // review M1: a window is KnowluFmt.span's "3:10 to 4 PM", its two clocks set on today so no date is said
+    let span = fn_body(&week, "function regSpan(");
+    for part in ["KnowluFmt.parse(", "KnowluFmt.now()", "KnowluFmt.span(", ": \"\";"] {
+        assert!(span.contains(part), "a registrar window through fmt.js ({part}): {span}");
+    }
+    assert!(!week.contains("function regClock("), "no clock of its own");
     let day = fn_body(&week, "function regDay(");
     assert!(day.contains("KnowluFmt.parse(") && day.contains("KnowluFmt.date(p.d)") && day.contains(": \"\";"), "a registrar day by the rule, else nothing: {day}");
     assert!(fn_body(&week, "function regValue(").contains("regDay(v) || v"), "a value that is a day is said as one");
@@ -1261,6 +1270,8 @@ fn every_shown_time_goes_through_fmt_in_twelve_hour_time() {
     let details = code_of("js/carried/details.js");
     let when = fn_body(&details, "function whenOf(");
     assert!(when.contains("KnowluFmt.parse(") && !when.contains("String(ts"), "a history row's time by the rule, else nothing: {when}");
+    let hist = fn_body(&details, "function histRowHtml(");
+    assert!(hist.contains("h(KnowluKit.recordText(r))") && !hist.contains("h(r.text)"), "a history row's stamps are said as What changed says them: {hist}");
     let class = code_of("js/pages/class.js");
     assert!(fn_body(&class, "function gradeBigHtml(").contains("KnowluFmt.read(g.fetched_at)"), "the grade's read line by the rule");
     let foot = fn_body(&class, "function breakdownFootHtml(");

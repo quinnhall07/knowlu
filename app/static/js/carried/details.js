@@ -157,7 +157,7 @@
     return p ? KnowluFmt.date(p.d) + ", " + KnowluFmt.clock(p.d) : "";
   }
   function histRowHtml(r) {
-    return '<li><span class="dt-when">' + h(whenOf(r.ts)) + "</span><span>" + h(r.text) + "</span></li>";
+    return '<li><span class="dt-when">' + h(whenOf(r.ts)) + "</span><span>" + h(KnowluKit.recordText(r)) + "</span></li>";
   }
   function histHtml(n) {
     var list = Array.isArray(n.history) ? n.history.slice(0, 20) : [];

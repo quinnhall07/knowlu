@@ -1,7 +1,7 @@
 //! v0.4.0 T8: Home's aside, Waiting (its header, the deck's slot, What changed, Needs a date) and today's
 //! schedule and free time (note §4 Home; plan T8, and the rows plan §7 re-homes to this file). Every pin
-//! reads T8's own files, `js/pages/home_aside.js` and `css/home_aside.css`, under `ui_common::ROOT`. The
-//! DOM checks are `scripts/ui-fixture/checks/t08.py`.
+//! reads T8's own files, `js/pages/home_aside.js` and `css/home_aside.css`, under `ui_common::ROOT`, and
+//! `js/kit.js` where a pin follows a call into it. The DOM checks are `scripts/ui-fixture/checks/t08.py`.
 #[path = "support/ui_common.rs"]
 mod ui_common;
 
@@ -65,8 +65,9 @@ fn what_changed_reads_delta_moved_good_to_know_and_mail_applied() {
     for read in ["st.delta", ".summary", ".records", "st.moved", "st.good_to_know", "mailHtml("] {
         assert!(changed.contains(read), "What changed reads {read}");
     }
-    assert!(fn_body(&js, "function recordHtml(").contains("h(recordText(r))"), "a record's text goes through h()");
-    assert!(fn_body(&js, "function recordText(").contains("String(r.text || \"\")"), "the line is the engine's text");
+    assert!(fn_body(&js, "function recordHtml(").contains("h(KnowluKit.recordText(r))"), "a record's text goes through h()");
+    let kit = strip_comments(&read("js/kit.js"));
+    assert!(fn_body(&kit, "function recordText(").contains("String(r.text || \"\")"), "the line is the engine's text");
     let gtk = fn_body(&js, "function gtkHtml(");
     assert!(gtk.contains("data-kind=\"info\"") && gtk.contains("data-close-info=\""), "a good-to-know row is an info row with Close");
     assert!(gtk.contains("h(x.title)") && gtk.contains("h(x.id)"), "escaped");

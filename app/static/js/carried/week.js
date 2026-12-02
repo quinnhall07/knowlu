@@ -246,15 +246,17 @@
 
   /* ---- the registrar's list (B5, spec A2 item 13): a note is named by its title (the block holds its path), an
      unread row is worded here, and every value is escaped; nothing is worked out. ---- */
-  /* "HH:MM" as a 12-hour clock ("10:10 AM"); "" when it is not one. Only the clock is read, so the day is any day. */
-  function regClock(hm) {
-    var p = KnowluFmt.parse("2000-01-01T" + hm);
-    return p ? KnowluFmt.clock(p.d) : "";
+  /* two "HH:MM" clocks as the date rule's window ("3:10 to 4 PM"); "" when either is not one. Only the clocks are
+     read: both are set on today, so the window says no date. */
+  function regSpan(a, b) {
+    var pa = KnowluFmt.parse("2000-01-01T" + a), pb = KnowluFmt.parse("2000-01-01T" + b), n = KnowluFmt.now();
+    var on = function (d) { return new Date(n.getFullYear(), n.getMonth(), n.getDate(), d.getHours(), d.getMinutes()); };
+    return pa && pb ? KnowluFmt.span(on(pa.d), on(pb.d)) : "";
   }
   function regMeets(list) {
     return list.map(function (m) {
-      var s = regClock(m.start), e = regClock(m.end);
-      return m.days.map(function (d) { return d.charAt(0).toUpperCase() + d.slice(1, 3); }).join("/") + (s && e ? " " + s + "–" + e : "");
+      var span = regSpan(m.start, m.end);
+      return m.days.map(function (d) { return d.charAt(0).toUpperCase() + d.slice(1, 3); }).join("/") + (span ? " " + span : "");
     }).join(", ");
   }
   /* a day the registrar names ("Fri Dec 4"), by the date rule; "" when it is not a stamp */
