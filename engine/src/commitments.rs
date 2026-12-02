@@ -717,10 +717,6 @@ pub(crate) struct ClassClaim {
 /// Every readable `courses/*.md` note's claim, in file-name order: the compact codes `code_table`
 /// takes from its `code`, `title` and `name` fields, then from its slug, under one exempt set
 /// gathered from every note's own `code:` field first.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "term.rs (v0.4.6 C1) is its first caller; tests call it now")
-)]
 pub(crate) fn class_claims(vault: &Path) -> Vec<ClassClaim> {
     claims_and_exempt(vault).0
 }
