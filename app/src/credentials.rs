@@ -56,7 +56,9 @@ pub fn is_own_login_target(target: &str, id: &str, session_target: &str) -> Resu
     if last != id {
         return refuse(format!("it ends in '{last}', not '{id}'"));
     }
-    if target == session_target {
+    // Credential Manager compares target names without regard to case, so "not the session target"
+    // means not that entry: a target that differs from it only in case is the same login.
+    if target.eq_ignore_ascii_case(session_target) {
         return refuse("it is this vault's session target".to_string());
     }
     Ok(())

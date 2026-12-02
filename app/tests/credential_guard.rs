@@ -122,20 +122,27 @@ fn the_vaults_own_session_target_is_refused_even_in_a_login_shape() {
     let shared = format!("knowlu/{me}/zybooks");
     let why = refused(&shared, "zybooks", &shared);
     assert!(why.contains("session"), "{why}");
+    // Credential Manager does not care about case in a target name, so a session target that differs
+    // only in case names the same entry, and is refused the same way.
+    let why = refused(&shared, "zybooks", &shared.to_ascii_uppercase());
+    assert!(why.contains("session"), "{why}");
 }
 
-/// Each refusal names its reason, and no two reasons read alike.
+/// Each refusal names its reason, and no two reasons read alike. Every message quotes the target it
+/// refuses, so only the reason after it is compared: five targets alone would make five messages differ.
 #[test]
 fn each_refusal_names_a_different_reason() {
     let me = profile();
     let session = session_of(&me);
+    let reason = |s: String| s.split_once(" login: ").expect("the guard's message shape").1.to_string();
     let reasons = [
         refused("git:https://github.com", "zybooks", &session),
         refused("knowlu/zybooks", "zybooks", &session),
         refused("knowlu/test/zybooks", "zybooks", &session),
         refused(&format!("knowlu/{me}/vhl"), "zybooks", &session),
         refused(&format!("knowlu/{me}/zybooks"), "zybooks", &format!("knowlu/{me}/zybooks")),
-    ];
+    ]
+    .map(reason);
     for (i, a) in reasons.iter().enumerate() {
         assert!(!a.is_empty());
         for b in &reasons[i + 1..] {
