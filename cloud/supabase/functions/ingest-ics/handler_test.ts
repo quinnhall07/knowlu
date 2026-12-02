@@ -145,3 +145,96 @@ Deno.test("the no-lms-ics 404 body has exactly one copy, and the engine's matche
   const response = await handler(new Request("http://127.0.0.1/ingest-ics"));
   assertEquals((await response.json()).error, pinned[1]);
 });
+
+// v0.4.7 D7: the school's host. The reply names the host of the stored feed URL and nothing else
+// of it — the host is not the secret, the path and query are — so the device can tell its own
+// school's links from anyone else's. A small inline feed, so nothing in the ICS text itself can
+// carry the address's parts into the reply.
+const SMALL_FEED = "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n";
+
+function hostDeps(stored: string) {
+  return {
+    urlFor: () => Promise.resolve(stored),
+    fetchText: () => Promise.resolve(SMALL_FEED),
+    now: NOW,
+  };
+}
+
+Deno.test("the reply names the stored feed's host and no other part of its address", async () => {
+  const response = await icsHandler(
+    OK,
+    hostDeps("https://lms.example.invalid/feed/secret-capability.ics"),
+  )(new Request("http://127.0.0.1/ingest-ics"));
+  assertEquals(response.status, 200);
+  const text = await response.text();
+  const reply = JSON.parse(text);
+  assertEquals(reply.feed_host, "lms.example.invalid");
+  assertEquals(text.includes("/feed"), false);
+  assertEquals(text.includes("secret-capability"), false);
+  assertEquals(text.includes("https:"), false);
+});
+
+Deno.test("a stored address with a query, a port and credentials still gives only the host", async () => {
+  const response = await icsHandler(
+    OK,
+    hostDeps("https://user:pass-secret@lms.example.invalid:443/feed/f.ics?token=tok-secret#frag"),
+  )(new Request("http://127.0.0.1/ingest-ics"));
+  assertEquals(response.status, 200);
+  const text = await response.text();
+  assertEquals(JSON.parse(text).feed_host, "lms.example.invalid");
+  for (const part of ["token", "tok-secret", "pass-secret", "user", "?", "#frag", ":443", "/feed"]) {
+    assertEquals(text.includes(part), false, `the reply carries "${part}"`);
+  }
+});
+
+Deno.test("an uppercase stored host comes back lowercased", async () => {
+  const reply = await (await icsHandler(OK, hostDeps("https://LMS.Example.INVALID/F.ics"))(
+    new Request("http://127.0.0.1/ingest-ics"),
+  )).json();
+  assertEquals(reply.feed_host, "lms.example.invalid");
+});
+
+Deno.test("the 404 and the 502s carry no feed_host", async () => {
+  const stored = "https://lms.example.invalid/feed/secret-capability.ics";
+  const replies = [
+    icsHandler(OK, {
+      urlFor: () => Promise.resolve(null),
+      fetchText: () => Promise.reject(new Error("must not fetch")),
+      now: NOW,
+    }),
+    icsHandler(OK, {
+      urlFor: () => Promise.resolve(stored),
+      fetchText: () => Promise.reject(new Error(`fetch failed: ${stored}`)),
+      now: NOW,
+    }),
+    icsHandler(OK, {
+      urlFor: () => Promise.resolve(stored),
+      fetchText: () => Promise.resolve("<html>not a calendar</html>"),
+      now: NOW,
+    }),
+  ];
+  const statuses: number[] = [];
+  for (const handler of replies) {
+    const response = await handler(new Request("http://127.0.0.1/ingest-ics"));
+    statuses.push(response.status);
+    const text = await response.text();
+    assertEquals("feed_host" in JSON.parse(text), false);
+    assertEquals(text.includes("lms.example.invalid"), false);
+  }
+  assertEquals(statuses, [404, 502, 502]);
+});
+
+// P14: the host is worked out after the fetch, on its own, and can never fail the reply. A failed
+// reply makes `ingest` exit 1 on an account vault (retry backoff, an amber tray), so a stored string
+// `new URL` rejects, or one with no host at all, answers today's 200 with the host left out.
+Deno.test("a stored address with no usable host still answers 200 with the feed and no feed_host", async () => {
+  for (const stored of ["not a url at all", "data:text/calendar,x"]) {
+    const response = await icsHandler(OK, hostDeps(stored))(
+      new Request("http://127.0.0.1/ingest-ics"),
+    );
+    assertEquals(response.status, 200, stored);
+    const reply = await response.json();
+    assertEquals(reply.ics, SMALL_FEED);
+    assertEquals("feed_host" in reply, false, stored);
+  }
+});
