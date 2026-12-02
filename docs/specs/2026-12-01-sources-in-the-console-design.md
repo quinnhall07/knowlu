@@ -1,5 +1,8 @@
 # v0.4.4: sources in the console, and the portable seams (design)
 
+**Status, 2026-12-02.** Quinn answered §8's nine questions as recommended (question 4 through v0.4.6's §5 Q3); each
+answer is recorded under its question. No decision changed.
+
 **Review status, 2026-12-01.** Round 1: `docs/reports/2026-12-01-v044-review.md`. Re-review:
 `docs/reports/2026-12-01-v044-re-review.md`, verdict PASS; open items applied as worded after the re-review; not
 reviewed again. Written against `d550ea45`; `origin/main` is now `64e6b302`.
@@ -1552,20 +1555,28 @@ Each question has one recommendation and its reason. Questions 1 to 8 keep the n
 1. **Two files onto the contract list: `engine/tests/site_table.rs` (D2) and `engine/src/credstore.rs` (D7).** This is
    an edit to CLAUDE.md, which is yours. **Recommend: yes, both.** *Why:* a change to where a password may go can then
    only be made through `contract-engineer`, while a row with no login stays Lane work.
+
+   Quinn, 2026-12-02: "Yes, both (Recommended)"
 2. **Build the credential interface before Draft A is signed (D12).** Draft A's §5 lists the interface among what its
    signature unlocks. Until you sign Draft A or answer yes, T4a does not start and everything after it waits (§6). The
    other Mac seams wait for Draft A either way, and ship as their own Contract release once you sign. **Recommend:
    yes.** *Why:* Sign in again, Add and the signal all build on it, and on Windows it changes no behaviour, so a "no"
    leaves every student-facing piece of v0.4.4 waiting on the Mac amendment.
+
+   Quinn, 2026-12-02: "Yes (Recommended)"
 3. **How Draft C words the password-field guard (D3.6).** Sign in again and Add need one password field in Settings,
    which widens one of the two tests Draft C names as signed text. v0.4.4 ships after Draft C's signature, as the
    roadmap plans (`:1136`). **Recommend:** Draft C describes the guard as "password fields only for homework-site
    logins in the site table: setup's two and Settings' one; never a school password". *Why:* without it, v0.4.4's
    widening contradicts Draft C's text on the day it is signed.
+
+   Quinn, 2026-12-02: "Yes, those words (Recommended)"
 4. **Where a personal calendar link after setup goes (D4.6).** This is v0.4.6's §5 Q3, asked there once; one answer
    settles both specs. The school's feed moves to v0.4.6 either way (its D5.1 step 5). **Recommend: v0.4.8, the
    Calendar release.** *Why:* no new term needs it, v0.4.6 has a fixed January deadline, and v0.4.8 can reuse v0.4.6's
    command.
+
+   Quinn, 2026-12-02: "v0.4.8 (Recommended)" (answered as v0.4.6's §5 Q3)
 5. **Approve as one exception the places where a site's name still picks a site (D1.4, D1.5).** Constraint 9 says
    every site comes from the table, never a branch on a name. These places still name zyBooks and VHL:
    - the setup wizard's two login panels and its plan's two flags (`wizard.js:81-82`; `onboarding.rs:466-467`, `:489`;
@@ -1582,23 +1593,39 @@ Each question has one recommendation and its reason. Questions 1 to 8 keep the n
    Everything else reads the table, and one test pins that the wizard offers only table rows. **Recommend: approve the
    whole list, ending when the relay replaces the readers and v0.5.0 replaces setup.** *Why:* every item exists because
    the two readers and setup are about to be replaced, so rebuilding any of them now would be done twice.
+
+   Quinn, 2026-12-02: "Approve the list (Recommended)"
 6. **What Draft E records about the relay (D5.2).** This spec differs from the signed relay spec in four ways: the key
    (`login:<site>:<computer>`), the kind (`heads-up`), the target Sign in again writes (the one the vault's settings
    file names, held to D3.3's guard), and who closes the item (the next run, not Sign in again). **Recommend:** Draft E
    records all four, and has Sign in again close or un-pause this computer's item once the relay pauses a site.
    *Why:* a paused site is never fetched, so without that the run never closes its item and the student is trapped in
    the loop R-C5-plan-4 forbids.
+
+   Quinn, 2026-12-02: "Yes (Recommended)"
 7. **Whether Delete my data also deletes the logins a vault's settings file names (D11).** A restored or moved vault
    names the old profile's logins, and after v0.4.4 Sign in again saves there. The cost: on one computer, the profile
    a backup came from loses a login it shares and shows "sign in again" at its next run. **Recommend: yes, under D3.3's
    guard** (only `knowlu/<profile>/<site>` names, never the account's sign-in). *Why:* otherwise a restored vault keeps
    a login after Delete my data, which breaks the privacy page's promise at `site/privacy.html:217`.
+
+   Quinn, 2026-12-02: "Yes (Recommended)"
 8. **Whether another computer's sign-in problem turns this computer's Status dot red (D5.4).** Sign-in items sync, so a
    broken login on a laptop shows a red dot on the desktop too, though the fix is on the laptop. The other choice, red
    only where the student can act, is a small change to the shell and the read command. **Recommend: keep it red.**
    *Why:* the title names the other computer, and a failure that shows only where it happened is the silent failure
    VISION forbids (`VISION.md:183`).
+
+   Quinn, 2026-12-02: "Keep it red everywhere (Recommended)"
 9. **The signatures this release waits on.** Draft A for the Mac seams (D12), and for T4a unless question 2 is yes;
    Draft C for Settings' password field (D3.6); Draft D only for the wording of ruling 18 (D3.5). **Recommend: sign
    Draft A and Draft C before v0.4.4's wave 2.** *Why:* Draft C gates the whole release (D12), and Draft A gates T10a to
    T10c.
+
+   Put to Quinn, 2026-12-02, in these words: "v0.4.4's second wave waits on Draft A and on Draft C, which is not
+   written yet. Have Draft C written now so you can sign both in time?"
+
+   Quinn, 2026-12-02: "Yes, write Draft C now (Recommended)"
+
+   Draft D was signed by Quinn on 2026-12-02. Draft A's questions 1, 2, 4 and 5 were answered as recommended the same
+   day; its signature is pending one wording check.
