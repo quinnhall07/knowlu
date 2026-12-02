@@ -5024,4 +5024,37 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&vault);
     }
+
+    // --- v0.4.4 T1: the names on the wire, before the site table supplies them ----------------
+
+    /// Spec D1.1, "name on the wire to `ingest-coursework`": the cloud parser matches `zybooks` and
+    /// `vhl` (`handler.ts`), and each reader keeps its own payload key (`books`, `html`). Here, not
+    /// in `tests/coursework_names.rs`, because `coursework_request` is `pub(crate)`.
+    #[test]
+    fn the_cloud_request_names_each_site_as_the_server_matches_it() {
+        let request = coursework_request(
+            "America/Chicago",
+            &[
+                FetchedSource::ZyBooks {
+                    config: serde_json::json!({ "courses": {} }),
+                    books: vec![("EXBIO200Spring2027".to_string(), serde_json::json!({ "assignments": [] }))],
+                },
+                FetchedSource::Vhl { config: serde_json::json!({ "sections": {} }), html: "<div></div>".to_string() },
+            ],
+        );
+        assert_eq!(
+            request,
+            serde_json::json!({
+                "timezone": "America/Chicago",
+                "sources": [
+                    {
+                        "name": "zybooks",
+                        "config": { "courses": {} },
+                        "books": [{ "code": "EXBIO200Spring2027", "payload": { "assignments": [] } }],
+                    },
+                    { "name": "vhl", "config": { "sections": {} }, "html": "<div></div>" },
+                ],
+            })
+        );
+    }
 }
