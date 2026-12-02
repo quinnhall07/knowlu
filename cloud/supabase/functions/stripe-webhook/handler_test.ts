@@ -2685,6 +2685,36 @@ Deno.test("a_duplicate_cancelled_by_a_concurrent_run_gets_no_confirmation", asyn
   }
 });
 
+Deno.test("a_duplicate_marked_by_a_concurrent_run_gets_no_confirmation", async () => {
+  // Review R2 item 2: run X has refunded and marked B but not yet cancelled it when run Y, on B's
+  // checkout, lists. Y's list shows B live and marked; Y's guard stops on a definite refusal of A's
+  // re-read, before it settles B. A marked one does not count as live, so Y reads B again before any
+  // send, and the mark means no confirmation (X's cancel sends the duplicate notice).
+  const a = stripeSub("sub_A", T - 100);
+  const b = stripeSub("sub_B", T - 50);
+  const stripe = new FakeStripe(a, b).paid("sub_B", "in_B", "pi_B", 1299);
+  const list = stripe.listSubscriptions.bind(stripe);
+  stripe.listSubscriptions = (customerId: string) => {
+    // X's run, between Y's read of B and Y's list: refunded and marked, the cancel still to come.
+    stripe.payments.get("pi_B")!.refunded = 1299;
+    const s = stripe.subs.get("sub_B");
+    s.metadata = { ...s.metadata, [MARK_KEY]: "refunded" };
+    stripe.fail("fetch sub_A", new SubscriptionReadError(403));
+    return list(customerId);
+  };
+  const { deps, seen } = loggedDeps(stripe);
+  const { res, logged } = await run(checkoutEvent({ subscription: "sub_B" }), deps);
+  assertEquals(res.status, 200);
+  assertEquals(await res.json(), { ok: true, confirmed: false });
+  assertEquals(seen.mails, [], "no confirmation for the duplicate another run marked");
+  assertEquals(seen.recorded, ["evt_checkout_1"]);
+  assertEquals(stripe.log.filter((l) => l === "fetch sub_B").length, 2, `B is read again: ${stripe.log}`);
+  assert(!stripe.log.some((l) => /^(refund|mark|cancel) /.test(l)), "this run moves no money");
+  assertEquals(stripe.subs.get("sub_B").status, "active", "the cancel is X's, still to come");
+  assertEquals(logged, [LEFT_LINE("Stripe refused a read, 403")]);
+  assertCleanLines(logged);
+});
+
 Deno.test("the_notice_is_sent_once_on_the_marked_cancel", async () => {
   const a = stripeSub("sub_A", T - 100);
   const b = markedSub("sub_B", T - 50, "nothing_charged");

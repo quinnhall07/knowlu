@@ -522,7 +522,8 @@ interface GuardRun {
  * it, for the notice's Kept line: the earliest counted one without the mark, or `null` when the list
  * did not run, was refused or not whole, or shows none of the account's live. `settled` holds the
  * duplicates this run marked or cancelled, which get no confirmation. `live` holds the ids a whole list
- * showed not ended, or `null` when the list did not run, was refused or not whole (review M1).
+ * showed not ended and without the mark, or `null` when the list did not run, was refused or not whole
+ * (review M1; a marked one is left out so its checkout reads it again, review R2 item 2).
  */
 interface GuardSeen {
   kept: Json | null;
@@ -622,7 +623,9 @@ async function guardAndRow(run: GuardRun, deps: Deps): Promise<GuardSeen> {
   const seen: GuardSeen = {
     kept: counted.find((s) => !carriesMark(s.subscription))?.subscription ?? null,
     settled: new Set(),
-    live: new Set(list.subscriptions.filter((s) => !isEnded(s.status)).map((s) => s.id)),
+    live: new Set(
+      list.subscriptions.filter((s) => !isEnded(s.status) && !carriesMark(s.subscription)).map((s) => s.id),
+    ),
   };
   const result = await runGuard(accountId, list.subscriptions, calls);
 
