@@ -58,17 +58,21 @@ pub fn slug_for(vault: &Path, base: &str, term: &str) -> String {
 }
 
 /// The slug of the current class a code or label already means (D3.3 row 1), compared in compact
-/// form through the code table (`commitments::course_key`), never as raw text.
+/// form, never as raw text: a current class the text names (`commitments::course_key`, which
+/// reads an exact slug as that class first), else the current class the code table maps the text
+/// to. The second lookup is the code table's alone, so after a retake the ended class's slug typed
+/// as a code (`qx-101`) still reaches the current retake.
 pub fn current_with_code(vault: &Path, code_or_label: &str) -> Option<String> {
-    if commitments::compact(code_or_label).is_empty() {
+    let code = commitments::compact(code_or_label);
+    if code.is_empty() {
         return None;
     }
     let (codes, _) = Codes::load(vault);
     let key = commitments::course_key(code_or_label, &codes);
-    crate::term::classes(vault)
-        .into_iter()
-        .find(|c| c.is_current() && commitments::compact(&c.slug) == key)
-        .map(|c| c.slug)
+    let table_key = codes.table.get(&code).map(|s| commitments::compact(s));
+    let current: Vec<_> = crate::term::classes(vault).into_iter().filter(|c| c.is_current()).collect();
+    let find = |key: &str| current.iter().find(|c| commitments::compact(&c.slug) == key).map(|c| c.slug.clone());
+    find(&key).or_else(|| table_key.as_deref().and_then(find))
 }
 
 /// The school's end timestamp as a vault-local date, in the zone `cli::vault_zone` gives (D2.4),
@@ -204,6 +208,17 @@ mod tests {
         assert_eq!(current_with_code(&v, "ZZ 200"), None);
         assert_eq!(current_with_code(&v, "WY 300"), None);
         assert_eq!(current_with_code(&v, "  "), None);
+    }
+
+    #[test]
+    fn after_a_retake_an_ended_slug_typed_as_a_code_means_the_current_class() {
+        let v = vault("retake");
+        course(&v, "qx-101.md", "title: QX 101\nslug: qx-101\ncode: \"QX 101\"\nstatus: archived\n");
+        course(&v, "qx-101-2027-01.md", "title: QX 101\nslug: qx-101-2027-01\ncode: \"QX 101\"\nstatus: active\n");
+        assert_eq!(current_with_code(&v, "qx-101").as_deref(), Some("qx-101-2027-01"));
+        assert_eq!(current_with_code(&v, "QX 101").as_deref(), Some("qx-101-2027-01"));
+        // The current class's own slug still means it.
+        assert_eq!(current_with_code(&v, "qx-101-2027-01").as_deref(), Some("qx-101-2027-01"));
     }
 
     // Test group 4, the `note_text` half (D2.4, D2.6).
