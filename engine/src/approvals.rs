@@ -1929,12 +1929,14 @@ pub fn withdraw_stale(
 }
 
 /// Withdraw every pending or snoozed `commitment-ask` card whose question went away
-/// ([`crate::commitments::ask_withdrawal_reason`]): stamped `superseded` and archived, no other
-/// write. `rank` calls it once the proposals exist (Plan ruling Q7-c). Never raises into the run.
+/// ([`crate::commitments::ask_withdrawal_reason`], which `today` dates: v0.4.6 D9): stamped
+/// `superseded` and archived, no other write. `rank` calls it once the proposals exist (Plan
+/// ruling Q7-c). Never raises into the run.
 pub fn withdraw_asks(
     vault: &Path,
     proposals: &[Proposal],
     set: &Commitments,
+    today: Date,
     ctx: &WriteContext,
     journal: &mut Journal,
 ) -> Withdrawal {
@@ -1952,7 +1954,7 @@ pub fn withdraw_asks(
         {
             continue;
         }
-        if crate::commitments::ask_withdrawal_reason(&meta, proposals, set, &codes).is_none() {
+        if crate::commitments::ask_withdrawal_reason(vault, &meta, proposals, set, &codes, today).is_none() {
             continue;
         }
         let rel = rel_path(vault, &path);
@@ -6242,9 +6244,9 @@ mod tests {
         fn a_pending_ask_is_withdrawn_once_a_class_proposal_for_its_course_appears() {
             let (v, card) = ask_vault();
             let set = commitments::load(&v);
-            let none = withdraw_asks(&v, &[], &set, &default_ctx(), &mut Journal::new(&v));
+            let none = withdraw_asks(&v, &[], &set, TODAY, &default_ctx(), &mut Journal::new(&v));
             assert!(none.withdrawn.is_empty());
-            let done = withdraw_asks(&v, &[class_for_bui()], &set, &default_ctx(), &mut Journal::new(&v));
+            let done = withdraw_asks(&v, &[class_for_bui()], &set, TODAY, &default_ctx(), &mut Journal::new(&v));
             assert_eq!(done.withdrawn, ["commitment-ask-when-does-bui-100-meet"]);
             assert_eq!(done.pending, 1);
             assert!(!card.exists());
@@ -6265,7 +6267,7 @@ mod tests {
             )
             .unwrap();
             let set = commitments::load(&v);
-            let done = withdraw_asks(&v, &[], &set, &default_ctx(), &mut Journal::new(&v));
+            let done = withdraw_asks(&v, &[], &set, TODAY, &default_ctx(), &mut Journal::new(&v));
             assert_eq!(done.withdrawn, ["commitment-ask-when-does-bui-100-meet"]);
             assert!(!card.exists());
         }

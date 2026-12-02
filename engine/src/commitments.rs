@@ -962,30 +962,53 @@ pub(crate) fn active_courses(vault: &Path) -> Vec<(String, String)> {
 }
 
 /// Phase-2 spec §2 and parent §5.3: every active course (`active_courses`, slug order) that has no
-/// class proposal in `proposals` and no confirmed `class` note. Courses are compared the way the
-/// §3.5 signature compares them, by slug or code (`course_key`). A class note with no `course:`
-/// covers the course whose code leads its title (Plan ruling Q2-c). A lab or office hours covers
-/// nothing.
-pub fn uncovered_courses(vault: &Path, set: &Commitments, proposals: &[Proposal], codes: &Codes) -> Vec<UncoveredCourse> {
-    let mut covered = covered_course_keys(set, codes);
+/// class proposal in `proposals` and no confirmed `class` note in play on `today`. Courses are
+/// compared the way the §3.5 signature compares them, by slug or code (`course_key`). A class note
+/// with no `course:` covers the course whose code leads its title (Plan ruling Q2-c). A lab or
+/// office hours covers nothing. v0.4.6 D9 (2): a course that is no longer [`still_running`] (its
+/// end date, D1.1, is before `today`) is left out, so a class whose meetings have ended is never
+/// asked "when does it meet".
+pub fn uncovered_courses(
+    vault: &Path,
+    set: &Commitments,
+    proposals: &[Proposal],
+    codes: &Codes,
+    today: Date,
+) -> Vec<UncoveredCourse> {
+    let mut covered = covered_course_keys(set, codes, today);
     for p in proposals.iter().filter(|p| p.kind == "class") {
         if let Some(course) = p.course.as_deref() {
             covered.insert(course_key(course, codes));
         }
     }
+    let classes = crate::term::classes(vault);
     active_courses(vault)
         .into_iter()
         .filter(|(slug, _)| !covered.contains(&course_key(slug, codes)))
+        .filter(|(slug, _)| still_running(slug, &classes, set, codes, today))
         .map(|(slug, title)| UncoveredCourse { slug, title })
         .collect()
 }
 
-/// Every course a confirmed `class` note covers, as `course_key`s: its `course:`, or, with none,
-/// the code that leads its title (Plan ruling Q2-c). The one rule `uncovered_courses` and Q7's
-/// ask settlement and withdrawal share (review finding 3).
-fn covered_course_keys(set: &Commitments, codes: &Codes) -> BTreeSet<String> {
+/// v0.4.6 D9 (2) and (3), the one test the asks use: `slug` is a current class note's slug, and no
+/// current note with that slug has an end date (D1.1, [`crate::term::end_date`]) before `today`.
+/// `classes` is [`crate::term::classes`]. An undated class is still running.
+fn still_running(slug: &str, classes: &[crate::term::ClassNote], set: &Commitments, codes: &Codes, today: Date) -> bool {
+    let current: Vec<&crate::term::ClassNote> = classes.iter().filter(|c| c.is_current() && c.slug == slug).collect();
+    !current.is_empty()
+        && current
+            .iter()
+            .all(|c| crate::term::end_date(c, classes, set, codes).is_none_or(|end| end >= today))
+}
+
+/// Every course a confirmed `class` note in play covers, as `course_key`s: its `course:`, or, with
+/// none, the code that leads its title (Plan ruling Q2-c). The one rule `uncovered_courses` and
+/// Q7's ask settlement and withdrawal share (review finding 3). v0.4.6 D9 (1): a note whose
+/// `until:` is before `today` covers nothing, as the registrar hold reads one.
+fn covered_course_keys(set: &Commitments, codes: &Codes, today: Date) -> BTreeSet<String> {
     let mut covered = BTreeSet::new();
-    for note in set.confirmed.iter().filter(|n| n.kind == "class") {
+    let in_play = |n: &&Commitment| n.until.is_none_or(|until| until >= today);
+    for note in set.confirmed.iter().filter(|n| n.kind == "class").filter(in_play) {
         match note.course.as_deref() {
             Some(course) => {
                 covered.insert(course_key(course, codes));
@@ -3583,7 +3606,7 @@ pub fn emit_asks(
     }
     let set = load(vault);
     let (codes, _) = Codes::load(vault);
-    for course in uncovered_courses(vault, &set, proposals, &codes) {
+    for course in uncovered_courses(vault, &set, proposals, &codes, today) {
         if filed.len() >= allowance {
             break;
         }
@@ -3640,11 +3663,11 @@ fn ask_course(meta: &Mapping) -> String {
     field_text(meta, "course").map(|s| s.trim().to_string()).unwrap_or_default()
 }
 
-/// Whether a confirmed `class` note covers `slug`, by Q2-c's two rules ([`covered_course_keys`],
-/// review finding 3): a title-only class note covers its course here exactly as it does for
-/// [`uncovered_courses`].
-fn has_class(set: &Commitments, slug: &str, codes: &Codes) -> bool {
-    covered_course_keys(set, codes).contains(&course_key(slug, codes))
+/// Whether a confirmed `class` note in play on `today` covers `slug`, by Q2-c's two rules
+/// ([`covered_course_keys`], review finding 3): a title-only class note covers its course here
+/// exactly as it does for [`uncovered_courses`], and an expired one covers nothing (v0.4.6 D9 (1)).
+fn has_class(set: &Commitments, slug: &str, codes: &Codes, today: Date) -> bool {
+    covered_course_keys(set, codes, today).contains(&course_key(slug, codes))
 }
 
 /// Settle an approved `commitment-ask` card (parent §5.3): validate `answer_meets` as §2.2
@@ -3666,7 +3689,7 @@ pub fn settle_ask_approved(
     let key = ask_key(&slug);
     let set = load(vault);
     let (codes, _) = Codes::load(vault);
-    if has_class(&set, &slug, &codes) {
+    if has_class(&set, &slug, &codes, today) {
         if created_by_this_card(vault, meta, Some(&key), journal) {
             return Ok(AskSettled::Executed);
         }
@@ -3703,8 +3726,17 @@ pub fn settle_ask_rejected(
 
 /// Why a pending or snoozed ask's question went away (Plan ruling Q7-c), or `None` while it
 /// stands: a class proposal for its course appeared (that card asks instead), a confirmed class
-/// note covers the course, or the `card:<slug>` marker exists.
-pub fn ask_withdrawal_reason(meta: &Mapping, proposals: &[Proposal], set: &Commitments, codes: &Codes) -> Option<String> {
+/// note in play on `today` covers the course, or the `card:<slug>` marker exists. v0.4.6 D9 (3):
+/// or its class is no longer current, or its end date is before `today` ([`still_running`], the
+/// test [`uncovered_courses`] uses, so a withdrawn ask is never filed again).
+pub fn ask_withdrawal_reason(
+    vault: &Path,
+    meta: &Mapping,
+    proposals: &[Proposal],
+    set: &Commitments,
+    codes: &Codes,
+    today: Date,
+) -> Option<String> {
     let slug = ask_course(meta);
     if slug.is_empty() {
         return None;
@@ -3716,11 +3748,14 @@ pub fn ask_withdrawal_reason(meta: &Mapping, proposals: &[Proposal], set: &Commi
     {
         return Some(format!("a class proposal for {slug} appeared"));
     }
-    if has_class(set, &slug, codes) {
+    if has_class(set, &slug, codes, today) {
         return Some(format!("{slug} already has a class"));
     }
     if set.declined.contains(&ask_key(&slug)) {
         return Some(format!("{slug} was answered"));
+    }
+    if !still_running(&slug, &crate::term::classes(vault), set, codes, today) {
+        return Some(format!("{slug} is no longer current, or its end date has passed"));
     }
     None
 }
@@ -5375,7 +5410,7 @@ pub fn overview(vault: &Path, today: Date) -> Overview {
             serde_json::json!({ "day": day, "start": hm(start), "end": hm(end), "source": source })
         })
         .collect();
-    let uncovered_courses = uncovered_courses(vault, &stored.set, &stored.proposals, &stored.codes);
+    let uncovered_courses = uncovered_courses(vault, &stored.set, &stored.proposals, &stored.codes, today);
     let setup = vault_day(vault, today) == 1 && stored.set.planning_day.is_none();
     let registrar = crate::registrar::status(&stored.file, today);
     let registrar_proposals = stored
@@ -10963,7 +10998,7 @@ mod phase2_tests {
     fn every_active_course_with_no_class_is_uncovered_in_slug_order() {
         let v = three_courses("uncovered");
         let (codes, _) = Codes::load(&v);
-        let got = uncovered_courses(&v, &Commitments::default(), &[], &codes);
+        let got = uncovered_courses(&v, &Commitments::default(), &[], &codes, TODAY);
         assert_eq!(slugs(&got), ["ant-101", "bui-100", "cs-100"]);
         assert_eq!(got[1], UncoveredCourse { slug: "bui-100".into(), title: "BUI 100".into() });
     }
@@ -10977,7 +11012,7 @@ mod phase2_tests {
             ..Commitments::default()
         };
         let proposals = [proposal_of("class", "CS 100", Some("cs-100"), "gcal-series:cs100")];
-        assert!(uncovered_courses(&v, &set, &proposals, &codes).is_empty());
+        assert!(uncovered_courses(&v, &set, &proposals, &codes, TODAY).is_empty());
     }
 
     #[test]
@@ -10987,7 +11022,7 @@ mod phase2_tests {
         let (codes, _) = Codes::load(&v);
         let set = Commitments { confirmed: vec![note_of("lab", "CS 100 Lab", Some("cs-100"))], ..Commitments::default() };
         let proposals = [proposal_of("office-hours", "CS 100 Office Hours", Some("cs-100"), "gcal-series:oh")];
-        assert_eq!(slugs(&uncovered_courses(&v, &set, &proposals, &codes)), ["ant-101", "bui-100", "cs-100"]);
+        assert_eq!(slugs(&uncovered_courses(&v, &set, &proposals, &codes, TODAY)), ["ant-101", "bui-100", "cs-100"]);
     }
 
     #[test]
@@ -11348,6 +11383,103 @@ mod phase2_tests {
         let (paths, ..) = file_asks(&v, TODAY, 15);
         let courses: Vec<String> = paths.iter().map(|p| field_text(&front_of(p), "course").unwrap()).collect();
         assert_eq!(courses, ["cs-100"]);
+    }
+
+    // --- v0.4.6 D9 (new-semester spec, test group 8's last four cases): the asks after a term -----
+
+    /// A confirmed class meeting on disk, Mondays 9–9:50; `extra` holds its `course:` and `until:`
+    /// lines, when it has them.
+    fn class_meeting(vault: &Path, file: &str, title: &str, extra: &str) {
+        let dir = vault.join("commitments");
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = format!(
+            "---\ntype: commitment\nkind: class\ntitle: \"{title}\"\nmeets: [{{days: [mon], start: \"09:00\", end: \"09:50\"}}]\n{extra}status: confirmed\n---\n\nInvented.\n"
+        );
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+
+    fn asked(paths: &[PathBuf]) -> Vec<String> {
+        paths.iter().map(|p| field_text(&front_of(p), "course").unwrap()).collect()
+    }
+
+    /// D9 with D3.5: last term's meeting, written with the code both notes share and ended,
+    /// covers nothing, so the retake, which has no meetings yet, is asked when it meets.
+    #[test]
+    fn a_retake_with_no_meetings_gets_an_ask() {
+        let v = scratch("retake-ask");
+        journal_on(&v, "2026-08-20");
+        course(&v, "cs-100", "title: \"CS 100\"\nslug: cs-100\ncode: \"CS 100\"\nstatus: archived\n");
+        course(&v, "cs-100-2026-09", "title: \"CS 100\"\nslug: cs-100-2026-09\ncode: \"CS 100\"\nstatus: active\nterm: 2026-09\n");
+        class_meeting(&v, "cs-100-old.md", "CS 100 Lecture", "course: \"CS 100\"\nuntil: 2026-08-14\n");
+        let (paths, n, warnings) = file_asks(&v, TODAY, 15);
+        assert_eq!((n, warnings.len()), (1, 0), "{warnings:?}");
+        assert_eq!(asked(&paths), ["cs-100-2026-09"]);
+    }
+
+    /// D9 (2), review I3: a current class whose calendar series has ended, or whose `ends:` has
+    /// passed, is over, so it is not asked "when does it meet" once its expired note covers
+    /// nothing. A class still running is asked.
+    #[test]
+    fn a_class_past_its_end_date_gets_no_ask() {
+        let v = scratch("ended-no-ask");
+        journal_on(&v, "2026-08-20");
+        course(&v, "qx-101", "title: \"QX 101\"\nslug: qx-101\nstatus: active\n");
+        course(&v, "ww-300", "title: \"WW 300\"\nslug: ww-300\nstatus: active\nends: 2026-12-11\n");
+        course(&v, "zz-210", "title: \"ZZ 210\"\nslug: zz-210\nstatus: active\nends: 2026-08-25\n");
+        class_meeting(&v, "qx-lec.md", "Invented lecture", "course: qx-101\nuntil: 2026-08-28\n");
+        let (codes, _) = Codes::load(&v);
+        assert_eq!(slugs(&uncovered_courses(&v, &load(&v), &[], &codes, TODAY)), ["ww-300"]);
+        let (paths, ..) = file_asks(&v, TODAY, 15);
+        assert_eq!(asked(&paths), ["ww-300"]);
+    }
+
+    /// D9 (3): a pending ask whose class was ended (by hand or by the term-end card), or whose end
+    /// date has passed, is withdrawn, and by the same test it is never filed again. An ask for a
+    /// class still running stays.
+    #[test]
+    fn a_pending_ask_for_a_class_then_ended_is_withdrawn() {
+        let v = three_courses("ask-ended");
+        journal_on(&v, "2026-08-20");
+        assert_eq!(asked(&file_asks(&v, TODAY, 15).0), ["ant-101", "bui-100"]);
+        let next = date(2026, 9, 2);
+        assert_eq!(asked(&file_asks(&v, next, 15).0), ["cs-100"]);
+        course(&v, "ant-101", "title: \"ANT 101\"\nslug: ant-101\ncode: \"ANT 101\"\nstatus: archived\n");
+        course(&v, "bui-100", "title: \"BUI 100\"\nslug: bui-100\ncode: \"BUI 100\"\nstatus: active\nends: 2026-09-01\n");
+        let set = load(&v);
+        let (codes, _) = Codes::load(&v);
+        let reason = |slug: &str| {
+            let meta = front_of(&v.join("approvals").join(format!("commitment-ask-when-does-{slug}-meet.md")));
+            ask_withdrawal_reason(&v, &meta, &[], &set, &codes, next)
+        };
+        assert!(reason("ant-101").is_some());
+        assert!(reason("bui-100").is_some());
+        assert_eq!(reason("cs-100"), None);
+        let ctx = WriteContext::new("agent:rank", "cli");
+        let out = crate::approvals::withdraw_asks(&v, &[], &set, next, &ctx, &mut Journal::new(&*v));
+        assert_eq!(out.withdrawn, ["commitment-ask-when-does-ant-101-meet", "commitment-ask-when-does-bui-100-meet"]);
+        assert_eq!(out.pending, 2);
+        assert!(file_asks(&v, date(2026, 9, 3), 15).0.is_empty(), "a withdrawn ask is never filed again");
+    }
+
+    /// D9 (1): a confirmed class note whose `until:` is before today covers nothing; one whose
+    /// `until:` is today, or that has none, still covers its course.
+    #[test]
+    fn an_expired_class_note_covers_nothing() {
+        let v = scratch("expired-covers");
+        // Each class runs on past its notes, so D9 (2) leaves none of them out.
+        for (slug, code) in [("ant-101", "ANT 101"), ("bui-100", "BUI 100"), ("cs-100", "CS 100")] {
+            course(&v, slug, &format!("title: \"{code}\"\nslug: {slug}\ncode: \"{code}\"\nstatus: active\nends: 2026-12-11\n"));
+        }
+        let mut expired = note_of("class", "CS 100 Lecture", Some("cs-100"));
+        expired.until = Some(date(2026, 8, 31));
+        let mut ends_today = note_of("class", "BUI 100 Lecture", Some("bui-100"));
+        ends_today.until = Some(TODAY);
+        let open = note_of("class", "ANT 101 Lecture", None);
+        let set = Commitments { confirmed: vec![expired, ends_today, open], ..Commitments::default() };
+        let (codes, _) = Codes::load(&v);
+        assert_eq!(slugs(&uncovered_courses(&v, &set, &[], &codes, TODAY)), ["cs-100"]);
+        assert!(!has_class(&set, "cs-100", &codes, TODAY));
+        assert!(has_class(&set, "bui-100", &codes, TODAY) && has_class(&set, "ant-101", &codes, TODAY));
     }
 
     #[test]
