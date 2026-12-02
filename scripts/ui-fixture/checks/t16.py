@@ -63,8 +63,10 @@ def write_set(name, answers):
         print((OUT / ("%s-%s.json" % (name, view))).relative_to(REPO).as_posix())
 
 
+# the period's end is an instant said on the local day: 18:00 UTC is still Sep 24 from UTC-12 to UTC+5 (every US mainland,
+# Alaska and Hawaii zone), so the check's "Sep 24" holds there
 ACCOUNT_MEMBER = {"ok": True, "error": None, "needs_account": False, "account_id": "acct_f1x7ure01", "email": "student@example.edu",
-                  "status": "active", "plan": "four_weekly", "current_period_end": "2026-09-24T00:00:00Z", "checked_at": "2026-08-28T08:00:00Z"}
+                  "status": "active", "plan": "four_weekly", "current_period_end": "2026-09-24T18:00:00Z", "checked_at": "2026-08-28T08:00:00Z"}
 ACCOUNT_LOCAL = {"ok": True, "error": None, "needs_account": True, "account_id": None, "email": "", "status": None, "plan": None,
                  "current_period_end": None, "checked_at": None}
 SETTINGS = {"ok": True, "error": None, "settings": {"profile_id": "profile_1111111111", "backup_dir": "D:\\Knowlu backups", "autostart": True, "quit_at": None}}

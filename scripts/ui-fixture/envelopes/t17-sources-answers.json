@@ -2,12 +2,12 @@
  "account_status": {
   "account_id": "acct_f1x7ure01",
   "checked_at": "2026-08-28T08:00:00Z",
-  "current_period_end": "2026-09-24T00:00:00Z",
+  "current_period_end": "2026-09-24T18:00:00Z",
   "email": "student@example.edu",
   "error": null,
   "needs_account": false,
   "ok": true,
-  "plan": "monthly",
+  "plan": "four_weekly",
   "status": "active"
  },
  "close_info": {
@@ -74,10 +74,10 @@
        "title": "ABC 101 Quiz 2"
       },
       "due": "2026-09-04T23:59",
-      "id": "task_d718317ed2",
+      "id": "task_c772c79ac7",
       "path": "tasks/abc-101-quiz-2.md",
       "title": "ABC 101 Quiz 2",
-      "ts": "2026-11-19T07:22:26.523Z",
+      "ts": "2026-12-02T02:04:34.556Z",
       "uid": null
      }
     ],
@@ -95,10 +95,10 @@
         "title": "DEF 210 Lab 0 sign-off"
        },
        "due": "2026-08-20T17:00",
-       "id": "task_cd6e298649",
+       "id": "task_4a9277db07",
        "path": "archive/def-210-lab-0-sign-off.md",
        "title": "DEF 210 Lab 0 sign-off",
-       "ts": "2026-11-19T07:22:26.566Z",
+       "ts": "2026-12-02T02:04:34.591Z",
        "uid": null
       }
      ]
@@ -115,7 +115,7 @@
       "path": "tasks/def-210-lab-write-up.md",
       "sender": "Course Staff <staff@example.edu>",
       "title": "DEF 210 Lab write-up",
-      "ts": "2026-11-19T07:22:26.593Z"
+      "ts": "2026-12-02T02:04:34.619Z"
      }
     ],
     "course": "def-210",
@@ -139,7 +139,7 @@
       "path": "tasks/jkl-120-essay-draft.md",
       "sender": "Course Staff <staff@example.edu>",
       "title": "JKL 120 Essay draft",
-      "ts": "2026-11-19T07:22:26.644Z"
+      "ts": "2026-12-02T02:04:34.664Z"
      }
     ],
     "course": "jkl-120",
@@ -157,17 +157,17 @@
     "notices": [
      {
       "changed_since": false,
-      "id": "info_c931f4623b",
+      "id": "info_e0f20839fb",
       "kind": "notice",
-      "opened_at": "2026-11-19T07:22:26.748Z",
-      "path": "info/info_c931f4623b.md",
+      "opened_at": "2026-12-02T02:04:34.726Z",
+      "path": "info/info_e0f20839fb.md",
       "title": "JKL 120 meets in Hall B this week",
-      "ts": "2026-11-19T07:22:26.759Z"
+      "ts": "2026-12-02T02:04:34.731Z"
      }
     ]
    }
   ],
-  "since": "2026-11-19T07:22:26.523Z"
+  "since": "2026-12-02T02:04:34.556Z"
  },
  "mail_keep_session": {
   "error": null,
