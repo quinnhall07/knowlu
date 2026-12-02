@@ -501,6 +501,121 @@ pub fn expected_status(vault: &Path, now: Timestamp) -> Result<Vec<StatusRow>, S
     Ok(out)
 }
 
+/// How far back [`source_reads`] looks. A source with no good read inside it has none.
+pub const SOURCE_READ_DAYS: i64 = 14;
+
+/// One source the vault's config names, and when it was last read (v0.4.3 note D4, F-17).
+///
+/// `kind` is `coursework` (`id` is its run step's name, `zybooks` or `vhl`), `calendar` (`id` is
+/// the feed's `name`) or `lms` (`id` is `lms`). `last_read` is the `ts` of the newest run `end`
+/// record in the last [`SOURCE_READ_DAYS`] days that read it, or `None`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SourceRead {
+    pub kind: &'static str,
+    pub id: String,
+    pub last_read: Option<String>,
+}
+
+/// [`source_reads_at`] now.
+pub fn source_reads(vault: &Path) -> Vec<SourceRead> {
+    source_reads_at(vault, Timestamp::now())
+}
+
+/// Every source `config/ingest.yaml` names, with its last read from the run records. Pure: it
+/// reads the config and a bounded slice of `state/runs/`, and writes nothing.
+///
+/// - **zyBooks, VHL** when `coursework.<name>.enabled`: the newest `coursework` run whose step of
+///   that name is ok and either the run ended ok or the step's `items` is above 0. A run that fails
+///   as a whole leaves both steps ok with no items, and that is not a read.
+/// - **Each calendar feed with an address** (`cloud:` markers included): the newest `local` (rank)
+///   run with a `calendar` step none of whose lines starts `{name}: fetch failed` or
+///   `{name}: no ics_url`. Any other line about the feed (a skipped event) came from a feed that
+///   was read.
+/// - **The LMS feed** when the config has an `ics_url` or the window holds an `ingest` run record:
+///   the newest `ingest` run whose `lms` step is ok.
+pub fn source_reads_at(vault: &Path, now: Timestamp) -> Vec<SourceRead> {
+    let config = crate::coursework::load_coursework_config(vault)
+        .map(|(config, _)| config)
+        .unwrap_or_default();
+    let since = now
+        .checked_sub(SignedDuration::from_hours(24 * SOURCE_READ_DAYS))
+        .map(|since| now_ts(Some(since)))
+        .ok();
+    let records = Runs::new(vault).read(since.as_deref());
+    let ends: Vec<&Record> = records
+        .iter()
+        .filter(|r| str_field(r, "phase") == "end")
+        .filter(|r| since.as_deref().is_none_or(|s| str_field(r, "ts").as_str() >= s))
+        .collect();
+    let steps_of = |end: &Record, name: &str| -> Vec<Record> {
+        match end.get("steps") {
+            Some(Value::Array(steps)) => steps
+                .iter()
+                .filter_map(|s| s.as_object())
+                .filter(|s| str_field(s, "name") == name)
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        }
+    };
+    let newest = |runner: &str, read: &dyn Fn(&Record) -> bool| -> Option<String> {
+        ends.iter()
+            .filter(|end| str_field(end, "runner") == runner && read(end))
+            .map(|end| str_field(end, "ts"))
+            .max()
+    };
+
+    let mut out = Vec::new();
+    let block = match crate::yaml::get(&config, "coursework") {
+        Some(serde_yaml_ng::Value::Mapping(map)) => map.clone(),
+        _ => serde_yaml_ng::Mapping::new(),
+    };
+    for name in ["zybooks", "vhl"] {
+        let enabled = match crate::yaml::get(&block, name) {
+            Some(serde_yaml_ng::Value::Mapping(cfg)) => {
+                crate::yaml::get(cfg, "enabled").map(crate::pystr::yaml_truthy).unwrap_or(false)
+            }
+            _ => false,
+        };
+        if !enabled {
+            continue;
+        }
+        let read = |end: &Record| {
+            let run_ok = str_field(end, "result") == "ok";
+            steps_of(end, name).iter().any(|step| {
+                let items = step.get("counts").and_then(|c| c.get("items")).and_then(Value::as_i64).unwrap_or(0);
+                str_field(step, "result") == "ok" && (run_ok || items > 0)
+            })
+        };
+        out.push(SourceRead { kind: "coursework", id: name.to_string(), last_read: newest("coursework", &read) });
+    }
+    for (name, url) in crate::calfeed::calendar_entries(vault) {
+        if url.is_empty() {
+            continue;
+        }
+        let failed = [format!("{name}: fetch failed"), format!("{name}: no ics_url")];
+        let read = |end: &Record| {
+            let steps = steps_of(end, "calendar");
+            !steps.is_empty()
+                && steps.iter().all(|step| {
+                    str_field(step, "message")
+                        .split('\n')
+                        .all(|line| !failed.iter().any(|f| line.starts_with(f.as_str())))
+                })
+        };
+        out.push(SourceRead { kind: "calendar", id: name, last_read: newest("local", &read) });
+    }
+    let has_address = crate::yaml::get(&config, "ics_url")
+        .and_then(crate::yaml::text)
+        .is_some_and(|url| !crate::pystr::strip(&url).is_empty());
+    let has_record = records.iter().any(|r| str_field(r, "runner") == "ingest");
+    if has_address || has_record {
+        let read = |end: &Record| steps_of(end, "lms").iter().any(|step| str_field(step, "result") == "ok");
+        out.push(SourceRead { kind: "lms", id: "lms".to_string(), last_read: newest("ingest", &read) });
+    }
+    out
+}
+
 /// `--counts name=int` — the shape `engine.runs step` accepts on the command line.
 ///
 /// Python calls `parser.error()`, which exits 2. Here the caller decides; the message is the same.
@@ -1092,6 +1207,179 @@ mod tests {
             ),
             "- 2026-08-29 08:01 local ok None"
         );
+    }
+
+    // --- F-17: source_reads (v0.4.3 note D4) --------------------------------------------------
+    //
+    // Every name, address and feed below is made up.
+
+    mod source_reads {
+        use super::*;
+
+        const CONFIG: &str = concat!(
+            "timezone: America/Chicago\n",
+            "ics_url: \"https://lms.example.test/feed.ics\"\n",
+            "coursework:\n",
+            "  zybooks:\n",
+            "    enabled: true\n",
+            "  vhl:\n",
+            "    enabled: true\n",
+            "calendars:\n",
+            "  - name: personal\n",
+            "    ics_url: https://cal.example.test/a.ics\n",
+            "  - name: google\n",
+            "    ics_url: 'cloud:google'\n",
+            "  - name: empty\n",
+            "    ics_url: ''\n",
+        );
+
+        fn vault(tag: &str, config: &str) -> PathBuf {
+            let v = scratch(&format!("reads-{tag}"));
+            std::fs::create_dir_all(v.join("config")).unwrap();
+            pystr::write_text(&v.join("config").join("ingest.yaml"), config).unwrap();
+            v
+        }
+
+        fn day(d: i8, hour: i8) -> Timestamp {
+            civil_date(2026, 8, d).at(hour, 0, 0, 0).to_zoned(TimeZone::UTC).unwrap().timestamp()
+        }
+
+        const NOW_DAY: i8 = 29;
+
+        /// One whole run: start, each step, end. Returns the end record's `ts`.
+        fn run(v: &Path, runner: &str, when: Timestamp, result: &str, steps: &[(&str, &str, i64, &str)]) -> String {
+            let rid = start_run(v, runner, Some(when), Some("desk"), None);
+            for (name, step_result, items, message) in steps {
+                add_step(v, &rid, name, step_result, &[("items", *items)], message, Some(when));
+            }
+            let end = end_run(v, &rid, result, "x", 0, Some(when), None, &[], Some(runner));
+            end["ts"].as_str().unwrap().to_string()
+        }
+
+        fn read_of(rows: &[SourceRead], kind: &str, id: &str) -> Option<String> {
+            rows.iter()
+                .find(|r| r.kind == kind && r.id == id)
+                .unwrap_or_else(|| panic!("no {kind} row {id}: {rows:#?}"))
+                .last_read
+                .clone()
+        }
+
+        #[test]
+        fn the_rows_are_the_sources_the_config_names() {
+            let v = vault("rows", CONFIG);
+            let rows = source_reads_at(&v, day(NOW_DAY, 20));
+            let ids: Vec<(&str, &str)> = rows.iter().map(|r| (r.kind, r.id.as_str())).collect();
+            assert_eq!(
+                ids,
+                vec![
+                    ("coursework", "zybooks"),
+                    ("coursework", "vhl"),
+                    ("calendar", "personal"),
+                    ("calendar", "google"),
+                    ("lms", "lms"),
+                ],
+                "a feed with no address has no row; a cloud: marker does"
+            );
+            assert!(rows.iter().all(|r| r.last_read.is_none()), "no run records, so nothing was read");
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn a_disabled_source_and_an_lms_feed_with_no_address_or_record_have_no_row() {
+            let config = "coursework:\n  zybooks:\n    enabled: false\n  vhl:\n    enabled: true\n";
+            let v = vault("disabled", config);
+            let rows = source_reads_at(&v, day(NOW_DAY, 20));
+            let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+            assert_eq!(ids, vec!["vhl"]);
+            // An account vault keeps the LMS address in the account: an `ingest` record is enough.
+            run(&v, "ingest", day(NOW_DAY, 12), "WARN", &[("lms", "WARN", 0, "ingest: fetch failed: x")]);
+            let rows = source_reads_at(&v, day(NOW_DAY, 20));
+            assert_eq!(read_of(&rows, "lms", "lms"), None, "a WARN lms step is not a read");
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn zybooks_and_vhl_read_at_the_newest_coursework_run_whose_step_counts() {
+            let v = vault("coursework", CONFIG);
+            let ok_empty = run(&v, "coursework", day(26, 12), "ok", &[("zybooks", "ok", 0, ""), ("vhl", "ok", 0, "")]);
+            let warn_items = run(
+                &v,
+                "coursework",
+                day(27, 12),
+                "WARN",
+                &[("zybooks", "ok", 4, ""), ("vhl", "WARN", 0, "vhl: fetch failed (x); nothing changed")],
+            );
+            // A run that fails as a whole leaves both steps ok with no items: not a read.
+            run(&v, "coursework", day(28, 12), "WARN", &[("zybooks", "ok", 0, ""), ("vhl", "ok", 0, "")]);
+            let rows = source_reads_at(&v, day(NOW_DAY, 20));
+            assert_eq!(read_of(&rows, "coursework", "zybooks"), Some(warn_items), "ok step with items in a WARN run");
+            assert_eq!(read_of(&rows, "coursework", "vhl"), Some(ok_empty), "ok step in an ok run, items 0");
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn a_calendar_feed_reads_at_the_newest_rank_run_that_did_not_fail_it() {
+            let v = vault("calendar", CONFIG);
+            let both = run(&v, "local", day(26, 17), "ok", &[("calendar", "ok", 0, "")]);
+            let skipped_event = run(
+                &v,
+                "local",
+                day(27, 17),
+                "WARN",
+                &[("calendar", "WARN", 0, "personal: skipped an event with no start\ngoogle: fetch failed (HTTP 500); using snapshot")],
+            );
+            run(
+                &v,
+                "local",
+                day(28, 17),
+                "WARN",
+                &[("calendar", "WARN", 0, "personal: fetch failed (not an ICS response); using snapshot\ngoogle: no ics_url")],
+            );
+            // Another runner's calendar step is not rank's.
+            run(&v, "coursework", day(28, 18), "ok", &[("calendar", "ok", 0, "")]);
+            let rows = source_reads_at(&v, day(NOW_DAY, 20));
+            assert_eq!(read_of(&rows, "calendar", "personal"), Some(skipped_event), "a skipped event is a read feed");
+            assert_eq!(read_of(&rows, "calendar", "google"), Some(both));
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn the_lms_feed_reads_at_the_newest_ingest_run_whose_lms_step_is_ok() {
+            let v = vault("lms", CONFIG);
+            let good = run(&v, "ingest", day(27, 17), "ok", &[("lms", "ok", 0, "")]);
+            run(&v, "ingest", day(28, 17), "WARN", &[("lms", "WARN", 0, "ingest: fetch failed: x")]);
+            let rows = source_reads_at(&v, day(NOW_DAY, 20));
+            assert_eq!(read_of(&rows, "lms", "lms"), Some(good));
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn a_read_older_than_fourteen_days_is_no_read() {
+            let v = vault("old", CONFIG);
+            run(&v, "ingest", day(14, 17), "ok", &[("lms", "ok", 0, "")]);
+            run(&v, "coursework", day(14, 12), "ok", &[("zybooks", "ok", 3, ""), ("vhl", "ok", 3, "")]);
+            run(&v, "local", day(14, 17), "ok", &[("calendar", "ok", 0, "")]);
+            let rows = source_reads_at(&v, day(NOW_DAY, 20));
+            assert!(rows.iter().all(|r| r.last_read.is_none()), "{rows:#?}");
+            let inside = run(&v, "ingest", day(16, 17), "ok", &[("lms", "ok", 0, "")]);
+            assert_eq!(read_of(&source_reads_at(&v, day(NOW_DAY, 20)), "lms", "lms"), Some(inside));
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn source_reads_never_writes() {
+            let v = vault("nowrite", CONFIG);
+            run(&v, "ingest", day(27, 17), "ok", &[("lms", "ok", 0, "")]);
+            let before = records(&v);
+            let _ = source_reads_at(&v, day(NOW_DAY, 20));
+            assert_eq!(records(&v), before);
+            let empty = scratch("reads-novault");
+            std::fs::create_dir_all(&empty).unwrap();
+            assert_eq!(source_reads_at(&empty, day(NOW_DAY, 20)), Vec::new(), "no config, no rows");
+            assert!(!empty.join("state").exists());
+            let _ = std::fs::remove_dir_all(&v);
+            let _ = std::fs::remove_dir_all(&empty);
+        }
     }
 
     #[test]

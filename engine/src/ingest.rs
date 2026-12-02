@@ -1115,8 +1115,13 @@ fn rejected_before(vault: &Path, target_rel: &str, field: &str, to: &str) -> boo
 
 /// Ports `engine/ingest.py:main` (lines 388–431). Exit codes and printed lines are Python's: `1`
 /// for an unreadable or missing config, `1` for an empty `ics_url`, `1` for a failed fetch, `0`
-/// otherwise. **Python writes no run record and no `runner-log.md` line, and has no `--dry-run`** —
-/// neither does this.
+/// otherwise. **Python writes no run record and no `runner-log.md` line, and has no `--dry-run`.**
+/// This still writes no `runner-log.md` line and has no `--dry-run`, but since v0.4.3 (note D4,
+/// F-17) it writes a run record under its own runner, `ingest`, once a fetch has returned: one
+/// step, `lms`, ok for a parsed feed and WARN for a failed fetch, whose message is the printed
+/// line. Nothing is written when there was nothing to read (an unreadable config, no address and
+/// no account, or an account with no LMS feed). Exit codes and printed lines are unchanged; the
+/// journal keeps the caller's `run_id`.
 ///
 /// Two documented deviations, both from Python raising where Rust returns: an unknown `timezone`
 /// is a `ZoneInfoNotFoundError` traceback in Python and a `1` with a message here, and an empty
@@ -1179,6 +1184,42 @@ fn cloud_ics_failure_with_no_local_url(e: &crate::cloudmodel::CloudError) -> (i3
             vec![format!("ingest: no feed — the service is unavailable ({e}) and no ics_url is configured")],
         ),
     }
+}
+
+/// [`cloud_ics_failure_with_no_local_url`] plus its run record (v0.4.3 note D4): the named
+/// no-feed skip (exit 0) read nothing and writes nothing; every other failure is a WARN `lms` run
+/// whose message is the printed line.
+fn cloud_failure_recorded(vault: &Path, e: &crate::cloudmodel::CloudError) -> (i32, Vec<String>) {
+    let (code, lines) = cloud_ics_failure_with_no_local_url(e);
+    if code != 0 {
+        let run_id = start_ingest_run(vault);
+        end_ingest_run(vault, &run_id, "WARN", &lines[0], &lines[0]);
+    }
+    (code, lines)
+}
+
+/// Opens `ingest`'s own run (v0.4.3 note D4, F-17). Called only once a fetch has returned, so a
+/// vault with nothing to read writes no record. Its own runner name, as `coursework`'s is: nothing
+/// in `config/runners.yaml` names it, so `expected_status` never reads it as missing.
+fn start_ingest_run(vault: &Path) -> String {
+    crate::runs::start_run(vault, "ingest", None, None, crate::runs::git_sha(vault).as_deref())
+}
+
+/// The run's one step, `lms` (it names no school), then its end. `journal_records` is 0 for the
+/// reason `coursework` gives: the journal already holds its own record of every write.
+fn end_ingest_run(vault: &Path, run_id: &str, result: &str, message: &str, summary: &str) {
+    crate::runs::add_step(vault, run_id, "lms", result, &[], message, None);
+    crate::runs::end_run(
+        vault,
+        run_id,
+        result,
+        summary,
+        0,
+        None,
+        crate::runs::git_sha(vault).as_deref(),
+        &[],
+        Some("ingest"),
+    );
 }
 
 /// The testable core: everything `run_with` does, with the output returned instead of printed, in
@@ -1253,7 +1294,7 @@ fn run_lines_on(
         // is authoritative; the answer is in `fetch_ics`'s doc comment.
         (None, Some(client)) => match crate::cloudmodel::fetch_ics(client, first_run) {
             Ok((text, _past)) => Ok(text),
-            Err(e) if url.is_empty() => return cloud_ics_failure_with_no_local_url(&e),
+            Err(e) if url.is_empty() => return cloud_failure_recorded(vault, &e),
             Err(e) => {
                 println!("ingest: /ingest-ics unavailable ({e}); using the vault's ics_url");
                 crate::calfeed::fetch_ics(&url)
@@ -1264,9 +1305,15 @@ fn run_lines_on(
             crate::calfeed::fetch_ics(&url)
         }
     };
+    // D4: the fetch has returned, so this run read (or tried to read) the LMS feed.
+    let run_record = start_ingest_run(vault);
     let feed = match fetched {
         Ok(t) => t,
-        Err(e) => return (1, vec![format!("ingest: fetch failed: {e}")]),
+        Err(e) => {
+            let line = format!("ingest: fetch failed: {e}");
+            end_ingest_run(vault, &run_record, "WARN", &line, &line);
+            return (1, vec![line]);
+        }
     };
     let (events, malformed) = parse_ics(&feed, &tz);
     // `course_map` is a mapping of fragment -> slug, and `match_course` walks it IN ORDER —
@@ -1293,6 +1340,7 @@ fn run_lines_on(
     }
     if malformed > 0 { log.push(format!("skipped {malformed} malformed event(s)")); }
     let summary = format!("ingest: {} events, {} action(s)", events.len(), log.len());
+    end_ingest_run(vault, &run_record, "ok", "", &summary);
     log.push(summary);
     (0, log)
 }
@@ -1973,6 +2021,105 @@ mod tests {
         let (code2, lines2) = run_lines_on(&v, "cli", None, Some(&f), Some(FEED_DAY));
         assert_eq!(code2, 0);
         assert!(!lines2.iter().any(|l| l.starts_with("created ")), "{lines2:?}");
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    // -- F-17 (v0.4.3 note D4): `ingest` writes a run record once its fetch has returned --------
+
+    /// Every record in `state/runs/`, in file order.
+    fn run_records_of(vault: &Path) -> Vec<serde_json::Value> {
+        let Ok(entries) = std::fs::read_dir(vault.join("state").join("runs")) else { return Vec::new() };
+        let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        files.sort();
+        let mut out = Vec::new();
+        for file in files {
+            let text = pystr::read_text(&file).unwrap();
+            for line in text.split('\n').filter(|l| !l.trim().is_empty()) {
+                out.push(serde_json::from_str(line).unwrap());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_parsed_feed_writes_start_an_ok_lms_step_and_end_under_runner_ingest() {
+        let v = ingest_vault("record-ok", ONE_COURSE);
+        let f = feed();
+        let (code, lines) = run_lines_on(&v, "local-runner", Some("local-2026-08-29T17:00:00Z"), Some(&f), Some(FEED_DAY));
+        assert_eq!(code, 0);
+        let recs = run_records_of(&v);
+        let phases: Vec<&str> = recs.iter().map(|r| r["phase"].as_str().unwrap()).collect();
+        assert_eq!(phases, vec!["start", "step", "end"], "{recs:#?}");
+        assert_eq!(recs[0]["runner"], "ingest");
+        let run_id = recs[0]["run_id"].as_str().unwrap();
+        assert!(run_id.starts_with("ingest-"), "its own run, never the caller's: {run_id}");
+        assert_eq!(recs[1]["run_id"], run_id);
+        assert_eq!(recs[1]["name"], "lms");
+        assert_eq!(recs[1]["result"], "ok");
+        assert_eq!(recs[2]["runner"], "ingest");
+        assert_eq!(recs[2]["result"], "ok");
+        assert_eq!(recs[2]["summary"], serde_json::json!(lines.last().unwrap()));
+        assert_eq!(recs[2]["steps"].as_array().unwrap().len(), 1);
+        assert_eq!(recs[2]["steps"][0]["name"], "lms");
+        // The journal keeps the caller's run id; the run record is ingest's own.
+        assert!(records_of(&v).iter().all(|r| r["run_id"] == "local-2026-08-29T17:00:00Z"));
+        assert!(!v.join("state").join("runner-log.md").exists(), "no runner-log line");
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn a_failed_fetch_writes_a_warn_lms_step_and_end_and_still_exits_1() {
+        let v = ingest_vault("record-fail", ONE_COURSE);
+        let f = |_: &str| -> Result<String, String> { Err("connection reset".to_string()) };
+        let (code, lines) = run_lines_on(&v, "cli", None, Some(&f), Some(FEED_DAY));
+        assert_eq!(code, 1);
+        assert_eq!(lines, vec!["ingest: fetch failed: connection reset".to_string()]);
+        let recs = run_records_of(&v);
+        let phases: Vec<&str> = recs.iter().map(|r| r["phase"].as_str().unwrap()).collect();
+        assert_eq!(phases, vec!["start", "step", "end"], "{recs:#?}");
+        assert_eq!(recs[1]["name"], "lms");
+        assert_eq!(recs[1]["result"], "WARN");
+        assert_eq!(recs[1]["message"], "ingest: fetch failed: connection reset");
+        assert_eq!(recs[2]["runner"], "ingest");
+        assert_eq!(recs[2]["result"], "WARN");
+        assert_eq!(recs[2]["summary"], "ingest: fetch failed: connection reset");
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn nothing_to_read_writes_no_run_record() {
+        for (tag, config) in [
+            ("record-badyaml", "ics_url: [unclosed\n"),
+            ("record-nofile", ""),
+            ("record-nourl", "timezone: America/Chicago\nics_url: \"   \"\n"),
+        ] {
+            let v = ingest_vault(tag, config);
+            let (code, _) = run_lines(&v, "cli", None, None);
+            assert_eq!(code, 1, "{tag}");
+            assert!(run_records_of(&v).is_empty(), "{tag}");
+            let _ = std::fs::remove_dir_all(&v);
+        }
+    }
+
+    #[test]
+    fn the_no_lms_feed_answer_writes_nothing_and_any_other_cloud_failure_a_warn_run() {
+        let no_feed = crate::cloudmodel::CloudError::Status { code: 404, detail: NO_LMS_ICS_SOURCE_DETAIL.to_string() };
+        let v = ingest_vault("record-404", ONE_COURSE);
+        let (code, lines) = cloud_failure_recorded(&v, &no_feed);
+        assert_eq!((code, lines), cloud_ics_failure_with_no_local_url(&no_feed));
+        assert!(run_records_of(&v).is_empty());
+        let _ = std::fs::remove_dir_all(&v);
+
+        let down = crate::cloudmodel::CloudError::Status { code: 503, detail: String::new() };
+        let v = ingest_vault("record-503", ONE_COURSE);
+        let (code, lines) = cloud_failure_recorded(&v, &down);
+        assert_eq!((code, lines.clone()), cloud_ics_failure_with_no_local_url(&down));
+        let recs = run_records_of(&v);
+        let phases: Vec<&str> = recs.iter().map(|r| r["phase"].as_str().unwrap()).collect();
+        assert_eq!(phases, vec!["start", "step", "end"]);
+        assert_eq!(recs[1]["result"], "WARN");
+        assert_eq!(recs[1]["message"], serde_json::json!(lines[0]));
+        assert_eq!(recs[2]["result"], "WARN");
         let _ = std::fs::remove_dir_all(&v);
     }
 
