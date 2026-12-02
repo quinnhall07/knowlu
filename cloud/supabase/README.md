@@ -208,7 +208,7 @@ Order, per project:
 ## Testing
 
 ```powershell
-# the four steps of the `cloud` job in .github/workflows/ci.yml, from the repository root
+# the four steps of the `cloud` job in .github/workflows/ci.yml, from the repository root (pwsh 7 or bash: Windows PowerShell 5.1 has no `&&`)
 deno check --config cloud/supabase/deno.json cloud/supabase/functions/**/*.ts cloud/eval/*.ts cloud/eval/redteam/*.ts
 deno lint --config cloud/supabase/deno.json cloud/supabase/ cloud/eval/
 deno test --allow-read --allow-write=cloud/eval --allow-net=127.0.0.1 --allow-env=ANTHROPIC_WEBHOOK_SIGNING_KEY,ANTHROPIC_AUTH_TOKEN,ANTHROPIC_LOG,ANTHROPIC_CUSTOM_HEADERS --config cloud/supabase/deno.json cloud/supabase/ cloud/eval/

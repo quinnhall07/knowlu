@@ -20,7 +20,7 @@ older under `docs/` is history or design authority from the previous repository 
 
 ## 1. State, in facts
 
-▶ **2026-12-02: v0.4.2 is being built and is not tagged** (the newest tag is `v0.4.1`). Facts are from `git log origin/main` and `gh pr view` (repo `quinnhall07/knowlu`); dates are UTC; each PR's body names its review reports; no PR edits a file CLAUDE.md's contract list names (`git diff --name-only d550ea45 origin/main`).
+▶ **2026-12-02: v0.4.2 is being built and is not tagged** (the newest tag is `v0.4.1`). Facts are from `git log origin/main` and `gh pr view` (repo `quinnhall07/knowlu`); dates are UTC; the ids are the roadmap's (`docs/plans/2026-11-21-v04x-to-v050-roadmap.md`, its v0.4.2 row and table); each PR's body names its review reports; no PR edits a file CLAUDE.md's contract list names (`git diff --name-only d550ea45 origin/main`).
 - **Merged to `main` on 2026-12-01:** #95 the incident plan, `docs/reference/incident-plan.md` (C14); #96 the cloud's sign-in check answers 503 when the auth
   service fails, not "signed out" (H-11); #97 billing and last-resort logs carry no request path, id or error message (finding 9 of the S1 report); #99 the Done
   tab lists closed tasks only, with their real title and class, and a class page lists its done tasks (S-02, H-13, F-19); #100 five console fixes (S-01, S-03, S-04,
@@ -31,6 +31,8 @@ older under `docs/` is history or design authority from the previous repository 
   shown time in 12-hour form, and the `t20` fixture check passes again (BR-04's remainder).
 - **Open PRs:** #98 (every agent names its model and effort, and CLAUDE.md's model section: a rule change, waits for Quinn) and #105 (the terms re-acceptance C1 spec:
   its second review failed on one finding, N1; the fix was applied as worded and has not been reviewed, and Quinn's question 6 comes first).
+- **Left before the tag:** the privacy bump B2 (the roadmap's P-1, X-1, H-08, C17, C18, C21, C3, C4, M-02's wording and SA-05; spec #103, plan waits for Quinn) and terms
+  re-acceptance C1 (#105), which ride one release (roadmap 5.8), plus the three "First in v0.4.2" items (the guard #102, the rejoin #106, the site environment #104; follow-up (g) below), whose code is not started and waits for Quinn's answers.
 - **Staging holds every cloud change** (#96, #97, #107): all 27 functions deployed from `main` at `3c7d6131` on 2026-12-01, and six again (`telemetry`, `issues`,
   `billing-checkout`, `events`, `judge-rules`, `gmail-read`) at `fd42a96d` on 2026-12-02; the smokes are comments on #96, #97 and #107. **Production holds none of
   them:** each PR says production waits for Quinn's word, and the last production deploy recorded here is the four functions of 2026-11-30 (below). **The site's
@@ -41,7 +43,7 @@ older under `docs/` is history or design authority from the previous repository 
 - **Follow-ups found, not started:** (a) `app/src/account.rs` (about line 2303) reads any 503 from `google-connect` as "Google sign-in is not available right now"; it should match the exact
   not-configured body (#96's follow-up). The file is on the contract list; recommended to ride B2's `account.rs` task. (b) The tray's Open vault folder still starts `explorer.exe`
   unchecked: `app/tests/account.rs` (about line 2214, on the contract list) pins exactly one `"explorer.exe"` literal in `tray.rs`. (c) Three places cut a UTC stamp to
-  its UTC day before formatting (`pages/settings.js`'s period end, `carried/deck.js`, `carried/mail.js`), in flight on `fix/v042-utc-day-slices` (no PR yet).
+  its UTC day before formatting (`pages/settings.js`'s period end, `carried/deck.js`, `carried/mail.js`), being fixed in a local worktree (`fix/v042-utc-day-slices`, not pushed, no PR; two local commits, at `ed7842a7` on 2026-12-02, cover only the settings period end).
   (d) `app/tests/commands.rs::a_write_waits_for_the_vault_lock_a_sync_would_be_holding` failed on timing under load twice on 2026-12-01 (waits of 123.7 and 136.6 ms against its
   150 ms floor, in the open-folder re-review) and passed alone; a flake to loosen if it recurs. (e) `ci.yml` runs no `scripts/ui-fixture` check, which is how `t20` went red unseen.
   (f) Every `--vault` launch writes the autostart entry for that profile (found in #101's live check). (g) The plans for the guard (#102), B2 (#103), the site environment
