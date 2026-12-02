@@ -1,4 +1,11 @@
-# Amendment draft: the money-back guarantee covers an account's first yearly charge only (r2, 2026-12-02, UNSIGNED)
+# Amendment draft: the money-back guarantee covers an account's first yearly charge only (r2, 2026-12-02, signed 2026-12-02)
+
+**Status, 2026-12-02.** Signed by Quinn ("I sign the money-back amendment as worded"), with the full wording in front of them. The same day
+Quinn ruled that work on the terms, the privacy page and wording stops until one pass before the pilot: "going forward, can we
+just forget about terms of service, privacy policy, and specific wording? ... Then, before the pilot, we can work out what
+needs to be updated." So this amendment's entry into the cloud design and every consequence in §7 (the terms page, the
+catalog line, the homepage line, VISION, the README check, the four notes) wait for that pass. Until then the published
+terms stand as they read.
 
 **Status.** This is a draft for Quinn's signature. Round 1's review (`docs/reports/2026-12-02-money-back-draft-review.md`,
 FAIL) and its fact-check are applied in r1; "What round 1 changed" lists each. Round 2's re-review
@@ -405,15 +412,15 @@ fidelity ledger. Only if this change misses B2's version (§5 item 3) does it ge
 - the confirmation still takes its words from the catalog (`handler_test.ts:1115-1135`);
 - the app's plan scripts hold no price literal, so the offer stays the server's (`ui_wizard.rs:616-629`).
 
-## 8. The signature block (UNSIGNED)
+## 8. The signature block (signed 2026-12-02)
 
-> ## Amendment 2026-12-02 — the money-back guarantee: the first yearly charge an account ever makes, renewals not refundable (Quinn's ruling of 2026-12-02) — **UNSIGNED**
+> ## Amendment 2026-12-02 — the money-back guarantee: the first yearly charge an account ever makes, renewals not refundable (Quinn's ruling of 2026-12-02) — **SIGNED by Quinn, 2026-12-02**
 >
 > Authority: Quinn's ruling of 2026-12-02, quoted in §1 of the draft
 > (`docs/specs/2026-12-02-amendment-draft-money-back-first-charge.md`), and Quinn's answers of 2026-12-02 to the
 > draft's questions, recorded under each there. Reviewed twice (`docs/reports/2026-12-02-money-back-draft-review.md`,
 > `docs/reports/2026-12-02-money-back-draft-rereview.md`).
-> Signed by Quinn on ____ ("____").
+> Signed by Quinn on 2026-12-02 ("I sign the money-back amendment as worded").
 >
 > **What it replaces.**
 > - P12's "a yearly charge, the first or any renewal", its "; this covers a forgotten renewal" and its "After a money-back
