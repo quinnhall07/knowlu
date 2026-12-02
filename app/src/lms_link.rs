@@ -456,10 +456,13 @@ fn capture_steps(unitid: &str) -> Option<Vec<String>> {
 
 /// One course the student is enrolled in, as the LMS names it and as the vault will.
 ///
-/// **The four fields `scaffold::CourseSeed` carries, by the same names.** The panel hands what
+/// **The fields `scaffold::CourseSeed` carries, by the same names.** The panel hands what
 /// `capture_courses` returned straight back as the wizard plan's `courses:`, so these two structs are
-/// one shape; `a_captured_course_is_exactly_what_the_wizard_plan_takes_back` pins the round trip, and
-/// that nothing else rides along on it.
+/// one shape. An undated course carries the four fields `code`, `name`, `slug` and `label`;
+/// `a_captured_course_is_exactly_what_the_wizard_plan_takes_back` pins that round trip. A dated one
+/// also carries `ends`, which `CourseSeed` takes from v0.4.6 C11 on;
+/// `a_dated_course_serialises_its_end_and_an_undated_one_does_not` pins that it still reads back as
+/// a `CourseSeed`, so `CourseSeed` must never refuse unknown fields before then.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Course {
     /// The LMS's own key — Blackboard's `courseId`, Canvas's `course_code`.

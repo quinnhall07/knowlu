@@ -522,9 +522,10 @@ fn the_course_list_is_read_from_the_endpoint_the_spike_recorded_and_never_by_nav
 
 /// **What `capture_courses` hands the page is what the wizard plan takes back.** The panel sends the
 /// captured list straight into `create_vault`'s plan as `courses:`, so `Course` and
-/// `scaffold::CourseSeed` are one shape in two crates' worth of code — four fields, the same names,
-/// and nothing else riding along. Four fields since R-C1c-plan-2, and still nothing else riding
-/// along — a fifth would go out to a page and come back into a vault.
+/// `scaffold::CourseSeed` are one shape in two crates' worth of code, by the same names. An undated
+/// course carries four fields (since R-C1c-plan-2) and nothing else. A dated one also carries `ends`
+/// (v0.4.6 C12), which `CourseSeed` takes from C11 on; `a_dated_course_serialises_its_end_and_an_undated_one_does_not`
+/// pins that a dated course still reads back as the wizard plan's course.
 #[test]
 fn a_captured_course_is_exactly_what_the_wizard_plan_takes_back() {
     use knowlu::lms_link::courses_from_json;
@@ -873,6 +874,7 @@ fn a_dated_course_serialises_its_end_and_an_undated_one_does_not() {
     keys.sort_unstable();
     assert_eq!(keys, ["code", "ends", "label", "name", "slug"], "{v}");
     assert_eq!(v["ends"], "2027-05-07T04:00:00.000Z");
+    let _: knowlu::scaffold::CourseSeed = serde_json::from_value(v.clone()).expect("a dated course is still a wizard plan course");
 }
 
 /// The capture reads each fetched term's end from the same body it reads the term's state from, and
