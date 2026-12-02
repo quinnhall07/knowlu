@@ -136,8 +136,9 @@ safer; each agent's `description:` says when. Rationale: `docs/notes/2026-12-01-
 | `explorer` / `mechanical` | Sonnet, medium | read-only search, before editing / specified edits |
 
 **The contract list** — no agent but `contract-engineer` edits it:
-`engine/src/{write,journal,yamlemit,yaml,pystr,ledger,ids,provenance,approvals,sync,entitle,wincred,reconcile}.rs`,
-`app/src/{credentials,account,updates}.rs`, the oracle/sync/entitlement tests, `engine/tests/fixtures/**`.
+`engine/src/{write,journal,yamlemit,yaml,pystr,ledger,ids,provenance,approvals,sync,entitle,wincred,reconcile,links}.rs`,
+`app/src/{credentials,account,updates}.rs`, the oracle/sync/entitlement tests, `engine/tests/task_links.rs`,
+`engine/tests/fixtures/**`.
 
 **No agent fits? Ask in order:** could a silent error corrupt vault bytes, leak a credential or
 student data, move money or break a release (Opus; `xhigh` on the contract list, `high` elsewhere)?

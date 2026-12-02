@@ -3,9 +3,9 @@ name: contract-engineer
 description: >-
   Byte-exact and safety-critical Rust: the write path and journal ordering (write.rs, journal.rs),
   yamlemit.rs, yaml.rs, pystr.rs, ledger.rs, ids.rs, provenance.rs, approvals.rs, sync.rs (pull, push,
-  applying another desktop's writes), entitle.rs, wincred.rs, reconcile.rs; app-side credentials.rs,
-  account.rs (session JWT) and updates.rs (updater and signing); and the oracle, sync, entitlement and
-  frozen-fixture tests. Use whenever a silent bug could corrupt a student's vault, leak a credential,
+  applying another desktop's writes), entitle.rs, wincred.rs, reconcile.rs, links.rs; app-side credentials.rs,
+  account.rs (session JWT) and updates.rs (updater and signing); and the oracle, sync, entitlement,
+  task_links and frozen-fixture tests. Use whenever a silent bug could corrupt a student's vault, leak a credential,
   break the updater, or change bytes existing vaults depend on. Do not use for UI, docs, cloud
   functions, or routine features that avoid these files.
 model: claude-opus-5-5

@@ -2,8 +2,9 @@
 name: contract-reviewer
 description: >-
   Adversarial review of any diff or merge resolution that touches the contract list: write,
-  journal, yamlemit, yaml, pystr, ledger, ids, provenance, approvals, sync, entitle, wincred and
-  reconcile; credentials, account and updates; the oracle, sync and entitlement tests; the fixtures.
+  journal, yamlemit, yaml, pystr, ledger, ids, provenance, approvals, sync, entitle, wincred,
+  reconcile and links; credentials, account and updates; the oracle, sync, entitlement and task_links
+  tests; the fixtures.
   Use instead of reviewer whenever `git diff --stat` shows one of them. Never edits, never runs
   cargo, never commits.
 model: claude-opus-5-5
