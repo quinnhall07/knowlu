@@ -2366,9 +2366,15 @@ pub const COURSE_SLOTS: usize = 16;
 
 /// One course note, read for the page (v0.4.0 note §7): the sidebar, the domain row, the Classes
 /// list and every class colour read it. Each field is always serialised (`null` or `[]` when there
-/// is nothing); only `State::courses` itself is left out when empty.
+/// is nothing), except `id`, skipped when absent, so a note with none keeps today's key set; only
+/// `State::courses` itself is left out when empty.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CourseEntry {
+    /// The note's `id:` when it is an opaque id (`ids::is_id`, as `write` reads a note's id): what
+    /// the page calls `set_fields` with to end a class or make it current (v0.4.3 D9). A slug is
+    /// never an object id. A note made by hand has none until the next `rank` gives it one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// `slug:`, else the file stem: the key a task's `course:` names (read as `grades` reads it).
     pub slug: String,
     /// `title:`, else the slug: the code ("ABC 101") the wizard titles a course note with.
@@ -2416,6 +2422,7 @@ pub fn courses(vault: &Path, l: &Loaded, today: Date) -> Vec<CourseEntry> {
         .map(|(_, meta, slug)| {
             let title = field(&meta, "title").unwrap_or_else(|| slug.clone());
             CourseEntry {
+                id: meta_text(Some(&meta), "id").filter(|s| crate::ids::is_id(s)),
                 name: field(&meta, "name"),
                 status: field(&meta, "status").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
                 slot: String::new(),
@@ -6546,5 +6553,113 @@ mod courses_tests {
         assert_eq!(slot_of(&a, "def-202"), "c1");
         let _ = std::fs::remove_dir_all(&a);
         let _ = std::fs::remove_dir_all(&b);
+    }
+
+    // --- T15 (v0.4.3 D9, "End this class"): the class's id on the page, and what ending reads as -
+
+    /// A class note with an opaque `id:` (`course_` and ten hex digits, as `write::create` mints
+    /// one for the wizard's note), `status: active`, and its `create` record at `ts`.
+    fn class_with_id(v: &Path, stem: &str, hex: &str, ts: &str) {
+        let id = format!("course_{hex}");
+        put_course(v, stem, &format!("title: \"{}\"\nslug: {stem}\nstatus: active\nid: {id}\n", stem.to_uppercase()));
+        plant_create(v, &format!("courses/{stem}.md"), Some(&id), ts, "d");
+    }
+
+    /// The class's `id` as the page reads it: its entry in the payload.
+    fn id_of(v: &Path, slug: &str) -> String {
+        let got = entries(v);
+        let e = entry(&got, slug);
+        e.get("id").and_then(Value::as_str).unwrap_or_else(|| panic!("{slug}: the entry carries no id: {e}")).to_string()
+    }
+
+    /// What `set_fields` does with `{"status": word}` on `target`: one literal through
+    /// `write::write_literals`, with `console_ctx`'s context (the vault's own human token via
+    /// `dashboard`).
+    fn set_status(v: &Path, target: &str, word: &str) -> crate::write::WriteResult {
+        let ctx = crate::write::WriteContext::new(crate::journal::read_human_actor(v).unwrap(), "dashboard");
+        let literals = [("status".to_string(), word.to_string())];
+        let mut journal = crate::journal::Journal::new(v);
+        crate::write::write_literals(v, target, &literals, &ctx, &mut journal, &crate::write::WriteOpts::default()).unwrap()
+    }
+
+    /// Test 6: an entry carries the note's `id:` when it is an opaque id (`ids::is_id`), so the page
+    /// can call `set_fields` on it. A note whose `id:` is not one (`id: physics`), or that has none,
+    /// carries no `id` key at all, never a `null`, and keeps today's key set.
+    #[test]
+    fn a_class_entry_carries_its_opaque_id_and_no_other() {
+        let v = course_vault("t15-id");
+        put_course(&v, "abc-101", "id: course_0123456789\ntitle: \"ABC 101\"\nstatus: active\n");
+        put_course(&v, "def-202", "id: physics\ntitle: \"DEF 202\"\n");
+        put_course(&v, "ghi-303", "title: \"GHI 303\"\n");
+        let got = entries(&v);
+        assert_eq!(entry(&got, "abc-101")["id"], "course_0123456789");
+        let today = ["codes", "name", "slot", "slug", "standing", "status", "title"];
+        for (slug, with_id) in [("abc-101", true), ("def-202", false), ("ghi-303", false)] {
+            let e = entry(&got, slug);
+            let mut keys: Vec<&str> = e.as_object().unwrap().keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            let mut want = today.to_vec();
+            if with_id {
+                want.push("id");
+                want.sort_unstable();
+            }
+            assert_eq!(keys, want, "{slug}: {e}");
+        }
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    /// Test 5: an ended class reads as not current whether its status is quoted, as an amendment
+    /// card writes it (`status: "archived"`), or bare, as the console writes it: the entry says
+    /// `archived`, and the slot rule treats it as ended (it frees its slot for the seventeenth).
+    #[test]
+    fn an_archived_class_reads_as_not_current_quoted_or_bare() {
+        for (form, written) in [("bare", "archived"), ("quoted", "\"archived\"")] {
+            let v = course_vault(&format!("t15-archived-{form}"));
+            seventeen(&v);
+            assert_eq!(slot_of(&v, "abc-117"), "c1", "{form}: setup, no free slot");
+            class(&v, "abc-105", written, None);
+            let got = entries(&v);
+            assert_eq!(entry(&got, "abc-105")["status"], "archived", "{form}");
+            assert_eq!(entry(&got, "abc-117")["slot"], "c5", "{form}: the ended class freed its slot");
+            assert_eq!(entry(&got, "abc-105")["slot"], "c5", "{form}: and keeps its own");
+            let _ = std::fs::remove_dir_all(&v);
+        }
+    }
+
+    /// Test 3: a class note with no `status:` line reads as current; ending it (by the id its entry
+    /// carries) adds `status: archived`, and Undo leaves `status: active`, which reads as current too.
+    #[test]
+    fn a_class_with_no_status_line_and_the_one_undo_leaves_both_read_as_current() {
+        let v = course_vault("t15-nostatus");
+        put_course(&v, "abc-101", "id: course_0000000101\ntitle: \"ABC 101\"\n");
+        assert_eq!(entry(&entries(&v), "abc-101")["status"], Value::Null, "no status line: current");
+        let id = id_of(&v, "abc-101");
+        assert_eq!(set_status(&v, &id, "archived").written.len(), 1);
+        assert_eq!(entry(&entries(&v), "abc-101")["status"], "archived");
+        assert_eq!(set_status(&v, &id, "active").written.len(), 1);
+        assert_eq!(entry(&entries(&v), "abc-101")["status"], "active", "Undo: current again");
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    /// Test 9: ending a class through the console's write (by the id its entry carries), and making
+    /// it current again, moves no colour, and the order file `rank` rewrites keeps its bytes.
+    #[test]
+    fn ending_a_class_through_the_write_moves_no_colour_and_no_order_byte() {
+        let v = course_vault("t15-colours");
+        class_with_id(&v, "ghi-303", "0000000303", "2026-08-20T12:00:01.000Z");
+        class_with_id(&v, "abc-101", "0000000101", "2026-08-20T12:00:02.000Z");
+        class_with_id(&v, "def-202", "0000000202", "2026-08-21T12:00:00.000Z");
+        assert!(order(&v));
+        let (file, before) = (order_file(&v), slots(&v));
+        assert!(file.is_some());
+        let id = id_of(&v, "ghi-303");
+        for word in ["archived", "active"] {
+            assert_eq!(set_status(&v, &id, word).written.len(), 1, "{word}");
+            assert_eq!(entry(&entries(&v), "ghi-303")["status"], word);
+            assert!(order(&v));
+            assert_eq!(order_file(&v), file, "{word}: the order file's bytes");
+            assert_eq!(slots(&v), before, "{word}: every slot");
+        }
+        let _ = std::fs::remove_dir_all(&v);
     }
 }
