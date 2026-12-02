@@ -27,6 +27,9 @@
                                  it closes after ms (6 s, or 8 s for an error, when ms is not a number) and answers its
                                  element, so a page that keeps one toast at a time can remove the last one
    KnowluKit.refusal(env)        the sentence for a refused envelope
+   KnowluKit.recordText(r)       a journal record's sentence (surface's describe(): text, old, new), with an old or new
+                                 value that is a stamp said by the date rule (BR-04); What changed and the Details history
+                                 both say a record through it. The answer is text: escape it with h().
    KnowluKit.watchSeen()         after a paint: object_seen once per [data-id] that stays 60% visible for 2 s
    KnowluKit.startLook()         the end-of-look stamp: mark_seen on blur and when the page is hidden (R37), never at boot
    Tooltips: any element with data-tip shows it on hover and focus after about 450 ms (60 ms once one has shown), and
@@ -56,6 +59,15 @@
   function refusal(env) {
     if (env && typeof env.error === "string" && env.error) { return env.error; }
     return UNREACHABLE;
+  }
+
+  /* the engine's sentence quotes each value as JSON writes it, so that quoted stamp is what is replaced */
+  function recordText(r) {
+    var text = String(r.text || "");
+    [r.old, r.new].forEach(function (v) {
+      if (typeof v === "string" && KnowluFmt.parse(v)) { text = text.split(JSON.stringify(v)).join(KnowluFmt.due(v)); }
+    });
+    return text;
   }
 
   /* ---- toasts ---- */
@@ -224,6 +236,7 @@
     doneMarkHtml: doneMarkHtml,
     toast: toast,
     refusal: refusal,
+    recordText: recordText,
     watchSeen: watchSeen,
     startLook: startLook
   };

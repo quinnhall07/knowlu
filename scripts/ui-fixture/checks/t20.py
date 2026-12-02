@@ -24,7 +24,7 @@ Checks, for every size (820x600, 1280x800) x theme x text size: no horizontal sc
     for the offer again; a policy link sends open_policy; Escape dismisses it and it stays down across a route change.
   upgrade-settings (Settings, no account): the sheet waits while Settings is the route; leaving Settings raises it.
   reconsent (Home, signed in, privacy owed): the panel is in #layer with line 1 from the reply's current, in a polite
-    live region (review M4), the shipped sentence after the policy link (M3), Accept, Settings and the policy link, and no
+    live region (review M4), then exactly reconsent.js's change lines for that version, the shipped sentence after the policy link (M3), Accept, Settings and the policy link, and no
     dismiss; the page stays usable (not inert, Home's rows behind it, the sidebar routes with it up); at the two full
     sizes: Escape leaves it up; Settings routes to Data and privacy with the panel down, Delete my data free and Sync
     now locked with the owed tip; Home brings it back; Accept sends accept_privacy and takes it down, and Sync now is
@@ -39,6 +39,7 @@ Shots go to target/ui-shots/t20-*.png (never committed); t20-reportsheet-* is th
 import argparse
 import json
 import pathlib
+import re
 import sys
 
 sys.dont_write_bytecode = True
@@ -49,6 +50,7 @@ from t16 import FULL, calls, dump, go, run, shown, text_of  # noqa: E402,F401
 from t21 import FAIL_SAYS, OFFER, OFFER_FAILS, lines_of, stage  # noqa: E402
 
 OUT = t16.OUT
+RECONSENT_JS = t16.REPO / "app" / "static" / "js" / "carried" / "reconsent.js"
 NOT_ENTITLED = {"ok": True, "error": None, "status": None, "plan": None, "current_period_end": None}
 SIGNED_IN = {"ok": True, "error": None, "account_id": "acct_f1x7ure01", "email": "student@example.edu"}
 PREVIEW = ("Knowlu 0.4.0 on Windows\nview: today\nlast slot: ok\nwarnings: 0\nmail: [email]\n\nWhat went wrong:\n")
@@ -67,6 +69,14 @@ SETTINGS_READS = {"get_settings": t16.SETTINGS, "settings_context": t16.CONTEXT,
 
 def load(name):
     return json.loads((OUT / name).read_text(encoding="utf-8"))
+
+
+def shipped_changes(version):
+    """reconsent.js's PRIVACY_CHANGES lines for one version, read from its source; [] when it holds none."""
+    src = RECONSENT_JS.read_text(encoding="utf-8")
+    table = src.split("var PRIVACY_CHANGES = {", 1)[1].split("};", 1)[0]
+    m = re.search(r'"%s": \[(.*?)\n\s*\]' % re.escape(version), table, re.S)
+    return json.loads("[" + m.group(1) + "]") if m else []
 
 
 def make():
@@ -200,14 +210,17 @@ def check_reconsent(page, full, need):
     page.wait_for_timeout(100)  # line 1 is written into its live region a frame after the panel is drawn
     need(layer_up(page), "the re-consent panel is in #layer")
     lines = page.evaluate("() => Array.from(document.querySelectorAll('#rc-changes p')).map(p => p.textContent)")
-    need(lines and lines[0] == "Knowlu's privacy policy changed on 2026-10-20.", "line 1 from the reply's current: %s" % lines[:1])
-    need(len(lines) == 4 and "Gmail" in lines[1], "the three change lines")
+    current = load("t20-reconsent-answers.json")["privacy_status"]["current"]
+    changes = shipped_changes(current)
+    need(lines and lines[0] == "Knowlu's privacy policy changed on %s." % current, "line 1 from the reply's current: %s" % lines[:1])
+    need(changes and lines[1:] == changes, "the change lines are reconsent.js's for %s: %d shown, %d shipped" % (current, len(lines) - 1, len(changes)))
     live = page.evaluate("() => Array.from(document.querySelectorAll('#layer [aria-live=\"polite\"]')).map(e => e.textContent)")
     need(any(lines[0] in t for t in live), "line 1 is announced politely: %s" % live)
     need("Read the privacy policy. Today's page is underneath and still works." in (text_of(page, "#layer .rc-read") or ""), "the shipped sentence: %r" % text_of(page, "#layer .rc-read"))
     need(shown(page, "#rc-settings") and shown(page, '#layer [data-policy="privacy"]'), "Settings and the policy link")
-    low = (text_of(page, "#layer") or "").lower()
-    need(not any(w in low for w in ["not now", "close", "later", "dismiss", "skip"]), "no way to dismiss it")
+    # The controls only: the change text itself may say "later" (you can turn a kept sign-in off "later in Settings").
+    controls = page.evaluate("() => Array.from(document.querySelectorAll('#layer button, #layer a, #layer [role=\"button\"]')).map(b => b.textContent.trim().toLowerCase())")
+    need(not any(w in c for c in controls for w in ["not now", "close", "later", "dismiss", "skip"]), "no way to dismiss it: %s" % controls)
     need(page.evaluate("() => !document.getElementById('center').hasAttribute('inert') && document.getElementById('sheet').hidden"), "Home is not inert")
     need(page.evaluate("() => document.querySelectorAll('#center [data-id]').length") >= 1, "Home shows its rows behind the panel")
     # The page stays usable: a route change through the sidebar with the panel up, and the panel covers a corner, never

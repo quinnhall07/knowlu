@@ -39,14 +39,13 @@
 
   /* a local time from a stamp (the engine and the app write UTC, or an offset); "" when it does not parse */
   function localHM(iso) {
-    var d = new Date(iso);
-    if (!iso || isNaN(d.getTime())) { return ""; }
-    return KnowluFmt.clock(d);
+    var p = KnowluFmt.parse(iso);
+    return p ? KnowluFmt.clock(p.d) : "";
   }
-  /* "Today, 7:01 AM" from a read-model stamp; the stamp itself when the formatter cannot read it */
+  /* "Today, 7:01 AM" from a read-model stamp; "" when the formatter cannot read it (BR-04: never the raw stamp) */
   function stamp(x) {
     var p = KnowluFmt.parse(x);
-    if (!p) { return String(x || ""); }
+    if (!p) { return ""; }
     return KnowluFmt.day(x) + (p.time ? ", " + KnowluFmt.clock(p.d) : "");
   }
 
@@ -172,7 +171,8 @@
   /* ---- what needs a look ---- */
   function issueHtml(r) {
     var meta = [];
-    if (r.opened_at) { meta.push("Flagged " + stamp(r.opened_at)); }
+    var flagged = stamp(r.opened_at);
+    if (flagged) { meta.push("Flagged " + flagged); }
     if (r.categories && r.categories.length) { meta.push(r.categories.join(", ")); }
     return '<li class="st-row sx-issue" data-id="' + h(r.id) + '" data-kind="issue"><div class="st-l"><p class="st-n">' + h(r.title) + "</p>" +
       '<p class="st-hint">' + h(meta.join(" · ")) + "</p></div>" +
@@ -241,12 +241,14 @@
   /* every expected slot, then every recent run with its whole summary, else the engine's empty text */
   function expectedHtml(e) {
     var tone = e.status === "seen" ? "calm" : "amber";
-    return '<li class="st-row sx-run"><div class="st-l"><p class="st-n">' + h(cap(e.runner)) + '</p><p class="st-hint">' + h("Due " + stamp(e.due)) + "</p></div>" +
+    var due = stamp(e.due);
+    return '<li class="st-row sx-run"><div class="st-l"><p class="st-n">' + h(cap(e.runner)) + '</p><p class="st-hint">' + h(due ? "Due " + due : "") + "</p></div>" +
       '<div class="st-c">' + bitHtml(tone, cap(e.status)) + "</div></li>";
   }
   function recentHtml(r) {
     var tone = r.result === "ok" || r.result === "running" ? "calm" : "amber";
-    return '<li class="st-row sx-run"><div class="st-l"><p class="st-n">' + h(cap(r.runner) + ", " + stamp(r.ended || r.started || "")) + "</p>" +
+    var when = stamp(r.ended || r.started || "");
+    return '<li class="st-row sx-run"><div class="st-l"><p class="st-n">' + h(cap(r.runner) + (when ? ", " + when : "")) + "</p>" +
       '<pre class="sx-sum">' + h(r.summary) + "</pre></div>" +
       '<div class="st-c">' + bitHtml(tone, cap(String(r.result || "").toLowerCase())) + "</div></li>";
   }

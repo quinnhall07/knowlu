@@ -71,16 +71,30 @@ TOPLINE = {
 }
 
 FIRST_RUN = {"running": True, "current": "coursework", "steps": [["sync", 0]]}
-PRIVACY_OWED = {"ok": True, "error": None, "current": "2026-10-20", "recorded": "2026-09-09", "needs_accept": True}
+# privacy_status as account.rs answers it while an update is owed: `current` is always the build's PRIVACY_VERSION, the
+# one key reconsent.js's PRIVACY_CHANGES holds, so it is read from account.rs (read only), never typed here.
+ACCOUNT_RS = REPO / "app" / "src" / "account.rs"
 GRADES_SIGNED_OUT = {"ok": True, "available": True, "reason": None, "connected": True, "signed_out": True,
                      "host": "lms.example.edu", "fetched_at": "2026-08-27T18:00", "hidden": False}
 ENGINE_DOWN = {"ok": False, "error": "the engine did not answer", "state": None}
-# The sets that are the base envelopes with other answers staged beside them.
-ANSWERED = {
-    "reconsent-owed": {"privacy_status": PRIVACY_OWED},
-    "signed-out": {"grades_status": GRADES_SIGNED_OUT},
-    "engine-down": {"state": ENGINE_DOWN},
-}
+
+
+def privacy_version():
+    """The build's PRIVACY_VERSION, from app/src/account.rs."""
+    m = re.search(r'^pub const PRIVACY_VERSION: &str = "(\d{4}-\d{2}-\d{2})";$', ACCOUNT_RS.read_text(encoding="utf-8"), re.M)
+    if not m:
+        sys.exit("app/src/account.rs has no PRIVACY_VERSION; find where it moved")
+    return m.group(1)
+
+
+def answered():
+    """The sets that are the base envelopes with other answers staged beside them."""
+    owed = {"ok": True, "error": None, "current": privacy_version(), "recorded": "2026-09-09", "needs_accept": True}
+    return {
+        "reconsent-owed": {"privacy_status": owed},
+        "signed-out": {"grades_status": GRADES_SIGNED_OUT},
+        "engine-down": {"state": ENGINE_DOWN},
+    }
 
 # Invented courses: one is dropped, so the sidebar lists three of the four.
 COURSES = [
@@ -246,6 +260,7 @@ def main():
         sys.exit("no engine at %s: build it with cargo build -p knowlu-engine -j 2" % ENGINE)
     OUT.mkdir(exist_ok=True)
     banned = fixture_slugs()
+    staged_sets = answered()
     written = []
     with tempfile.TemporaryDirectory(prefix="knowlu-ui-fixture-") as tmp:
         for name, change in [("courses", None), ("overload", overload), ("unreadable", unreadable), ("digest-only", digest_only)]:
@@ -263,14 +278,14 @@ def main():
                 dump(path, env)
                 written.append(path)
                 if name == "courses":
-                    for other in ANSWERED:
+                    for other in staged_sets:
                         dump(OUT / ("base-%s-%s.json" % (other, view)), env)
                         written.append(OUT / ("base-%s-%s.json" % (other, view)))
     for view in ["today", "all"]:
         path = OUT / ("base-first-run-%s.json" % view)
         dump(path, {"ok": True, "error": None, "state": None, "first_run": FIRST_RUN})
         written.append(path)
-    for other, staged in ANSWERED.items():
+    for other, staged in staged_sets.items():
         answers = OUT / ("base-%s-answers.json" % other)
         dump(answers, staged)
         written.append(answers)

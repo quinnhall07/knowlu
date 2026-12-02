@@ -79,15 +79,11 @@
     var say = s && s.available ? "Connect Blackboard to see your grades" : "Grades from Blackboard are not available at your school yet";
     return '<p class="cp-gsrc"><span>' + h(say) + '</span><a class="tbtn" href="#settings/sources">' + h("Settings > Sources") + "</a></p>";
   }
-  function readText(at) {
-    var d = at ? new Date(at) : null;
-    return d && !isNaN(d.getTime()) ? KnowluFmt.read(d) : "";
-  }
   function noteHtml() {
     return (NOTE ? '<p class="cp-gnote">' + h(NOTE) + "</p>" : "");
   }
   function gradeBigHtml(g) {
-    var read = g ? readText(g.fetched_at) : "";
+    var read = g ? KnowluFmt.read(g.fetched_at) : "";
     var fig = KnowluFmt.grade(g, false);
     var figHtml = (g ? '<button class="cp-gbig" type="button" data-det data-grades-open>' + h(fig) + "</button>" : '<p class="cp-gbig is-none">' + h(fig) + "</p>");
     return '<div class="cp-gcol">' + figHtml + (read ? '<p class="cp-gread">' + h(read) + "</p>" : "") + "</div>";
@@ -136,9 +132,9 @@
     if (g.basis === "overall") { src = "Overall Grade" + (g.possible > 0 ? " · points so far " + pts : ""); }
     else if (g.basis === "points") { src = "points so far " + pts; }
     else { src = "nothing graded yet"; }
-    var read = readText(g.fetched_at);
+    var read = KnowluFmt.read(g.fetched_at);
     return '<div class="gb-foot"><p class="gb-src">' + h("From Blackboard · " + src) + "</p>" +
-      (read ? '<p class="gb-read">' + h(KnowluFmt.read(new Date(g.fetched_at))) + "</p>" : "") +
+      (read ? '<p class="gb-read">' + h(read) + "</p>" : "") +
       KnowluKit.owedHtml('<button class="obtn gb-refresh" type="button" data-start data-grades-refresh' + KnowluKit.owed() + ">Refresh</button>") +
       noteHtml() + "</div>";
   }

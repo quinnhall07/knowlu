@@ -246,12 +246,25 @@
 
   /* ---- the registrar's list (B5, spec A2 item 13): a note is named by its title (the block holds its path), an
      unread row is worded here, and every value is escaped; nothing is worked out. ---- */
+  /* two "HH:MM" clocks as the date rule's window ("3:10 to 4 PM"); "" when either is not one. Only the clocks are
+     read: both are set on today, so the window says no date. */
+  function regSpan(a, b) {
+    var pa = KnowluFmt.parse("2000-01-01T" + a), pb = KnowluFmt.parse("2000-01-01T" + b), n = KnowluFmt.now();
+    var on = function (d) { return new Date(n.getFullYear(), n.getMonth(), n.getDate(), d.getHours(), d.getMinutes()); };
+    return pa && pb ? KnowluFmt.span(on(pa.d), on(pb.d)) : "";
+  }
   function regMeets(list) {
     return list.map(function (m) {
-      return m.days.map(function (d) { return d.charAt(0).toUpperCase() + d.slice(1, 3); }).join("/") + " " + m.start + "–" + m.end;
+      var span = regSpan(m.start, m.end);
+      return m.days.map(function (d) { return d.charAt(0).toUpperCase() + d.slice(1, 3); }).join("/") + (span ? " " + span : "");
     }).join(", ");
   }
-  function regValue(v) { return v == null || v === "" ? "nothing" : Array.isArray(v) ? regMeets(v) : v; }
+  /* a day the registrar names ("Fri Dec 4"), by the date rule; "" when it is not a stamp */
+  function regDay(x) {
+    var p = typeof x === "string" ? KnowluFmt.parse(x) : null;
+    return p ? KnowluFmt.date(p.d) + (p.time ? ", " + KnowluFmt.clock(p.d) : "") : "";
+  }
+  function regValue(v) { return v == null || v === "" ? "nothing" : Array.isArray(v) ? regMeets(v) : regDay(v) || v; }
   function regField(f) { return Object.prototype.hasOwnProperty.call(REG_FIELDS, f) ? REG_FIELDS[f] : f; }
   /* returns markup: the title is escaped here, once */
   function regTitle(note, key, commitments) {
@@ -266,7 +279,8 @@
   }
   function endedHtml(e, ctx) {
     var tail = e.kept_yours ? KEPT_YOURS_HTML : "";
-    return regTitle(e.note, null, ctx.commitments) + " ended on " + h(e.until) + tail;
+    var on = regDay(e.until);
+    return regTitle(e.note, null, ctx.commitments) + (on ? " ended on " + h(on) : " ended") + tail;
   }
   function keptHtml(e, ctx) {
     var card = Object.prototype.hasOwnProperty.call(CARDS, e.card) ? CARDS[e.card] : CARDS.listed;
