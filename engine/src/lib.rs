@@ -59,6 +59,7 @@ pub mod eventcarry;
 pub mod coursework;
 pub mod zybooks;
 pub mod vhl;
+pub mod sites;
 // Stream J T8 — completion detection, tier 1: a vendor's own 100% becomes a `status: done` amend.
 pub mod completion;
 // Wave 7 — runs landed early because coursework::main needs it; info and issues are the two
@@ -153,6 +154,7 @@ pub mod backup;
 // application's child process must never flash a console window.
 pub mod childproc;
 
+pub mod credstore;
 #[cfg(windows)]
 pub mod wincred;
 
