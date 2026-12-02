@@ -486,6 +486,12 @@ fn t13_the_update_times_row_reads_saves_and_says_a_refusal() {
     assert!(row.contains("id=\"set-times-note\" role=\"status\""), "the row's own note: {row}");
     let inputs = fn_body(&js, "function timesInputsHtml(");
     assert!(inputs.contains("type=\"time\"") && inputs.contains("Math.max(3, times.length)"), "three time fields, or one per time the file holds: {inputs}");
+    // Review M1/M4: a time field shows "" for anything it cannot hold, and Save sends only filled fields, so a time
+    // such as "7:30" or "24:00" would be dropped unnamed. A one-digit hour is padded; any other value a time field
+    // cannot hold is drawn as a text field holding it, so Save sends it back and the engine refuses it by name.
+    assert!(inputs.contains("if (t.length === 4 && /^\\d:\\d\\d/.test(t)) { t = \"0\" + t; }"), "a one-digit hour is padded: {inputs}");
+    assert!(inputs.contains("type=\"text\" data-time") && inputs.contains("value=\"' + h(t) + '\""), "a time the field cannot hold is kept in a text field: {inputs}");
+    assert!(inputs.contains("if (t && !(t.length === 5 && /^([01]\\d|2[0-3]):[0-5]\\d/.test(t))) {"), "only a time a time field can hold is drawn as one: {inputs}");
     assert!(fn_body(&js, "function mount(").contains("loadTimes()"), "Settings reads the times when it opens");
     let load = fn_body(&js, "function loadTimes(");
     assert!(load.contains("KnowluData.call(\"update_times\", {})"), "read from update_times: {load}");

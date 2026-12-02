@@ -462,10 +462,19 @@
     var last = said.pop();
     return "Knowlu updates at " + (said.length ? said.join(", ") + " and " : "") + last + ".";
   }
+  /* A time field shows "" for a value it cannot hold, and Save sends only filled fields, so such a time would be
+     dropped unnamed. A one-digit hour is padded; any other such value is kept in a text field, so Save sends it back
+     and set_update_times refuses it by name. (Anchored by length: this file holds no dollar sign.) */
   function timesInputsHtml(times) {
     var n = Math.max(3, times.length), fieldsHtml = "";
     for (var i = 0; i < n; i++) {
-      fieldsHtml += '<input class="field wk-t" type="time" data-time aria-label="' + h(TIME_NAMES[i] || "Update " + (i + 1)) + '" value="' + h(times[i] || "") + '">';
+      var t = times[i] || "", label = h(TIME_NAMES[i] || "Update " + (i + 1));
+      if (t.length === 4 && /^\d:\d\d/.test(t)) { t = "0" + t; }
+      if (t && !(t.length === 5 && /^([01]\d|2[0-3]):[0-5]\d/.test(t))) {
+        fieldsHtml += '<input class="field wk-t" type="text" data-time aria-label="' + label + '" value="' + h(t) + '">';
+      } else {
+        fieldsHtml += '<input class="field wk-t" type="time" data-time aria-label="' + label + '" value="' + h(t) + '">';
+      }
     }
     return fieldsHtml;
   }
