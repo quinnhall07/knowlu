@@ -9,14 +9,17 @@
 //! `state/calendar-series.json`, the clock (every function takes `today`), the network or a model.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use jiff::civil::Date;
+use serde_yaml_ng::Mapping;
 
-use crate::commitments::{self, Codes, Commitment, Commitments};
+use crate::commitments::{self, Codes, Commitment, Commitments, Field};
 use crate::journal::Journal;
 use crate::models::split_frontmatter;
 use crate::pystr;
+use crate::write::{write_literals, WriteContext, WriteError, WriteOpts};
+use crate::yamlemit::Node;
 
 /// The actor that ends a class and its meetings (D4.5).
 pub const ACTOR: &str = "agent:knowlu.term";
@@ -292,6 +295,590 @@ pub fn label_for_new(vault: &Path, set: &Commitments, codes: &Codes, today: Date
         (Some(new), Some(latest)) if new > latest => own,
         _ => newest.to_string(),
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// C3: the two cards, their settlements, and the meeting passes (D4, D6.1 to D6.3).
+// ---------------------------------------------------------------------------------------------
+
+/// What [`run_passes`] did: cards filed (added to the run's pending line), withdrawn cards that
+/// were `pending` on disk (taken back out of it), and the warnings for the `calendar` step.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Passes {
+    pub filed: i64,
+    pub withdrawn_pending: i64,
+    pub warnings: Vec<String>,
+}
+
+/// How an approved term card settled (D4.4, D6.3).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Settled {
+    /// Carried out: the arm stamps the card `executed` and archives it.
+    Executed { warnings: Vec<String> },
+    /// Nothing written: the arm puts the card back to `pending` with this one warning.
+    Returned(String),
+}
+
+/// The term-end card's title (D4.1).
+const END_TITLE: &str = "These classes have ended";
+/// The leftovers card's title (D6.1).
+const LEFTOVERS_TITLE: &str = "Last term's leftovers";
+
+/// File a term card (D4.1, D6.1): `type: approval`, `kind`, `title`, `status: pending`, the card's
+/// own list on one line, `proposed_at`, `first_proposed_at`, `expires: null`, `snooze_until:
+/// null`, `created_by: term` and the card's own `id:`, every line through
+/// `commitments::front_matter`. The id is minted here, so the file is
+/// `approvals/<kind>-<id>.md` and two computers' cards never share a path (D4.3). Written with
+/// `write::create`, journal first, as [`ACTOR`] whatever `ctx` carries (its `via` and `run_id`
+/// are kept). Refuses any kind but the two term kinds.
+#[allow(clippy::too_many_arguments)]
+pub fn file_card(
+    vault: &Path,
+    kind: &str,
+    list: (&str, Vec<String>),
+    title: &str,
+    body: &str,
+    today: Date,
+    ctx: &WriteContext,
+    journal: &mut Journal,
+) -> Result<PathBuf, String> {
+    if kind != END_KIND && kind != LEFTOVERS_KIND {
+        return Err(format!("{kind}: not a term card kind, not filed"));
+    }
+    let id = crate::ids::new_id("appr");
+    let (key, items) = list;
+    let fields: Vec<(&str, Field)> = vec![
+        ("type", Field::Scalar(Node::text("approval"))),
+        ("kind", Field::Scalar(Node::text(kind))),
+        ("title", Field::Scalar(Node::text(title))),
+        ("status", Field::Scalar(Node::text("pending"))),
+        (key, Field::Flow(serde_json::json!(items))),
+        ("proposed_at", Field::Scalar(Node::Date(today))),
+        ("first_proposed_at", Field::Scalar(Node::Date(today))),
+        ("expires", Field::Scalar(Node::Null)),
+        ("snooze_until", Field::Scalar(Node::Null)),
+        ("created_by", Field::Scalar(Node::text("term"))),
+        ("id", Field::Scalar(Node::text(&id))),
+    ];
+    let front = commitments::front_matter(&fields).map_err(|e| format!("card not filed ({title}): {e}"))?;
+    let text = format!("---\n{front}---\n\n{body}");
+    crate::write::create(vault, &format!("approvals/{kind}-{id}.md"), &text, &ctx.with_actor(ACTOR), journal, None)
+        .map_err(|e| format!("card not filed ({title}): {e}"))
+}
+
+/// A meeting's vault-relative path, forward slashes.
+fn rel_of(meeting: &Commitment) -> String {
+    meeting.path.to_string_lossy().replace('\\', "/")
+}
+
+/// D4.4 step 2 and D4.6 for one meeting of an ended class: when it is still in play (no
+/// `until:`, or one on or after `today`), write `until:` as the class's end date when that is
+/// before `today`, else yesterday, unquoted, as [`ACTOR`]. Skipped when the student edited its
+/// `until:` by hand, and skipped with a warning when the date would fall before its `from:`.
+/// `Ok(true)` when it wrote.
+#[allow(clippy::too_many_arguments)]
+fn end_one(
+    vault: &Path,
+    meeting: &Commitment,
+    ends: Option<Date>,
+    today: Date,
+    ctx: &WriteContext,
+    journal: &mut Journal,
+    warnings: &mut Vec<String>,
+) -> Result<bool, WriteError> {
+    if meeting.until.is_some_and(|until| until < today) {
+        return Ok(false);
+    }
+    if !meeting.id.is_empty() && journal.human_edited(&meeting.id, "until").is_some() {
+        return Ok(false);
+    }
+    let until = ends.filter(|d| *d < today).unwrap_or_else(|| today.yesterday().unwrap_or(today));
+    let rel = rel_of(meeting);
+    if meeting.from.is_some_and(|from| until < from) {
+        warnings.push(format!("{rel}: not ended: its class ended {until}, before the meeting's first day"));
+        return Ok(false);
+    }
+    let literal = [("until".to_string(), until.to_string())];
+    let done = write_literals(vault, &rel, &literal, &ctx.with_actor(ACTOR), journal, &WriteOpts::default())?;
+    Ok(!done.records.is_empty())
+}
+
+/// D4.6: end the meetings of every ended class, however it was ended (`only` limits the pass to
+/// the given class ids; `classes::add` uses it). Idempotent: an ended meeting is no longer in
+/// play. Returns warnings.
+pub fn end_meetings(
+    vault: &Path,
+    set: &Commitments,
+    codes: &Codes,
+    today: Date,
+    only: Option<&[String]>,
+    ctx: &WriteContext,
+    journal: &mut Journal,
+) -> Vec<String> {
+    end_meetings_counted(vault, set, codes, today, only, ctx, journal).0
+}
+
+/// [`end_meetings`], with the number of meetings it wrote.
+fn end_meetings_counted(
+    vault: &Path,
+    set: &Commitments,
+    codes: &Codes,
+    today: Date,
+    only: Option<&[String]>,
+    ctx: &WriteContext,
+    journal: &mut Journal,
+) -> (Vec<String>, usize) {
+    let all = classes(vault);
+    let mut warnings = Vec::new();
+    let mut wrote = 0;
+    for class in all.iter().filter(|c| !c.is_current()).filter(|c| only.is_none_or(|ids| ids.contains(&c.id))) {
+        let ends = end_date(class, &all, set, codes);
+        for meeting in meetings_of(class, &all, set, codes) {
+            match end_one(vault, meeting, ends, today, ctx, journal, &mut warnings) {
+                Ok(true) => wrote += 1,
+                Ok(false) => {}
+                Err(e) => warnings.push(format!("{}: until not written ({e})", rel_of(meeting))),
+            }
+        }
+    }
+    (warnings, wrote)
+}
+
+/// D4.7: for each current class's meetings, when the latest `until` record in the journal, by any
+/// actor, is a `set` by exactly [`ACTOR`], write its `old` value back (the date unquoted, or
+/// `null`) as [`RESTORE_ACTOR`]. Returns warnings.
+pub fn restore_meetings(vault: &Path, set: &Commitments, codes: &Codes, ctx: &WriteContext, journal: &mut Journal) -> Vec<String> {
+    restore_counted(vault, set, codes, ctx, journal).0
+}
+
+/// [`restore_meetings`], with the number of meetings it wrote.
+fn restore_counted(vault: &Path, set: &Commitments, codes: &Codes, ctx: &WriteContext, journal: &mut Journal) -> (Vec<String>, usize) {
+    let all = classes(vault);
+    let restorer = ctx.with_actor(RESTORE_ACTOR);
+    let mut warnings = Vec::new();
+    let mut wrote = 0;
+    for class in all.iter().filter(|c| c.is_current()) {
+        for meeting in meetings_of(class, &all, set, codes) {
+            if meeting.id.is_empty() {
+                continue;
+            }
+            let Some(last) = journal.records_for(&meeting.id, Some("until")).pop() else { continue };
+            let text = |key: &str| last.get(key).and_then(serde_json::Value::as_str);
+            if text("op") != Some("set") || text("actor") != Some(ACTOR) {
+                continue;
+            }
+            let old = last.get("old").cloned().unwrap_or(serde_json::Value::Null);
+            let literal = [("until".to_string(), crate::write::to_literal(&crate::yaml::from_json(&old)))];
+            match write_literals(vault, &rel_of(meeting), &literal, &restorer, journal, &WriteOpts::default()) {
+                Ok(done) if !done.records.is_empty() => wrote += 1,
+                Ok(_) => {}
+                Err(e) => warnings.push(format!("{}: until not restored ({e})", rel_of(meeting))),
+            }
+        }
+    }
+    (warnings, wrote)
+}
+
+/// A list field of a card (`classes:`, `tasks:`, `keep:`), or `None` when it is absent or not a
+/// list.
+fn list_field(meta: &Mapping, key: &str) -> Option<Vec<String>> {
+    match crate::yaml::get(meta, key)? {
+        serde_yaml_ng::Value::Sequence(items) => Some(items.iter().filter_map(crate::yaml::text).collect()),
+        _ => None,
+    }
+}
+
+/// One term card of a kind, in `approvals/` or `archive/`.
+struct Card {
+    name: String,
+    rel: String,
+    status: String,
+    items: Vec<String>,
+    archived: bool,
+}
+
+impl Card {
+    /// Pending or snoozed in `approvals/`.
+    fn is_open(&self) -> bool {
+        !self.archived && matches!(self.status.as_str(), "pending" | "snoozed")
+    }
+}
+
+/// Every card of `kind`, `approvals/` first, each folder in file-name order; `key` is its list.
+fn cards(vault: &Path, kind: &str, key: &str) -> Vec<Card> {
+    let mut out = Vec::new();
+    for folder in ["approvals", "archive"] {
+        let dir = vault.join(folder);
+        if !dir.is_dir() {
+            continue;
+        }
+        for path in crate::approvals::sorted_md(&dir) {
+            let Ok(text) = pystr::read_text(&path) else { continue };
+            let Ok((meta, _)) = split_frontmatter(&text) else { continue };
+            let field = |k: &str| commitments::field_text(&meta, k).map(|t| t.trim().to_string()).unwrap_or_default();
+            if field("type") != "approval" || field("kind") != kind {
+                continue;
+            }
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            out.push(Card {
+                rel: format!("{folder}/{name}"),
+                name,
+                status: field("status"),
+                items: list_field(&meta, key).unwrap_or_default(),
+                archived: folder == "archive",
+            });
+        }
+    }
+    out
+}
+
+/// D4.2's and D6.2's withdrawal: an open card is stamped `superseded` and moved to `archive/` (as
+/// `approvals::withdraw_stale` does) when `still` finds nothing of it in play, or when an open
+/// card kept before it sorts first by file name (a twin). Returns whether a card stays open.
+fn withdraw(
+    vault: &Path,
+    kind: &str,
+    key: &str,
+    still: impl Fn(&[String]) -> bool,
+    ctx: &WriteContext,
+    journal: &mut Journal,
+    out: &mut Passes,
+) -> bool {
+    let actor = ctx.with_actor(ACTOR);
+    let literal = [("status".to_string(), "superseded".to_string())];
+    let mut kept = false;
+    for card in cards(vault, kind, key).iter().filter(|c| c.is_open()) {
+        if !kept && still(&card.items) {
+            kept = true;
+            continue;
+        }
+        let moved = write_literals(vault, &card.rel, &literal, &actor, journal, &WriteOpts::default())
+            .and_then(|_| crate::write::delete(vault, &card.rel, &actor, journal));
+        match moved {
+            Ok(_) if card.status == "pending" => out.withdrawn_pending += 1,
+            Ok(_) => {}
+            Err(_) => {
+                out.warnings.push(format!("transition failed: {}", card.name));
+                kept = true;
+            }
+        }
+    }
+    kept
+}
+
+/// The day's budget still has room (D4.2 condition 4), recounted now as `cli.rs` recounts it.
+fn has_room(vault: &Path, today: Date, budget: i64) -> bool {
+    budget - crate::approvals::count_proposals_created(vault, today) > 0
+}
+
+/// `Dec 12`.
+fn short(day: Date) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    format!("{} {}", MONTHS[(day.month() - 1) as usize], day.day())
+}
+
+/// `A`, `A and B`, `A, B and C`.
+fn and_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// D4.1's body: the deck's line naming each class with its end date, then each held-back class
+/// with the task holding it, then each undated current class (D1.3).
+fn end_body(listed: &[&DatedClass], state: &TermState) -> String {
+    let names: Vec<String> = listed.iter().map(|d| format!("{} ({})", d.class.title, short(d.ends))).collect();
+    let (verb, them, their) = if names.len() == 1 { ("has", "it", "Its") } else { ("have", "them", "Their") };
+    let mut paragraphs = vec![format!(
+        "{} {verb} ended. Approve to move {them} under Not current. {their} open tasks stay until you review them.",
+        and_list(&names)
+    )];
+    for held in &state.held_back {
+        paragraphs.push(format!(
+            "{} passed its end date ({}), but \"{}\" is due {}, so it stays current.",
+            held.class.title,
+            short(held.ends),
+            commitments::single_line(&held.task.title),
+            short(held.task.due)
+        ));
+    }
+    for class in &state.undated {
+        paragraphs.push(format!("{} has no end date. End it from its page if it is over.", class.title));
+    }
+    paragraphs.join("\n\n") + "\n"
+}
+
+/// D4.2: withdraw, then file the term-end card when all five conditions hold.
+#[allow(clippy::too_many_arguments)]
+fn file_end(
+    vault: &Path,
+    set: &Commitments,
+    codes: &Codes,
+    today: Date,
+    budget: i64,
+    first_day: bool,
+    ctx: &WriteContext,
+    journal: &mut Journal,
+    out: &mut Passes,
+) {
+    let all = classes(vault);
+    let current = |ids: &[String]| ids.iter().any(|id| all.iter().any(|c| !c.id.is_empty() && &c.id == id && c.is_current()));
+    if withdraw(vault, END_KIND, "classes", current, ctx, journal, out) || first_day {
+        return;
+    }
+    let state = state(vault, set, codes, today);
+    let rejected: BTreeSet<String> = cards(vault, END_KIND, "classes")
+        .into_iter()
+        .filter(|c| c.archived && c.status == "rejected")
+        .flat_map(|c| c.items)
+        .collect();
+    let listed: Vec<&DatedClass> = state
+        .ended
+        .iter()
+        .filter(|d| !d.class.id.is_empty() && !rejected.contains(&d.class.id))
+        .filter(|d| journal.human_edited(&d.class.id, "status").is_none())
+        .collect();
+    if listed.is_empty() || !has_room(vault, today, budget) {
+        return;
+    }
+    let ids = listed.iter().map(|d| d.class.id.clone()).collect();
+    match file_card(vault, END_KIND, ("classes", ids), END_TITLE, &end_body(&listed, &state), today, ctx, journal) {
+        Ok(_) => out.filed += 1,
+        Err(e) => out.warnings.push(e),
+    }
+}
+
+/// An active task in `tasks/`, as the leftovers card reads it.
+struct OpenTask {
+    rel: String,
+    id: String,
+    title: String,
+    course: Option<String>,
+    due: Option<Date>,
+}
+
+/// Every `status: active` task in `tasks/`, in file-name order.
+fn open_tasks(vault: &Path) -> Vec<OpenTask> {
+    let dir = vault.join("tasks");
+    if !dir.is_dir() {
+        return Vec::new();
+    }
+    crate::approvals::sorted_md(&dir)
+        .into_iter()
+        .filter_map(|path| {
+            let (task, meta) = crate::models::Task::from_file_with_meta(&path).ok()?;
+            (task.status == "active").then(|| OpenTask {
+                rel: crate::ids::rel(vault, &path),
+                id: commitments::field_text(&meta, "id").map(|t| t.trim().to_string()).unwrap_or_default(),
+                title: commitments::single_line(&task.title),
+                course: task.course,
+                due: task.due.map(|d| d.date()),
+            })
+        })
+        .collect()
+}
+
+/// D6.1's body: how many tasks from which classes, then each task with its class and due date.
+fn leftovers_body(picked: &[(&ClassNote, &OpenTask)]) -> String {
+    let mut names: Vec<String> = Vec::new();
+    for (class, _) in picked {
+        if !names.contains(&class.title) {
+            names.push(class.title.clone());
+        }
+    }
+    let n = picked.len();
+    let (noun, verb) = if n == 1 { ("task", "is") } else { ("tasks", "are") };
+    let mut text = format!(
+        "{n} {noun} from {} {verb} still open. Review them, and clear the ones you no longer need.\n\n",
+        and_list(&names)
+    );
+    for (class, task) in picked {
+        let due = task.due.map(|d| format!("due {}", short(d))).unwrap_or_else(|| "no due date".to_string());
+        text.push_str(&format!("- {} ({}, {due})\n", task.title, class.title));
+    }
+    text
+}
+
+/// D6.2: withdraw, then file the leftovers card when all four conditions hold.
+#[allow(clippy::too_many_arguments)]
+fn file_leftovers(
+    vault: &Path,
+    set: &Commitments,
+    codes: &Codes,
+    today: Date,
+    budget: i64,
+    first_day: bool,
+    ctx: &WriteContext,
+    journal: &mut Journal,
+    out: &mut Passes,
+) {
+    let tasks = open_tasks(vault);
+    let active: BTreeSet<&str> = tasks.iter().map(|t| t.id.as_str()).filter(|id| !id.is_empty()).collect();
+    let still = |ids: &[String]| ids.iter().any(|id| active.contains(id.as_str()));
+    if withdraw(vault, LEFTOVERS_KIND, "tasks", still, ctx, journal, out) || first_day {
+        return;
+    }
+    // Condition 2: a task on any card but a withdrawn one is never offered again.
+    let offered: BTreeSet<String> = cards(vault, LEFTOVERS_KIND, "tasks")
+        .into_iter()
+        .filter(|c| c.status != "superseded")
+        .flat_map(|c| c.items)
+        .collect();
+    let all = classes(vault);
+    let mut picked: Vec<(&ClassNote, &OpenTask)> = Vec::new();
+    for class in all.iter().filter(|c| !c.is_current()) {
+        let bound = end_bound(vault, class, &all, set, codes, journal);
+        let key = commitments::course_key(&class.slug, codes);
+        for task in &tasks {
+            if task.id.is_empty() || offered.contains(&task.id) || picked.iter().any(|(_, t)| t.id == task.id) {
+                continue;
+            }
+            if !task.course.as_deref().is_some_and(|c| commitments::course_key(c, codes) == key) {
+                continue;
+            }
+            let in_term = match (task.due, bound) {
+                (None, _) => true,
+                (Some(due), Some(bound)) => due <= bound,
+                (Some(due), None) => due < today,
+            };
+            if in_term {
+                picked.push((class, task));
+            }
+        }
+    }
+    if picked.is_empty() || !has_room(vault, today, budget) {
+        return;
+    }
+    let ids = picked.iter().map(|(_, t)| t.id.clone()).collect();
+    match file_card(vault, LEFTOVERS_KIND, ("tasks", ids), LEFTOVERS_TITLE, &leftovers_body(&picked), today, ctx, journal) {
+        Ok(_) => out.filed += 1,
+        Err(e) => out.warnings.push(e),
+    }
+}
+
+/// The term passes `rank` runs ("Where the passes run"): [`end_meetings`], [`restore_meetings`],
+/// then the term-end card's withdrawal and filing, then the leftovers card's. `budget` is the
+/// day's `daily_approval_budget`, recounted before each filing. No card is filed on the vault's
+/// first day. When a meeting pass wrote, the cards read the commitments as they now are.
+#[allow(clippy::too_many_arguments)]
+pub fn run_passes(
+    vault: &Path,
+    set: &Commitments,
+    codes: &Codes,
+    today: Date,
+    budget: i64,
+    ctx: &WriteContext,
+    journal: &mut Journal,
+) -> Passes {
+    let mut out = Passes::default();
+    let (warnings, ended) = end_meetings_counted(vault, set, codes, today, None, ctx, journal);
+    out.warnings.extend(warnings);
+    let (warnings, restored) = restore_counted(vault, set, codes, ctx, journal);
+    out.warnings.extend(warnings);
+    let fresh;
+    let set = if ended + restored > 0 {
+        fresh = commitments::load(vault);
+        &fresh
+    } else {
+        set
+    };
+    let first_day = commitments::vault_day(vault, today) == 1;
+    file_end(vault, set, codes, today, budget, first_day, ctx, journal, &mut out);
+    file_leftovers(vault, set, codes, today, budget, first_day, ctx, journal, &mut out);
+    out
+}
+
+/// D4.4: settle an approved term-end card, as [`ACTOR`]. Each listed class still current and
+/// still ended (re-checked) gets `status: archived`, one line; then the meetings of every listed
+/// class archived here or found already ended are ended ([`end_one`]), which meetings belong being
+/// decided before the first write. Always `Executed`, with any meeting warnings.
+pub fn settle_end(vault: &Path, meta: &Mapping, today: Date, ctx: &WriteContext, journal: &mut Journal) -> Result<Settled, WriteError> {
+    let listed = list_field(meta, "classes").unwrap_or_default();
+    let set = commitments::load(vault);
+    let (codes, _) = Codes::load(vault);
+    let all = classes(vault);
+    let state = state(vault, &set, &codes, today);
+    let actor = ctx.with_actor(ACTOR);
+    let mut archive: Vec<&ClassNote> = Vec::new();
+    let mut meetings: Vec<(&Commitment, Option<Date>)> = Vec::new();
+    for class in all.iter().filter(|c| !c.id.is_empty() && listed.contains(&c.id)) {
+        if class.is_current() {
+            if !state.ended.iter().any(|d| d.class.rel_path == class.rel_path) {
+                continue;
+            }
+            archive.push(class);
+        }
+        let ends = end_date(class, &all, &set, &codes);
+        meetings.extend(meetings_of(class, &all, &set, &codes).into_iter().map(|m| (m, ends)));
+    }
+    let literal = [("status".to_string(), "archived".to_string())];
+    for class in archive {
+        write_literals(vault, &class.rel_path, &literal, &actor, journal, &WriteOpts::default())?;
+    }
+    let mut warnings = Vec::new();
+    for (meeting, ends) in meetings {
+        end_one(vault, meeting, ends, today, &actor, journal, &mut warnings)?;
+    }
+    Ok(Settled::Executed { warnings })
+}
+
+/// D6.3: settle an approved leftovers card, as [`ACTOR`]. With no `keep:` it is `Returned`. With
+/// one, each listed task not kept, still in `tasks/` and still `status: active` is moved to
+/// `archive/` with `write::delete`, one record each.
+pub fn settle_leftovers(vault: &Path, meta: &Mapping, _today: Date, ctx: &WriteContext, journal: &mut Journal) -> Result<Settled, WriteError> {
+    let Some(keep) = list_field(meta, "keep") else {
+        return Ok(Settled::Returned("no answer yet: open the card and choose the tasks to keep".to_string()));
+    };
+    let listed = list_field(meta, "tasks").unwrap_or_default();
+    let actor = ctx.with_actor(ACTOR);
+    let open = open_tasks(vault);
+    for id in listed.iter().filter(|id| !keep.contains(id)) {
+        if let Some(task) = open.iter().find(|t| &t.id == id) {
+            crate::write::delete(vault, &task.rel, &actor, journal)?;
+        }
+    }
+    Ok(Settled::Executed { warnings: Vec::new() })
+}
+
+/// A card's vault-relative path and frontmatter.
+fn read_card(vault: &Path, target: &str) -> Result<(String, Mapping), String> {
+    let path = crate::ids::resolve_target(vault, target).map_err(|e| e.to_string())?;
+    let rel = crate::ids::rel(vault, &path);
+    let text = pystr::read_text(&path).map_err(|e| e.to_string())?;
+    let (meta, _) = split_frontmatter(&text).map_err(|e| e.to_string())?;
+    Ok((rel, meta))
+}
+
+/// `answer_leftovers`' engine check (D6.3): `target` is a `pending` term-leftovers card, or a
+/// `snoozed` one whose `snooze_until` is `today` or earlier, as `commitments::check_answerable`
+/// reads an ask. Reads only.
+pub fn check_leftovers_answerable(vault: &Path, target: &str, today: Date) -> Result<(), String> {
+    let (rel, meta) = read_card(vault, target)?;
+    let field = |key: &str| commitments::field_text(&meta, key).unwrap_or_default();
+    let woke = field("status") == "snoozed"
+        && crate::approvals::as_date(crate::yaml::get(&meta, "snooze_until")).is_some_and(|d| d <= today);
+    if field("type") == "approval" && field("kind") == LEFTOVERS_KIND && (field("status") == "pending" || woke) {
+        Ok(())
+    } else {
+        Err(format!("{rel} is not a pending {LEFTOVERS_KIND} card"))
+    }
+}
+
+/// D6.3: the one-line `keep:` literal for the kept task `ids`, in the card's own order. Refuses an
+/// id that is not on the card's `tasks:`. Reads only.
+pub fn keep_literal(vault: &Path, target: &str, ids: &[String]) -> Result<String, String> {
+    let (rel, meta) = read_card(vault, target)?;
+    if commitments::field_text(&meta, "kind").as_deref() != Some(LEFTOVERS_KIND) {
+        return Err(format!("{rel} is not a {LEFTOVERS_KIND} card"));
+    }
+    let tasks = list_field(&meta, "tasks").unwrap_or_default();
+    if let Some(stray) = ids.iter().find(|id| !tasks.contains(id)) {
+        return Err(format!("{} is not on {rel}", commitments::single_line(stray)));
+    }
+    let kept: Vec<&String> = tasks.iter().filter(|t| ids.contains(t)).collect();
+    Ok(crate::write::to_literal(&crate::yaml::from_json(&serde_json::json!(kept))))
 }
 
 #[cfg(test)]
@@ -590,5 +1177,322 @@ mod tests {
         let today = date(2026, 11, 20);
         assert_eq!(label_for_new(&v, &set, &codes, today, Some(date(2027, 5, 14))), "2026-11");
         assert_eq!(label_for_new(&v, &set, &codes, today, Some(date(2026, 12, 12))), "2026-08");
+    }
+
+    // ---- C3: the two cards, their settlements, and the meeting passes ----
+
+    fn agent_ctx() -> WriteContext {
+        WriteContext::new("agent:approvals", "cli")
+    }
+
+    /// A journal that began before the tests' days, so no test day is the vault's first.
+    fn seasoned(v: &Path) -> Journal {
+        let mut journal = Journal::new(v.to_path_buf());
+        let mut rec = archived_record("2026-11-01T15:00:00.000Z", "crs-season", "title", serde_json::json!("x"));
+        journal.append(&mut rec).unwrap();
+        journal
+    }
+
+    fn read(v: &Path, rel: &str) -> String {
+        pystr::read_text(&v.join(rel)).unwrap()
+    }
+
+    fn names_in(v: &Path, folder: &str) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(v.join(folder)) else { return Vec::new() };
+        let mut names: Vec<String> = entries.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    fn meta_of(v: &Path, rel: &str) -> Mapping {
+        split_frontmatter(&read(v, rel)).unwrap().0
+    }
+
+    fn list_of(meta: &Mapping, key: &str) -> Vec<String> {
+        match crate::yaml::get(meta, key) {
+            Some(serde_yaml_ng::Value::Sequence(items)) => items.iter().filter_map(crate::yaml::text).collect(),
+            other => panic!("{key} is not a list: {other:?}"),
+        }
+    }
+
+    const DAY: (i16, i8, i8) = (2026, 12, 14);
+
+    fn day() -> Date {
+        date(DAY.0, DAY.1, DAY.2)
+    }
+
+    #[test]
+    fn each_card_is_pinned_byte_for_byte_and_named_by_its_own_id() {
+        let v = vault("card-bytes");
+        let mut journal = Journal::new(v.to_path_buf());
+        for (kind, key, title) in [(END_KIND, "classes", "These classes have ended"), (LEFTOVERS_KIND, "tasks", "Last term's leftovers")] {
+            let items = vec!["course_00000000a1".to_string(), "course_00000000b2".to_string()];
+            let path = file_card(&v, kind, (key, items), title, "Invented body.\n", day(), &agent_ctx(), &mut journal).unwrap();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let id = name.strip_prefix(&format!("{kind}-")).and_then(|n| n.strip_suffix(".md")).unwrap().to_string();
+            assert!(crate::ids::is_id(&id) && id.starts_with("appr_"), "{name}");
+            let expected = format!(
+                "---\ntype: approval\nkind: {kind}\ntitle: {title}\nstatus: pending\n{key}: [course_00000000a1, course_00000000b2]\nproposed_at: 2026-12-14\nfirst_proposed_at: 2026-12-14\nexpires: null\nsnooze_until: null\ncreated_by: term\nid: {id}\n---\n\nInvented body.\n"
+            );
+            assert_eq!(read(&v, &format!("approvals/{name}")), expected);
+            let last = journal.read(None, None).pop().unwrap();
+            assert_eq!(
+                (last["op"].as_str(), last["actor"].as_str(), last["id"].as_str()),
+                (Some("create"), Some(ACTOR), Some(id.as_str()))
+            );
+        }
+        let other = file_card(&v, "commitment-ask", ("classes", Vec::new()), "x", "x\n", day(), &agent_ctx(), &mut journal);
+        assert!(other.is_err(), "only the two term kinds are filed here");
+    }
+
+    #[test]
+    fn neither_term_card_kind_is_local() {
+        for kind in [END_KIND, LEFTOVERS_KIND] {
+            assert!(!commitments::LOCAL_CARD_KINDS.contains(&kind), "{kind} syncs (D4.3)");
+        }
+    }
+
+    #[test]
+    fn rank_files_one_term_end_card_for_the_ended_classes_left_to_list() {
+        let v = vault("file-end");
+        course(&v, "qx-101.md", "id: course_00000000a1\ntitle: \"QX 101\"\nslug: qx-101\nends: 2026-12-10\n");
+        course(&v, "zz-210.md", "id: course_00000000b2\ntitle: \"ZZ 210\"\nslug: zz-210\nends: 2026-12-11\n");
+        // Made current by hand once: never listed again.
+        course(&v, "ww-300.md", "id: course_00000000c3\ntitle: \"WW 300\"\nslug: ww-300\nends: 2026-12-09\n");
+        // Left off by a rejected card: never listed again.
+        course(&v, "vv-400.md", "id: course_00000000d4\ntitle: \"VV 400\"\nslug: vv-400\nends: 2026-12-08\n");
+        course(&v, "uu-500.md", "id: course_00000000e5\ntitle: \"UU 500\"\nslug: uu-500\n");
+        course(&v, "tt-600.md", "id: course_00000000f6\ntitle: \"TT 600\"\nslug: tt-600\nends: 2026-12-10\n");
+        task(&v, "t.md", "task_00000000f6", "tt-600", "2026-12-20", "active");
+        std::fs::create_dir_all(v.join("archive")).unwrap();
+        std::fs::write(
+            v.join("archive").join("term-end-appr_00000000aa.md"),
+            "---\ntype: approval\nkind: term-end\ntitle: These classes have ended\nstatus: rejected\nclasses: [course_00000000d4]\nproposed_at: 2026-12-01\n---\n\nInvented.\n",
+        )
+        .unwrap();
+        let mut journal = seasoned(&v);
+        let mut rec = archived_record("2026-12-12T15:00:00.000Z", "course_00000000c3", "status", serde_json::json!("active"));
+        journal.append(&mut rec).unwrap();
+        let (_, set, codes) = loaded(&v);
+
+        let passes = run_passes(&v, &set, &codes, day(), 15, &agent_ctx(), &mut journal);
+        assert_eq!((passes.filed, passes.withdrawn_pending), (1, 0), "{passes:?}");
+        let cards = names_in(&v, "approvals");
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert!(cards[0].starts_with("term-end-appr_"), "{cards:?}");
+        let rel = format!("approvals/{}", cards[0]);
+        assert_eq!(list_of(&meta_of(&v, &rel), "classes"), ["course_00000000a1", "course_00000000b2"]);
+        let text = read(&v, &rel);
+        let body = text.split("---\n\n").nth(1).unwrap();
+        assert!(
+            body.starts_with("QX 101 (Dec 10) and ZZ 210 (Dec 11) have ended. Approve to move them under Not current. Their open tasks stay until you review them.\n"),
+            "{body}"
+        );
+        assert!(body.contains("TT 600") && body.contains("Invented task task_00000000f6"), "{body}");
+        assert!(body.contains("UU 500 has no end date. End it from its page if it is over."), "{body}");
+
+        // A pending card holds a second one back.
+        let again = run_passes(&v, &set, &codes, day(), 15, &agent_ctx(), &mut journal);
+        assert_eq!((again.filed, again.withdrawn_pending), (0, 0), "{again:?}");
+        assert_eq!(names_in(&v, "approvals").len(), 1);
+    }
+
+    #[test]
+    fn no_card_on_the_first_day_or_past_the_budget() {
+        let v = vault("first-day");
+        course(&v, "qx-101.md", "id: course_00000000a1\ntitle: \"QX 101\"\nslug: qx-101\nends: 2026-12-10\n");
+        let (_, set, codes) = loaded(&v);
+        let mut fresh = Journal::new(v.to_path_buf());
+        let first = run_passes(&v, &set, &codes, day(), 15, &agent_ctx(), &mut fresh);
+        assert_eq!(first.filed, 0, "the vault's first day files nothing");
+        let mut journal = seasoned(&v);
+        let full = run_passes(&v, &set, &codes, day(), 0, &agent_ctx(), &mut journal);
+        assert_eq!(full.filed, 0, "no budget left files nothing");
+        assert!(names_in(&v, "approvals").is_empty());
+    }
+
+    #[test]
+    fn a_twin_and_a_card_with_no_current_class_are_withdrawn() {
+        let v = vault("withdraw");
+        course(&v, "qx-101.md", "id: course_00000000a1\ntitle: \"QX 101\"\nslug: qx-101\nends: 2026-12-10\n");
+        let mut journal = seasoned(&v);
+        let ids = || ("classes", vec!["course_00000000a1".to_string()]);
+        let first = file_card(&v, END_KIND, ids(), "These classes have ended", "A.\n", day(), &agent_ctx(), &mut journal).unwrap();
+        let second = file_card(&v, END_KIND, ids(), "These classes have ended", "B.\n", day(), &agent_ctx(), &mut journal).unwrap();
+        let name = |p: &PathBuf| p.file_name().unwrap().to_string_lossy().into_owned();
+        let (keep, twin) = if name(&first) < name(&second) { (name(&first), name(&second)) } else { (name(&second), name(&first)) };
+        let (_, set, codes) = loaded(&v);
+
+        let passes = run_passes(&v, &set, &codes, day(), 15, &agent_ctx(), &mut journal);
+        assert_eq!((passes.filed, passes.withdrawn_pending), (0, 1), "{passes:?}");
+        assert_eq!(names_in(&v, "approvals"), [keep.clone()]);
+        let gone = meta_of(&v, &format!("archive/{twin}"));
+        assert_eq!(commitments::field_text(&gone, "status").as_deref(), Some("superseded"));
+
+        // The class is ended by hand: the card no longer has a current class.
+        course(&v, "qx-101.md", "id: course_00000000a1\ntitle: \"QX 101\"\nslug: qx-101\nends: 2026-12-10\nstatus: archived\n");
+        let passes = run_passes(&v, &set, &codes, day(), 15, &agent_ctx(), &mut journal);
+        assert_eq!((passes.filed, passes.withdrawn_pending), (0, 1), "{passes:?}");
+        assert!(names_in(&v, "approvals").is_empty());
+        assert!(names_in(&v, "archive").contains(&keep));
+    }
+
+    /// The lines of `before` and `after` that differ, as `(before, after)` pairs.
+    fn changed_lines(before: &str, after: &str) -> usize {
+        let (b, a): (Vec<&str>, Vec<&str>) = (before.lines().collect(), after.lines().collect());
+        assert_eq!(b.len(), a.len(), "{before}\n----\n{after}");
+        b.iter().zip(&a).filter(|(x, y)| x != y).count()
+    }
+
+    #[test]
+    fn approving_writes_one_line_per_class_and_ends_its_meetings() {
+        let v = vault("settle-end");
+        course(&v, "qx-101.md", "id: course_00000000a1\ntitle: \"QX 101\"\nslug: qx-101\nstatus: active\nends: 2026-12-10\n");
+        course(&v, "zz-210.md", "id: course_00000000b2\ntitle: \"ZZ 210\"\nslug: zz-210\nstatus: archived\nends: 2026-12-11\n");
+        // Listed, but running again by the day of the approval: left alone.
+        course(&v, "ww-300.md", "id: course_00000000c3\ntitle: \"WW 300\"\nslug: ww-300\nstatus: active\nends: 2027-01-30\n");
+        meeting(&v, "qx-lec.md", "class", "Invented lecture", "id: cmt_00000000a1\ncourse: qx-101\n");
+        meeting(&v, "qx-late.md", "class", "Invented review", "id: cmt_00000000a2\ncourse: qx-101\nfrom: 2026-12-12\n");
+        meeting(&v, "zz-lec.md", "class", "Invented lecture", "id: cmt_00000000b1\ncourse: zz-210\n");
+        meeting(&v, "zz-lab.md", "lab", "Invented lab", "id: cmt_00000000b2\ncourse: zz-210\n");
+        meeting(&v, "ww-lec.md", "class", "Invented lecture", "id: cmt_00000000c1\ncourse: ww-300\n");
+        let mut journal = seasoned(&v);
+        // The student once edited zz-lec's `until:` by hand: never touched.
+        let mut rec = archived_record("2026-12-02T15:00:00.000Z", "cmt_00000000b1", "until", serde_json::json!(null));
+        journal.append(&mut rec).unwrap();
+        let before: Vec<String> = ["qx-101", "zz-210", "ww-300"].iter().map(|s| read(&v, &format!("courses/{s}.md"))).collect();
+        let mut meta = Mapping::new();
+        meta.insert("classes".into(), crate::write::parse_literal("[course_00000000a1, course_00000000b2, course_00000000c3]"));
+
+        let settled = settle_end(&v, &meta, day(), &agent_ctx(), &mut journal).unwrap();
+        let Settled::Executed { warnings } = settled else { panic!("{settled:?}") };
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("commitments/qx-late.md"), "{warnings:?}");
+
+        let after: Vec<String> = ["qx-101", "zz-210", "ww-300"].iter().map(|s| read(&v, &format!("courses/{s}.md"))).collect();
+        assert_eq!(changed_lines(&before[0], &after[0]), 1);
+        assert!(after[0].contains("\nstatus: archived\n"), "{}", after[0]);
+        assert_eq!((&before[1], &before[2]), (&after[1], &after[2]));
+        let class_records: Vec<_> = journal
+            .read(None, None)
+            .into_iter()
+            .filter(|r| r["id"].as_str().is_some_and(|id| id.starts_with("course_")))
+            .collect();
+        assert_eq!(class_records.len(), 1, "{class_records:?}");
+        assert_eq!(
+            (class_records[0]["field"].as_str(), class_records[0]["new"].as_str(), class_records[0]["actor"].as_str()),
+            (Some("status"), Some("archived"), Some(ACTOR))
+        );
+
+        assert!(read(&v, "commitments/qx-lec.md").contains("\nuntil: 2026-12-10\n"));
+        assert!(read(&v, "commitments/zz-lab.md").contains("\nuntil: 2026-12-11\n"));
+        for untouched in ["qx-late", "zz-lec", "ww-lec"] {
+            assert!(!read(&v, &format!("commitments/{untouched}.md")).contains("until:"), "{untouched}");
+        }
+    }
+
+    #[test]
+    fn a_hand_ended_classs_meetings_end_once() {
+        let v = vault("end-meetings");
+        course(&v, "qx-101.md", "id: course_00000000a1\ntitle: \"QX 101\"\nslug: qx-101\nstatus: archived\n");
+        course(&v, "zz-210.md", "id: course_00000000b2\ntitle: \"ZZ 210\"\nslug: zz-210\nstatus: archived\nends: 2026-12-05\n");
+        course(&v, "ww-300.md", "id: course_00000000c3\ntitle: \"WW 300\"\nslug: ww-300\n");
+        meeting(&v, "qx-lec.md", "class", "Invented lecture", "id: cmt_00000000a1\ncourse: qx-101\n");
+        meeting(&v, "zz-lec.md", "class", "Invented lecture", "id: cmt_00000000b1\ncourse: zz-210\n");
+        meeting(&v, "ww-lec.md", "class", "Invented lecture", "id: cmt_00000000c1\ncourse: ww-300\n");
+        let mut journal = seasoned(&v);
+        let (_, set, codes) = loaded(&v);
+
+        let only = ["course_00000000a1".to_string()];
+        let warnings = end_meetings(&v, &set, &codes, day(), Some(&only), &agent_ctx(), &mut journal);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(read(&v, "commitments/qx-lec.md").contains("\nuntil: 2026-12-13\n"), "an undated class ends yesterday");
+        assert!(!read(&v, "commitments/zz-lec.md").contains("until:"), "`only` limits the pass");
+
+        let (_, set, codes) = loaded(&v);
+        assert!(end_meetings(&v, &set, &codes, day(), None, &agent_ctx(), &mut journal).is_empty());
+        assert!(read(&v, "commitments/zz-lec.md").contains("\nuntil: 2026-12-05\n"), "a dated class ends on its end date");
+        assert!(!read(&v, "commitments/ww-lec.md").contains("until:"), "a current class's meeting is left alone");
+        let last = journal.read(None, None).pop().unwrap();
+        assert_eq!((last["field"].as_str(), last["actor"].as_str()), (Some("until"), Some(ACTOR)));
+
+        let count = journal.read(None, None).len();
+        let (_, set, codes) = loaded(&v);
+        end_meetings(&v, &set, &codes, day(), None, &agent_ctx(), &mut journal);
+        assert_eq!(journal.read(None, None).len(), count, "an ended meeting is no longer in play");
+    }
+
+    #[test]
+    fn a_restore_writes_null_back_when_the_old_value_was_absent() {
+        let v = vault("restore");
+        course(&v, "qx-101.md", "id: course_00000000a1\ntitle: \"QX 101\"\nslug: qx-101\nstatus: archived\n");
+        meeting(&v, "qx-lec.md", "class", "Invented lecture", "id: cmt_00000000a1\ncourse: qx-101\n");
+        meeting(&v, "qx-lab.md", "lab", "Invented lab", "id: cmt_00000000a2\ncourse: qx-101\nuntil: 2026-12-20\n");
+        let mut journal = seasoned(&v);
+        let (_, set, codes) = loaded(&v);
+        end_meetings(&v, &set, &codes, day(), None, &agent_ctx(), &mut journal);
+        assert!(read(&v, "commitments/qx-lec.md").contains("\nuntil: 2026-12-13\n"));
+        assert!(read(&v, "commitments/qx-lab.md").contains("\nuntil: 2026-12-13\n"));
+
+        // "Make current".
+        course(&v, "qx-101.md", "id: course_00000000a1\ntitle: \"QX 101\"\nslug: qx-101\nstatus: active\n");
+        let (_, set, codes) = loaded(&v);
+        let warnings = restore_meetings(&v, &set, &codes, &agent_ctx(), &mut journal);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(read(&v, "commitments/qx-lec.md").contains("\nuntil: null\n"), "{}", read(&v, "commitments/qx-lec.md"));
+        assert!(read(&v, "commitments/qx-lab.md").contains("\nuntil: 2026-12-20\n"));
+        let last = journal.read(None, None).pop().unwrap();
+        assert_eq!(last["actor"].as_str(), Some(RESTORE_ACTOR));
+
+        let count = journal.read(None, None).len();
+        let (_, set, codes) = loaded(&v);
+        restore_meetings(&v, &set, &codes, &agent_ctx(), &mut journal);
+        assert_eq!(journal.read(None, None).len(), count, "a restore is never restored again");
+    }
+
+    #[test]
+    fn the_leftovers_card_offers_an_ended_classs_old_tasks_and_settles_on_keep() {
+        let v = vault("leftovers");
+        course(&v, "qx-101.md", "id: course_00000000a1\ntitle: \"QX 101\"\nslug: qx-101\nstatus: archived\nends: 2026-12-10\n");
+        course(&v, "zz-210.md", "id: course_00000000b2\ntitle: \"ZZ 210\"\nslug: zz-210\nends: 2027-05-14\n");
+        task(&v, "a.md", "task_00000000a1", "qx-101", "2026-12-08", "active");
+        task(&v, "b.md", "task_00000000a2", "qx-101", "2026-12-10", "active");
+        // Due after the class's end: likely next term's, never offered.
+        task(&v, "c.md", "task_00000000a3", "qx-101", "2026-12-20", "active");
+        task(&v, "d.md", "task_00000000a4", "qx-101", "2026-12-01", "done");
+        task(&v, "e.md", "task_00000000b1", "zz-210", "2026-12-01", "active");
+        let mut journal = seasoned(&v);
+        let (_, set, codes) = loaded(&v);
+
+        let passes = run_passes(&v, &set, &codes, day(), 15, &agent_ctx(), &mut journal);
+        assert_eq!(passes.filed, 1, "{passes:?}");
+        let cards = names_in(&v, "approvals");
+        assert!(cards.len() == 1 && cards[0].starts_with("term-leftovers-appr_"), "{cards:?}");
+        let rel = format!("approvals/{}", cards[0]);
+        let meta = meta_of(&v, &rel);
+        assert_eq!(list_of(&meta, "tasks"), ["task_00000000a1", "task_00000000a2"]);
+        assert_eq!(commitments::field_text(&meta, "title").as_deref(), Some("Last term's leftovers"));
+        assert!(read(&v, &rel).contains("Invented task task_00000000a1"));
+        assert_eq!(run_passes(&v, &set, &codes, day(), 15, &agent_ctx(), &mut journal).filed, 0);
+
+        assert_eq!(check_leftovers_answerable(&v, &rel, day()), Ok(()));
+        assert!(check_leftovers_answerable(&v, "tasks/a.md", day()).is_err());
+        assert!(keep_literal(&v, &rel, &["task_00000000b1".to_string()]).is_err());
+        let keep = keep_literal(&v, &rel, &["task_00000000a2".to_string()]).unwrap();
+        assert_eq!(keep, "[task_00000000a2]");
+        assert_eq!(keep_literal(&v, &rel, &[]).unwrap(), "[]");
+
+        // A plain approve, with no answer, comes back.
+        assert!(matches!(settle_leftovers(&v, &meta, day(), &agent_ctx(), &mut journal).unwrap(), Settled::Returned(_)));
+        assert!(v.join("tasks").join("a.md").exists());
+
+        let mut answered = meta.clone();
+        answered.insert("keep".into(), crate::write::parse_literal(&keep));
+        let settled = settle_leftovers(&v, &answered, day(), &agent_ctx(), &mut journal).unwrap();
+        assert_eq!(settled, Settled::Executed { warnings: Vec::new() });
+        assert!(!v.join("tasks").join("a.md").exists() && v.join("archive").join("a.md").exists());
+        assert!(v.join("tasks").join("b.md").exists(), "a kept task stays");
+        let last = journal.read(None, None).pop().unwrap();
+        assert_eq!((last["op"].as_str(), last["actor"].as_str()), (Some("delete"), Some(ACTOR)));
     }
 }
