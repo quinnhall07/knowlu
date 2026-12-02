@@ -805,11 +805,12 @@ pub fn run_with_at(
     // Pick up every record appended this run — including this run's own idfix, verify_tail and
     // detect_external writes, which landed after the cache was filled.
     journal.invalidate();
-    let journal_records = journal
-        .read(None, None)
-        .iter()
-        .filter(|r| record_str(r, "run_id") == run_id)
-        .count() as i64;
+    let all_records = journal.read(None, None);
+    let journal_records = all_records.iter().filter(|r| record_str(r, "run_id") == run_id).count() as i64;
+    // v0.4.3 D8 (T-21): the class order, from this same whole-journal read, so the page's poll
+    // never reads the journal. A generated cache the next run rebuilds: a failed write keeps the
+    // old file and costs the run nothing.
+    let _ = crate::surface::write_course_order(vault, &all_records);
     let step_records: Vec<crate::ledger::Record> = steps.iter().map(step_record).collect();
     let end = end_run(
         vault,
@@ -3377,6 +3378,7 @@ events:\n  - uid: \"ics:evt-1\"\n    summary: \"Career Fair Game Plan\"\n    sta
         run(&vault, Some("2026-08-28"), "manual", None).unwrap();
         assert!(!vault.join("state").join("calendar-series.json").exists());
         assert!(!vault.join("state").join("plan.json").exists());
+        assert!(!vault.join("state").join("course-order.json").exists(), "no courses/, no order file");
         assert!(!vault.join("commitments").exists());
         assert!(md_names(&vault.join("approvals"), "commitment-check-").is_empty());
         let recs = run_records(&vault);
@@ -3820,6 +3822,30 @@ events:\n  - uid: \"ics:evt-1\"\n    summary: \"Career Fair Game Plan\"\n    sta
         let cards = checks(&vault, "approvals");
         assert_eq!(cards.len(), 1, "{cards:?}");
         assert_eq!(meta_str(&vault.join("approvals").join(&cards[0]), "source_uid"), "gcal-series:cs100aa");
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// v0.4.3 D8 (T-21): `rank` writes `state/course-order.json` from the whole journal, and only
+    /// when `courses/` holds a note.
+    #[test]
+    fn rank_writes_the_course_order_only_when_courses_holds_a_note() {
+        let vault = p16_vault("t21order");
+        // `cs-100`'s `create` record, as the wizard journals it, so `detect_external` adds none.
+        let mut spec = crate::journal::NewRecord::new("create", "courses/cs-100.md", "student", "dashboard");
+        spec.id = Some("course_00000000c1");
+        spec.ts = Some("2026-09-06T12:00:00.000Z".into());
+        Journal::new(&vault).append(&mut crate::journal::make_record(spec).unwrap()).unwrap();
+        rank_p16(&vault, P16_MONDAY, Vec::new());
+        assert_eq!(
+            std::fs::read_to_string(vault.join("state").join("course-order.json")).ok().as_deref(),
+            Some("{\"cs-100\": \"2026-09-06\"}\n")
+        );
+        let _ = std::fs::remove_dir_all(&vault);
+
+        let vault = p16_vault("t21noorder");
+        std::fs::remove_file(vault.join("courses").join("cs-100.md")).unwrap();
+        rank_p16(&vault, P16_MONDAY, Vec::new());
+        assert!(!vault.join("state").join("course-order.json").exists(), "no course note, no file");
         let _ = std::fs::remove_dir_all(&vault);
     }
 
