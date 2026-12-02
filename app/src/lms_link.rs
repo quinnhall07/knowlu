@@ -472,6 +472,12 @@ pub struct Course {
     /// a name is `courses_from_json`; every reader downstream takes it from here.
     #[serde(default)]
     pub label: String,
+    /// v0.4.6 C12 (spec D1.2, D2.4): the school system's own end for the course, as the system wrote
+    /// it: the course's own `DateRange` end, or, for a course that takes its dates from its term, the
+    /// fetched term's. Blackboard only; Canvas gets none. Absent from the JSON when unknown, so an
+    /// undated course still goes out with four keys. The engine turns it into a vault-local date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<String>,
 }
 
 /// Both shapes, one reader (spec §11a R-OB-2). Blackboard Ultra answers
@@ -481,10 +487,16 @@ pub struct Course {
 /// as its curated row's Canvas path is. **Never panics and never guesses**: a body it does not
 /// recognise is an empty list, and an empty list is what puts the typed-codes fallback on screen.
 pub fn courses_from_json(body: &str) -> Vec<Course> {
-    read_courses(body, |_| true)
+    read_courses(body, &std::collections::BTreeMap::new(), |_| true)
 }
 
-fn read_courses(body: &str, keep: impl Fn(&serde_json::Value) -> bool) -> Vec<Course> {
+/// `term_ends` maps a fetched term's id to its end ([`term_end`]); a course that takes its dates from
+/// a term not in it carries no end.
+fn read_courses(
+    body: &str,
+    term_ends: &std::collections::BTreeMap<String, String>,
+    keep: impl Fn(&serde_json::Value) -> bool,
+) -> Vec<Course> {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(body) else { return Vec::new() };
     let items: Vec<&serde_json::Value> = match (&v, v.get("results")) {
         (serde_json::Value::Array(a), _) => a.iter().collect(),
@@ -523,7 +535,11 @@ fn read_courses(body: &str, keep: impl Fn(&serde_json::Value) -> bool) -> Vec<Co
             .map(knowlu_engine::ingest::slugify)
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| knowlu_engine::ingest::slugify(if name.is_empty() { &code } else { &name }));
-        out.push(Course { code, name, slug, label: label.unwrap_or_default() });
+        let c = course_of(it);
+        let ends = range_end(c).or_else(|| {
+            defers_to_term(c).then(|| term_id_of(c).and_then(|t| term_ends.get(t)).cloned()).flatten()
+        });
+        out.push(Course { code, name, slug, label: label.unwrap_or_default(), ends });
     }
     out
 }
@@ -542,11 +558,17 @@ fn is_off(x: &serde_json::Value) -> bool {
     matches!(availability_text(x, "available").as_deref(), Some("no" | "disabled"))
 }
 
+/// A `DateRange`'s `end`, as written, when this reader can parse it. Anything else — no type, no end,
+/// a bare local time with no zone — has no end.
+fn range_end(x: &serde_json::Value) -> Option<String> {
+    if !duration_text(x, "type").is_some_and(|t| t.eq_ignore_ascii_case("DateRange")) { return None; }
+    duration_text(x, "end").filter(|e| e.parse::<jiff::Timestamp>().is_ok())
+}
+
 /// A `DateRange` that has an `end` this reader can parse, and that end is before `now`. Anything else
 /// — no type, no end, a bare local time with no zone — is not an ended range: it keeps the course.
 fn range_ended(x: &serde_json::Value, now: jiff::Timestamp) -> bool {
-    duration_text(x, "type").is_some_and(|t| t.eq_ignore_ascii_case("DateRange"))
-        && duration_text(x, "end").and_then(|e| e.parse::<jiff::Timestamp>().ok()).is_some_and(|e| e < now)
+    range_end(x).and_then(|e| e.parse::<jiff::Timestamp>().ok()).is_some_and(|e| e < now)
 }
 
 /// The course object of a Blackboard membership, or the item itself in a shape that has none.
@@ -569,6 +591,13 @@ pub enum TermEnd { Dates, Off }
 pub fn term_state(term_json: &str, now: jiff::Timestamp) -> Option<TermEnd> {
     let t = serde_json::from_str::<serde_json::Value>(term_json).ok()?;
     if range_ended(&t, now) { Some(TermEnd::Dates) } else if is_off(&t) { Some(TermEnd::Off) } else { None }
+}
+
+/// When a term ends, by its own `DateRange` (v0.4.6 C12): the end as written, or `None` when the term
+/// has no end this reader can parse. `term_state` says only *whether* a term has ended; a course
+/// that takes its dates from its term is dated by this.
+pub fn term_end(term_json: &str) -> Option<String> {
+    range_end(&serde_json::from_str::<serde_json::Value>(term_json).ok()?)
 }
 
 /// Has this term ended, by dates or by being switched off? (`term_state` says which.)
@@ -617,7 +646,18 @@ pub fn current_courses_from_json(
     now: jiff::Timestamp,
     ended_terms: &std::collections::BTreeMap<String, TermEnd>,
 ) -> Vec<Course> {
-    read_courses(body, |it| {
+    dated_current_courses_from_json(body, now, ended_terms, &std::collections::BTreeMap::new())
+}
+
+/// [`current_courses_from_json`], with each fetched term's end ([`term_end`]) to date the courses that
+/// take their dates from it (v0.4.6 C12). The filter is the same; only `ends` differs.
+pub fn dated_current_courses_from_json(
+    body: &str,
+    now: jiff::Timestamp,
+    ended_terms: &std::collections::BTreeMap<String, TermEnd>,
+    term_ends: &std::collections::BTreeMap<String, String>,
+) -> Vec<Course> {
+    read_courses(body, term_ends, |it| {
         let c = course_of(it);
         let term_hides = defers_to_term(c)
             && term_id_of(c).and_then(|t| ended_terms.get(t)).is_some_and(|end| {
@@ -736,13 +776,16 @@ pub fn capture_courses(app: tauri::AppHandle, unitid: String) -> Value {
     // be fetched, read or reached in time is a term that has not ended.
     let now = jiff::Timestamp::now();
     let started = std::time::Instant::now();
+    // The same answer also says when the term ends, which dates the courses that defer to it.
     let mut ended = std::collections::BTreeMap::new();
+    let mut term_ends = std::collections::BTreeMap::new();
     for id in deferred_term_ids(&body, now).into_iter().take(TERM_FETCH_MAX) {
         let Some(limit) = term_fetch_limit(started.elapsed()) else { break };
-        let end = term_url(&url, &id).and_then(|u| get(&u, limit)).and_then(|t| term_state(&t, now));
-        if let Some(end) = end { ended.insert(id, end); }
+        let Some(text) = term_url(&url, &id).and_then(|u| get(&u, limit)) else { continue };
+        if let Some(end) = term_state(&text, now) { ended.insert(id.clone(), end); }
+        if let Some(at) = term_end(&text) { term_ends.insert(id, at); }
     }
-    let courses = current_courses_from_json(&body, now, &ended);
+    let courses = dated_current_courses_from_json(&body, now, &ended, &term_ends);
     if courses.is_empty() {
         return no_courses();
     }

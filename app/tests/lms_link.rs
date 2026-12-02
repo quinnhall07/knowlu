@@ -797,3 +797,93 @@ fn a_term_request_never_runs_past_the_budget() {
     let src = std::fs::read_to_string("src/lms_link.rs").expect("src/lms_link.rs");
     assert!(src.contains("term_fetch_limit(started.elapsed())"), "the capture asks the clamp before every term");
 }
+
+// ---- When a course ends (v0.4.6 C12; spec D1.2, D2.4) ---------------------------------------------
+// A Blackboard course carries the school system's own end for it: its own `DateRange` end, or, for a
+// course that takes its dates from its term, that term's `DateRange` end when the term was fetched.
+// The end is handed on as the system wrote it; the engine turns it into a vault-local date.
+
+#[test]
+fn a_terms_end_is_read_from_its_date_range_and_from_nothing_else() {
+    use knowlu::lms_link::term_end;
+    let dr = |end: &str| format!(r#"{{"id":"_77_1","availability":{{"available":"Yes","duration":{{"type":"DateRange","start":"2027-01-11T05:00:00Z","end":"{end}"}}}}}}"#);
+    assert_eq!(term_end(&dr("2027-05-07T04:00:00.000Z")).as_deref(), Some("2027-05-07T04:00:00.000Z"));
+    // An end that has passed is still an end: whether it hides a course is `term_state`'s question.
+    assert_eq!(term_end(&dr("2026-05-08T04:00:00.000Z")).as_deref(), Some("2026-05-08T04:00:00.000Z"));
+    for none in [
+        r#"{"availability":{"available":"Yes"}}"#,
+        r#"{"availability":{"duration":{"type":"Continuous","end":"2027-05-07T04:00:00Z"}}}"#,
+        r#"{"availability":{"duration":{"type":"DateRange"}}}"#,
+        r#"{"availability":{"duration":{"type":"DateRange","end":"later"}}}"#,
+        r#"{"availability":{"duration":{"type":"DateRange","end":"2027-05-07T04:00:00"}}}"#,
+        "{}", "", "not json", "null",
+    ] {
+        assert_eq!(term_end(none), None, "{none}");
+    }
+}
+
+#[test]
+fn a_blackboard_course_carries_its_own_end_or_its_fetched_terms_and_otherwise_none() {
+    use knowlu::lms_link::{courses_from_json, dated_current_courses_from_json};
+    let now = t("2027-01-20T12:00:00Z");
+    let no_ended = std::collections::BTreeMap::new();
+    let term_ends: std::collections::BTreeMap<String, String> =
+        [("_7_1".to_string(), "2027-05-08T04:00:00.000Z".to_string())].into();
+    let body = r#"{"results":[
+      {"courseId":"_1_1","course":{"name":"Invented Studies 201","availability":{"available":"Yes","duration":{"type":"DateRange","start":"2027-01-11T05:00:00.000Z","end":"2027-05-07T04:00:00.000Z"}}}},
+      {"courseId":"_2_1","course":{"name":"Invented Studies 202","termId":"_7_1","availability":{"available":"Term"}}},
+      {"courseId":"_3_1","course":{"name":"Invented Studies 203","termId":"_7_1","availability":{"available":"Yes","duration":{"type":"Term"}}}},
+      {"courseId":"_4_1","course":{"name":"Invented Studies 204","termId":"_8_1","availability":{"available":"Term"}}},
+      {"courseId":"_5_1","course":{"name":"Invented Studies 205","termId":"_7_1","availability":{"available":"Yes","duration":{"type":"Continuous"}}}},
+      {"courseId":"_6_1","course":{"name":"Invented Studies 206"}},
+      {"courseId":"_7_1","course":{"name":"Invented Studies 207","availability":{"duration":{"type":"DateRange","end":"2027-05-07T04:00:00"}}}}
+    ]}"#;
+    let got = dated_current_courses_from_json(body, now, &no_ended, &term_ends);
+    let ends: Vec<Option<&str>> = got.iter().map(|c| c.ends.as_deref()).collect();
+    assert_eq!(
+        ends,
+        [
+            Some("2027-05-07T04:00:00.000Z"), // its own date range
+            Some("2027-05-08T04:00:00.000Z"), // its term's, which was fetched
+            Some("2027-05-08T04:00:00.000Z"), // takes its term's dates by duration
+            None,                             // its term was not fetched
+            None,                             // continuous: its term is not its dates
+            None,                             // no dates at all
+            None,                             // an end with no zone is not an end this reader can hand on
+        ],
+        "{got:?}"
+    );
+    // The plain reader knows no terms, so only a course's own range dates it.
+    let plain = courses_from_json(body);
+    assert_eq!(plain[0].ends.as_deref(), Some("2027-05-07T04:00:00.000Z"));
+    assert!(plain[1..].iter().all(|c| c.ends.is_none()), "{plain:?}");
+    // Canvas gets no end (spec §4 item 1).
+    let canvas = r#"[{"course_code":"INV 201","name":"Invented Studies 201","end_at":"2027-05-07T04:00:00Z"}]"#;
+    assert_eq!(courses_from_json(canvas)[0].ends, None);
+}
+
+/// A dated course goes out to the page with a fifth key, `ends`, and an undated one still with four
+/// (`a_captured_course_is_exactly_what_the_wizard_plan_takes_back`).
+#[test]
+fn a_dated_course_serialises_its_end_and_an_undated_one_does_not() {
+    use knowlu::lms_link::courses_from_json;
+    let body = r#"{"results":[{"courseId":"_1_1","course":{"name":"INV 201 Invented Studies","availability":{"duration":{"type":"DateRange","end":"2027-05-07T04:00:00.000Z"}}}}]}"#;
+    let v = serde_json::to_value(courses_from_json(body).remove(0)).expect("serialize");
+    let mut keys: Vec<&str> = v.as_object().expect("an object").keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["code", "ends", "label", "name", "slug"], "{v}");
+    assert_eq!(v["ends"], "2027-05-07T04:00:00.000Z");
+}
+
+/// The capture reads each fetched term's end from the same body it reads the term's state from, and
+/// hands those ends to the dated reader.
+#[test]
+fn the_capture_dates_a_course_by_the_term_it_already_fetched() {
+    let src = std::fs::read_to_string("src/lms_link.rs").expect("src/lms_link.rs");
+    let at = src.find("pub fn capture_courses").expect("capture_courses");
+    let tail = &src[at..];
+    let body = &tail[..tail.find("\n}\n").map(|e| e + 2).unwrap_or(tail.len())];
+    assert!(body.contains("term_end("), "{body}");
+    assert!(body.contains("dated_current_courses_from_json(&body, now, &ended, &term_ends)"), "{body}");
+    assert_eq!(body.matches("get(&u, limit)").count(), 1, "one request per term, not a second for its end:\n{body}");
+}
