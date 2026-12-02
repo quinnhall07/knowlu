@@ -302,8 +302,12 @@ pub fn task_link(vault: &Path, id: &str) -> Result<String, String> {
 /// survives.
 ///
 /// - `false` for an id that is not a valid note id (plan P11): there is nothing to look up.
-/// - `false` when the student set `link` (`Journal::human_edited`): a human `set` record, under
-///   either human token, at any time, whatever came after it.
+/// - `false` when the student set `link` (`Journal::human_set`): a human `set` record, or a human
+///   `create` whose `new` holds `link`, under either human token, at any time, whatever came after
+///   it. The `create` half matters: `rank` journals a note made by hand, or a copy of a source's
+///   note that `ensure_ids` re-id'd, as the student's `create` with its whole frontmatter
+///   (`passes::detect_external`), and that link is the student's though no `set` follows it. A
+///   human `create` with no `link` key decides nothing, so a hand-made task is still backfilled.
 /// - Otherwise `true` exactly when the link on disk equals the journal's last value for
 ///   `(id, link)`: the `new` of `journal::latest_by_field`'s entry, folded over **all** the note's
 ///   records (plan P9), because a note a source created with its link holds it inside the `create`
@@ -315,7 +319,7 @@ pub fn source_may_set_link(journal: &mut Journal, id: &str, on_disk: Option<&Yam
     if !crate::ids::is_id(id) {
         return false;
     }
-    if journal.human_edited(id, FIELD).is_some() {
+    if journal.human_set(id, FIELD).is_some() {
         return false;
     }
     let records = journal.records_for(id, None);

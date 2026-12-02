@@ -1247,6 +1247,29 @@ fn a_human_set_stays_decisive_after_a_later_source_set() {
     assert!(!may_set(v, Some(&disk(SECOND))));
 }
 
+/// Judge once covers a human `create` that holds the link (`Journal::human_set`). `rank` journals a
+/// note made by hand, or a copy of a source's note re-id'd by `ensure_ids`, as the student's
+/// `create` with its whole frontmatter: that link is the student's, though no `set` follows it.
+#[test]
+fn a_human_create_holding_the_link_blocks_the_source() {
+    for (i, human) in [HUMAN_ACTOR, LEGACY_HUMAN_ACTOR].into_iter().enumerate() {
+        let s = Scratch::new(&format!("guard-human-create-{i}"));
+        let v = s.path();
+        record(v, EARLIER, human, "create", NOTE, None, json!({ "id": NOTE, "link": FIRST }));
+        assert!(!may_set(v, Some(&disk(FIRST))), "{human}: the disk is the create's value, and a human made it");
+    }
+}
+
+/// A human `create` without a `link` key decides nothing about the link, so an existing task made by
+/// hand still gets its link backfilled (D4).
+#[test]
+fn a_human_create_without_a_link_leaves_the_link_to_the_source() {
+    let s = Scratch::new("guard-human-create-no-link");
+    let v = s.path();
+    record(v, EARLIER, HUMAN_ACTOR, "create", NOTE, None, json!({ "id": NOTE, "title": "Lab 5" }));
+    assert!(may_set(v, None));
+}
+
 /// P9: the note was created with its link and never set since, so its only record of the link is
 /// inside the `create` record's `new`.
 #[test]
