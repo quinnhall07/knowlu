@@ -1523,7 +1523,7 @@ pub struct Texts {
 
 // -------------------------------------------------------------------------------------------
 // The read-only approvals scan and the rails (console spec §4.4-§4.7): decisions,
-// good_to_know, issues_panel, closed_this_week, runs_panel, gauge.
+// good_to_know, issues_panel, closed_within, runs_panel, gauge.
 // -------------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1930,17 +1930,25 @@ fn closed_task(vault: &Path, rel: &str) -> Option<Task> {
     (crate::ids::kind_for(&path, Some(&meta)) == "task" && !reopened).then_some(task)
 }
 
-/// Last 7 days of the journal: progress → 100, status → done/archived, or a delete (S2 §7.3) — of a
-/// task, only. One row per note, in the order of each note's latest close (a re-open takes the row
-/// off and a later close puts it back at that close). A record's path is followed through any later
-/// `move` or `delete` of a listed note, so the note is read where it lives now: [`closed_task`]
-/// decides whether it is a task still closed, and gives the row its title and class. A note that
-/// cannot be read there is not listed. Reads only.
+/// The days `State`'s `closed_this_week` reads: the poll reads only this bounded slice of the journal.
+pub const CLOSED_THIS_WEEK_DAYS: i64 = 7;
+
+/// The days [`closed_tasks`] reads (F-20, v0.4.3 D5): a 16-week term, loaded only when the student
+/// asks ("Show earlier"), never on a poll.
+pub const CLOSED_TASKS_DAYS: i64 = 120;
+
+/// The last `days` days of the journal: progress → 100, status → done/archived, or a delete (S2
+/// §7.3) — of a task, only. One row per note, in the order of each note's latest close (a re-open
+/// takes the row off and a later close puts it back at that close). A record's path is followed
+/// through any later `move` or `delete` of a listed note, so the note is read where it lives now:
+/// [`closed_task`] decides whether it is a task still closed, and gives the row its title and class.
+/// A note that cannot be read there is not listed. Reads only. `State` reads
+/// [`CLOSED_THIS_WEEK_DAYS`]; [`closed_tasks`] reads [`CLOSED_TASKS_DAYS`].
 ///
 /// `lapsed` (S2 §7.3) needs S3's `status: lapsed`, which no note carries yet; the mark set here is
 /// what the journal can prove today, and this doc comment is the anatomy entry that says so.
-pub fn closed_this_week(vault: &Path, now: DateTime, journal: &mut crate::journal::Journal) -> Vec<Closed> {
-    let since = crate::scheduling::add_days(now.date(), -7).to_string();
+pub fn closed_within(vault: &Path, now: DateTime, days: i64, journal: &mut crate::journal::Journal) -> Vec<Closed> {
+    let since = crate::scheduling::add_days(now.date(), -days).to_string();
     // Both sides compared at second precision: a record's `ts` carries milliseconds and a `Z`
     // the formatted bound does not, so comparing the raw strings would make a record from the
     // very same second as `now` sort after it (a false "not closed yet").
@@ -2050,6 +2058,17 @@ pub fn closed_this_week(vault: &Path, now: DateTime, journal: &mut crate::journa
             Some(row)
         })
         .collect()
+}
+
+/// F-20 (v0.4.3, D5): the tasks closed in the last [`CLOSED_TASKS_DAYS`], in `State`'s
+/// `closed_this_week` row shape, Undo included. Loaded when the student asks, never on a poll:
+/// reading a term of journal on every poll would cost more than anything else in `State`. `now` is
+/// converted to UTC here, as `build_state` does, because the bound compares against journal `ts`
+/// values. Reads only.
+pub fn closed_tasks(vault: &Path, now: &jiff::Zoned) -> Vec<Closed> {
+    let now_utc = now.timestamp().to_zoned(jiff::tz::TimeZone::UTC).datetime();
+    let mut journal = crate::journal::Journal::new(vault);
+    closed_within(vault, now_utc, CLOSED_TASKS_DAYS, &mut journal)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -2679,7 +2698,7 @@ fn build_state_with(
         coming_up: coming_up(vault, today, civil),
         nav_counts: nav_counts(&l, today, ar.pending, good.len() as i64, issues.open_count, runs.warn_count),
         good_to_know: good,
-        closed_this_week: closed_this_week(vault, now_utc, &mut journal),
+        closed_this_week: closed_within(vault, now_utc, CLOSED_THIS_WEEK_DAYS, &mut journal),
         runs_panel: runs,
         issues_panel: issues,
         unreadable: l.unreadable.iter().map(|n| format!("tasks/{n}")).collect(),
@@ -3384,7 +3403,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------------------------
-    // Task 7: read_approvals, decisions, good_to_know, issues_panel, closed_this_week,
+    // Task 7: read_approvals, decisions, good_to_know, issues_panel, closed_within,
     // runs_panel, gauge.
     // -----------------------------------------------------------------------------------------
 
@@ -3519,7 +3538,7 @@ mod tests {
         plant(d, "2026-08-27T18:00:00.000Z");
 
         drop(plant);
-        let closed = closed_this_week(&dir, TODAY.at(9, 0, 0, 0), &mut journal);
+        let closed = closed_within(&dir, TODAY.at(9, 0, 0, 0), 7, &mut journal);
         assert_eq!(closed.iter().map(|c| (c.path.as_str(), c.mark.as_str())).collect::<Vec<_>>(), [("tasks/a.md", "me"), ("tasks/b.md", "agent"), ("tasks/c.md", "system")]);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3557,7 +3576,7 @@ mod tests {
             spec.device = Some("d".to_string());
             journal.append(&mut crate::journal::make_record(spec).unwrap()).unwrap();
         }
-        let closed = closed_this_week(&dir, TODAY.at(9, 0, 0, 0), &mut journal);
+        let closed = closed_within(&dir, TODAY.at(9, 0, 0, 0), 7, &mut journal);
         assert_eq!(
             closed.iter().map(|c| (c.path.as_str(), c.undo)).collect::<Vec<_>>(),
             [
@@ -3620,7 +3639,7 @@ mod tests {
         closed_note(&dir, "commitments/shift.md", "id: cmt_0000000000\ntitle: \"Shift\"\nstatus: done");
         plant_record(&mut journal, "set", "commitments/shift.md", Some("status"), serde_json::json!("done"), "2026-08-27T16:00:00.000Z");
 
-        let closed = closed_this_week(&dir, TODAY.at(9, 0, 0, 0), &mut journal);
+        let closed = closed_within(&dir, TODAY.at(9, 0, 0, 0), 7, &mut journal);
         assert_eq!(
             closed.iter().map(|c| (c.path.as_str(), c.title.as_str(), c.course.as_deref())).collect::<Vec<_>>(),
             [
@@ -3656,7 +3675,7 @@ mod tests {
         plant_record(&mut journal, "set", "tasks/d.md", Some("status"), done(), "2026-08-27T15:00:00.000Z");
         plant_record(&mut journal, "set", "tasks/c.md", Some("status"), done(), "2026-08-27T16:00:00.000Z");
 
-        let closed = closed_this_week(&dir, TODAY.at(9, 0, 0, 0), &mut journal);
+        let closed = closed_within(&dir, TODAY.at(9, 0, 0, 0), 7, &mut journal);
         assert_eq!(closed.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["D", "C"]);
         assert_eq!(closed[1].when, local_stamp(&dir, "2026-08-27T16:00:00.000Z"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -3678,7 +3697,7 @@ mod tests {
         plant_record(&mut journal, "move", "tasks/f.md", None, serde_json::json!("archive/f.md"), "2026-08-27T14:00:00.000Z");
         plant_record(&mut journal, "set", "archive/f.md", Some("status"), serde_json::json!("active"), "2026-08-27T15:00:00.000Z");
 
-        let closed = closed_this_week(&dir, TODAY.at(9, 0, 0, 0), &mut journal);
+        let closed = closed_within(&dir, TODAY.at(9, 0, 0, 0), 7, &mut journal);
         assert_eq!(closed.iter().map(|c| (c.path.as_str(), c.title.as_str())).collect::<Vec<_>>(), [("tasks/e.md", "E")]);
         assert_eq!(closed[0].when, local_stamp(&dir, "2026-08-27T12:00:00.000Z"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -3696,7 +3715,7 @@ mod tests {
         plant_record(&mut journal, "set", "tasks/b.md", Some("status"), serde_json::json!("done"), "2026-08-27T11:00:00.000Z");
         plant_record(&mut journal, "delete", "tasks/a.md", None, serde_json::json!("archive/a.md"), "2026-08-27T12:00:00.000Z");
 
-        let closed = closed_this_week(&dir, TODAY.at(9, 0, 0, 0), &mut journal);
+        let closed = closed_within(&dir, TODAY.at(9, 0, 0, 0), 7, &mut journal);
         assert_eq!(closed.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["B", "A"]);
         assert_eq!(closed[1].when, local_stamp(&dir, "2026-08-27T12:00:00.000Z"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -3718,7 +3737,7 @@ mod tests {
         plant_record(&mut journal, "set", "tasks/read-ch-3.md", Some("status"), done(), "2026-08-27T13:00:00.000Z");
 
         let rows = |journal: &mut crate::journal::Journal| {
-            closed_this_week(&dir, TODAY.at(9, 0, 0, 0), journal).into_iter().map(|c| (c.title, c.course)).collect::<Vec<_>>()
+            closed_within(&dir, TODAY.at(9, 0, 0, 0), 7, journal).into_iter().map(|c| (c.title, c.course)).collect::<Vec<_>>()
         };
         let row = |course: &str| ("Read ch 3".to_string(), Some(course.to_string()));
         assert_eq!(rows(&mut journal), [row("PHY 101"), row("ENG 102")]);
@@ -3726,6 +3745,43 @@ mod tests {
         plant_record(&mut journal, "set", "tasks/read-ch-3.md", Some("status"), serde_json::json!("active"), "2026-08-27T14:00:00.000Z");
         closed_note(&dir, "tasks/read-ch-3.md", "title: \"Read ch 3\"\ncourse: \"ENG 102\"\nstatus: active");
         assert_eq!(rows(&mut journal), [row("PHY 101")]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// F-20 (v0.4.3, D5): `closed_tasks` reaches back 120 days in `State`'s row shape, Undo
+    /// included, while `State` keeps its 7 days. A close 119 days back is listed; one 121 days back
+    /// is not.
+    #[test]
+    fn closed_tasks_reaches_back_a_term_and_state_keeps_its_week() {
+        let dir = closed_vault("term");
+        let mut journal = crate::journal::Journal::new(&dir);
+        let back = |days: i64| format!("{}T10:00:00.000Z", crate::scheduling::add_days(TODAY, -days));
+        for (stem, days) in [("old", 121), ("term", 119), ("month", 30), ("week", 3)] {
+            closed_note(&dir, &format!("tasks/{stem}.md"), &format!("title: \"{stem}\"\nstatus: done"));
+            if stem == "month" {
+                // The completion agent's close, still `status: done`: Undo is offered a month on.
+                let rel = "tasks/month.md".to_string();
+                let mut spec = crate::journal::NewRecord::new("set", &rel, crate::completion::ACTOR, "dashboard");
+                spec.field = Some("status");
+                spec.old = serde_json::json!("active");
+                spec.new = serde_json::json!("done");
+                spec.ts = Some(back(days));
+                spec.device = Some("d".to_string());
+                journal.append(&mut crate::journal::make_record(spec).unwrap()).unwrap();
+            } else {
+                plant_record(&mut journal, "set", &format!("tasks/{stem}.md"), Some("status"), serde_json::json!("done"), &back(days));
+            }
+        }
+        let now = TODAY.at(9, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
+
+        let older = closed_tasks(&dir, &now);
+        assert_eq!(older.iter().map(|c| (c.title.as_str(), c.undo)).collect::<Vec<_>>(), [("term", false), ("month", true), ("week", false)]);
+        assert_eq!(older[1].when, local_stamp(&dir, &back(30)));
+
+        let state = build_state(&dir, View::Today, TODAY, &now, None);
+        assert_eq!(state.closed_this_week.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["week"]);
+        assert_eq!(state.closed_this_week, closed_within(&dir, now.datetime(), 7, &mut journal));
+        assert_eq!(serde_json::to_value(&state.closed_this_week[0]).unwrap(), serde_json::to_value(&older[2]).unwrap(), "the same row shape");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3753,7 +3809,7 @@ mod tests {
             spec.device = Some("d".to_string());
             journal.append(&mut crate::journal::make_record(spec).unwrap()).unwrap();
         }
-        let closed = closed_this_week(&dir, TODAY.at(9, 0, 0, 0), &mut journal);
+        let closed = closed_within(&dir, TODAY.at(9, 0, 0, 0), 7, &mut journal);
         assert_eq!(
             closed.iter().map(|c| (c.path.as_str(), c.mark.as_str())).collect::<Vec<_>>(),
             [("tasks/s.md", "me"), ("tasks/q.md", "me"), ("tasks/g.md", "agent")]
@@ -4247,10 +4303,10 @@ mod tests {
         // progress 100 + status done in ONE write → one journal moment → one row.
         crate::write::write_literals(&v, &id, &[("progress".into(), "100".into()), ("status".into(), "done".into())], &ctx, &mut j, &Default::default()).unwrap();
         let now = crate::journal::now_ts(None).parse::<jiff::Timestamp>().unwrap().to_zoned(jiff::tz::TimeZone::UTC).datetime();
-        let rows = closed_this_week(&v, now, &mut j);
+        let rows = closed_within(&v, now, 7, &mut j);
         assert_eq!(rows.iter().filter(|r| r.id.as_deref() == Some(id.as_str())).count(), 1);
         let past = now.checked_sub(jiff::Span::new().days(1)).unwrap();
-        assert!(closed_this_week(&v, past, &mut j).iter().all(|r| r.id.as_deref() != Some(id.as_str())), "a record after `now` is not closed yet");
+        assert!(closed_within(&v, past, 7, &mut j).iter().all(|r| r.id.as_deref() != Some(id.as_str())), "a record after `now` is not closed yet");
     }
 
     #[test]
