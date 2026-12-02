@@ -405,25 +405,31 @@ pub fn reach(notes: &[GradeNote], basis: Basis, now: jiff::civil::DateTime) -> O
     if graded == 0 || remaining == 0 {
         return None;
     }
-    let need = |floor: f64| round1((floor * (possible + rest) / 100.0 - earned) / rest * 100.0);
+    // Tested unrounded, so a need of 0.04 is not secured and one of 100.04 is not listed; only the
+    // number shown is rounded.
+    const EPS: f64 = 1e-9;
+    let raw = |floor: f64| (floor * (possible + rest) / 100.0 - earned) / rest * 100.0;
     let letters = SCALE
         .iter()
-        .map(|(floor, letter)| Need { letter, need: need(*floor) })
-        .filter(|n| n.need > 0.0 && n.need <= 100.0)
+        .filter_map(|(floor, letter)| {
+            let r = raw(*floor);
+            (r > EPS && r <= 100.0 + EPS).then(|| Need { letter, need: round1(r) })
+        })
         .take(4)
         .collect();
-    let secured = SCALE.iter().find(|(floor, _)| need(*floor) <= 0.0).map(|(_, l)| *l);
+    let secured = SCALE.iter().find(|(floor, _)| raw(*floor) <= EPS).map(|(_, l)| *l);
     Some(Reach { remaining, missed, letters, secured })
 }
 
-/// Every category named by an item that is not removed, by name, each with its unweighted average
-/// (D3). Items with no category are left out; missed work is in no average.
+/// Every category named by an item that counts and is not removed, by name, each with its
+/// unweighted average (D3). Items with no category are left out, and so is a category none of
+/// whose items count; missed work is in no average.
 pub fn category_averages(notes: &[GradeNote]) -> Vec<CategoryAverage> {
     let mut sums: std::collections::BTreeMap<&str, (f64, f64)> = Default::default();
-    for n in notes.iter().filter(|n| n.kind == Kind::Item && n.status != Status::Removed) {
+    for n in notes.iter().filter(|n| n.kind == Kind::Item && n.counts && n.status != Status::Removed) {
         let Some(category) = n.category.as_deref() else { continue };
         let sum = sums.entry(category).or_default();
-        if let (Status::Graded, true, Some(score), Some(out_of)) = (n.status, n.counts, n.score, n.possible) {
+        if let (Status::Graded, Some(score), Some(out_of)) = (n.status, n.score, n.possible) {
             if out_of > 0.0 {
                 sum.0 += score;
                 sum.1 += out_of;
@@ -1493,6 +1499,19 @@ mod tests {
     }
 
     #[test]
+    fn a_need_that_rounds_to_zero_is_not_secured() {
+        // E 91.296, P 100, R 10: B (83) needs 0.04, which shows as 0.0 but is not secured; a zero
+        // on the rest gives 91.296 / 110 = 82.996%, a B-.
+        let notes = [
+            item(Some(91.296), 100.0, Status::Graded, None, None),
+            item(None, 10.0, Status::InProgress, None, None),
+        ];
+        let r = reach_of(&notes).unwrap();
+        assert_eq!(r.secured, Some("B\u{2212}"));
+        assert_eq!(needs(&r), [("A\u{2212}", 77.0), ("B+", 44.0), ("B", 0.0)]);
+    }
+
+    #[test]
     fn no_reach_off_basis_points_with_nothing_graded_or_with_nothing_left() {
         let left = item(None, 100.0, Status::NotSubmitted, None, None);
         let graded = item(Some(80.0), 100.0, Status::Graded, None, None);
@@ -1510,7 +1529,10 @@ mod tests {
     fn category_averages_are_unweighted_points_over_graded_counting_items() {
         let mut uncounted = item(Some(0.0), 10.0, Status::Graded, None, Some("Quizzes"));
         uncounted.counts = false;
+        let mut practice = item(Some(7.0), 10.0, Status::Graded, None, Some("Practice"));
+        practice.counts = false;
         let notes = [
+            practice,
             item(Some(8.0), 10.0, Status::Graded, None, Some("Quizzes")),
             item(Some(9.0), 10.0, Status::Graded, None, Some("Quizzes")),
             uncounted,
@@ -1529,7 +1551,8 @@ mod tests {
                 ("Labs".to_string(), 0.0, 0.0, None),
                 ("Quizzes".to_string(), 17.0, 20.0, Some(85.0)),
             ],
-            "a missed item is in no average; no category, removed and uncounted items are left out"
+            "a missed item is in no average; no category, removed and uncounted items are left out, \
+             and a category whose items all do not count has no row"
         );
     }
 
