@@ -443,6 +443,53 @@ fn a_rename_after_panel_five_moves_the_login_and_leaves_nothing_behind() {
     assert!(exists(&new), "the entry is still there after a no-op move");
 }
 
+/// v0.4.4 T6, spec D1.2: the move loops every site-table row with a login, so VHL's login moves as
+/// zyBooks' does above, from two generated paths, read through the credential interface.
+#[cfg(windows)]
+#[test]
+fn a_rename_after_panel_five_moves_a_vhl_login_too() {
+    let _credman_guard = CREDMAN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    use knowlu::credentials::{exists, target_for, write};
+    use knowlu::onboarding::retarget_credentials;
+    let from = std::env::temp_dir().join(format!("knowlu-retarget-vhl-from-{}", std::process::id()));
+    let to = std::env::temp_dir().join(format!("knowlu-retarget-vhl-to-{}", std::process::id()));
+    let old = target_for(&knowlu::profiles::id_for(&from), "vhl");
+    let new = target_for(&knowlu::profiles::id_for(&to), "vhl");
+    let (_c1, _c2) = (Cleanup(old.clone()), Cleanup(new.clone()));
+
+    let user = "knowlu-test@example.invalid";
+    let secret = knowlu_engine::ids::new_id("s");
+    write(&old, user, &secret).expect("mint the VHL entry panel 5 would have written");
+
+    let out = retarget_credentials(from.to_string_lossy().to_string(), to.to_string_lossy().to_string());
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["moved"], 1);
+    assert!(!exists(&old), "the VHL entry keyed to the old path is gone");
+    let got = knowlu_engine::wincred::read_credential(&new).expect("the engine reads the moved one");
+    assert_eq!(got.username, user);
+    assert_eq!(got.password.expose(), secret, "byte for byte, through the move");
+}
+
+/// v0.4.4 T6, spec D1.2: panel 5 saves a login only for a site-table row with one. The account's own
+/// `session` entry and a site with no row are refused with today's text, before any write, so this
+/// needs no Credential Manager.
+#[test]
+fn store_credentials_refuses_a_source_that_is_not_a_row_with_a_login() {
+    use knowlu::onboarding::store_credentials;
+    let vault = std::env::temp_dir().join(format!("knowlu-store-refuse-{}", std::process::id()));
+    for source in ["session", "canvas"] {
+        let out = store_credentials(
+            vault.to_string_lossy().to_string(),
+            source.to_string(),
+            "knowlu-test@example.invalid".to_string(),
+            "not-a-real-password".to_string(),
+        );
+        assert_eq!(out["ok"], false, "{source}: {out}");
+        assert_eq!(out["error"], format!("unknown source {source}"), "{out}");
+        assert!(out.get("target").is_none(), "{source}: refused before any write: {out}");
+    }
+}
+
 /// A minimal plan: every checkbox off, the default campus choice, two slots.
 fn base_plan() -> WizardPlan {
     WizardPlan {

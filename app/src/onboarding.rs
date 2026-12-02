@@ -995,15 +995,21 @@ pub fn finish_or_roll_back(root: &Path, dest: &Path, name: Option<String>, plan:
 
 /// Panel 5's write, made the moment the user leaves the panel (decision 3) — the vault folder need
 /// not exist yet: the target is derived from the path the user chose, not from anything on disk.
-/// **The secret is never returned, never logged and never echoed back to the page.**
+/// **The secret is never returned, never logged and never echoed back to the page.** Only a
+/// site-table row with a login is saved (v0.4.4 D1.2); anything else is refused before any write.
 #[tauri::command(async)]
 pub fn store_credentials(vault: String, source: String, user: String, secret: String) -> Value {
-    if !["zybooks", "vhl"].contains(&source.as_str()) { return json!({ "ok": false, "error": format!("unknown source {source}") }); }
+    if !has_login(&source) { return json!({ "ok": false, "error": format!("unknown source {source}") }); }
     let target = crate::credentials::target_for(&profiles::id_for(Path::new(&vault)), &source);
     match crate::credentials::write(&target, &user, &secret) {
         Ok(()) => json!({ "ok": true, "error": Value::Null, "target": target }),
         Err(e) => json!({ "ok": false, "error": e }),
     }
+}
+
+/// Is `source` a site-table row with a login? The one test panel 5's save makes of its source.
+fn has_login(source: &str) -> bool {
+    knowlu_engine::sites::site(source).is_some_and(|row| row.login.is_some())
 }
 
 /// R-P4a-23. Panel 5's write is keyed to `<parent>\<name>` **as it stood then**, and the wizard
@@ -1025,10 +1031,11 @@ pub fn retarget_credentials(from_vault: String, to_vault: String) -> Value {
     let (from_id, to_id) = (profiles::id_for(Path::new(&from_vault)), profiles::id_for(Path::new(&to_vault)));
     if from_id == to_id { return json!({ "ok": true, "error": Value::Null, "moved": 0 }); }
     let mut moved = 0;
-    for source in ["zybooks", "vhl"] {
+    // v0.4.4 D1.2: every site-table row with a login, read through the credential interface.
+    for source in knowlu_engine::sites::SITES.iter().filter(|row| row.login.is_some()).map(|row| row.id) {
         let old = crate::credentials::target_for(&from_id, source);
         if !crate::credentials::exists(&old) { continue; }
-        let cred = match knowlu_engine::wincred::read_credential(&old) {
+        let cred = match knowlu_engine::credstore::system().read(&old) {
             Ok(c) => c,
             Err(e) => return json!({ "ok": false, "error": format!("{source}: {e}"), "moved": moved }),
         };
