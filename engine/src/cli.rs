@@ -3831,7 +3831,7 @@ events:\n  - uid: \"ics:evt-1\"\n    summary: \"Career Fair Game Plan\"\n    sta
     fn rank_writes_the_course_order_only_when_courses_holds_a_note() {
         let vault = p16_vault("t21order");
         // `cs-100`'s `create` record, as the wizard journals it, so `detect_external` adds none.
-        let mut spec = crate::journal::NewRecord::new("create", "courses/cs-100.md", "student", "dashboard");
+        let mut spec = crate::journal::NewRecord::new("create", "courses/cs-100.md", crate::journal::HUMAN_ACTOR, "dashboard");
         spec.id = Some("course_00000000c1");
         spec.ts = Some("2026-09-06T12:00:00.000Z".into());
         Journal::new(&vault).append(&mut crate::journal::make_record(spec).unwrap()).unwrap();

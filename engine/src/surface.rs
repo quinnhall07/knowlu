@@ -4126,6 +4126,8 @@ mod tests {
                 let mut journal = crate::journal::Journal::new(&vault);
                 let _ = note_detail(&vault, &id, TODAY, &mut journal);
             }
+            // v0.4.3 §7: "Show earlier"'s reader never writes either.
+            let _ = closed_tasks(&vault, &zoned(TODAY));
             assert_eq!(before, snapshot(&vault), "{fixture}: build_state wrote to the vault");
         }
     }
@@ -6305,7 +6307,7 @@ mod courses_tests {
 
     /// One `create` record for `path`, at an exact `ts`, from `device`.
     fn plant_create(v: &Path, path: &str, id: Option<&str>, ts: &str, device: &str) {
-        let mut spec = crate::journal::NewRecord::new("create", path, "student", "dashboard");
+        let mut spec = crate::journal::NewRecord::new("create", path, crate::journal::HUMAN_ACTOR, "dashboard");
         spec.id = id;
         spec.ts = Some(ts.to_string());
         spec.device = Some(device.to_string());
