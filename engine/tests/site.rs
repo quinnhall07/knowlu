@@ -59,6 +59,24 @@ fn the_index_makes_no_claim_the_product_cannot_back() {
     }
 }
 
+/// C28 (legal-pages rewrite, review r1 m4): the FAQ said what Knowlu reads "goes to Knowlu's servers to
+/// plan your day", but the ranking runs on the computer (terms.html); the cloud makes the judgments it
+/// ranks with and, unless the student chose This computer only, keeps a copy of the vault (privacy.html).
+/// The FAQ says so now, and never says "AI" (site brief).
+#[test]
+fn the_faq_says_the_day_is_ranked_on_the_computer() {
+    let index = fs::read_to_string(site("index.html")).expect("site/index.html");
+    let faq = index.split("id=\"questions\"").nth(1).and_then(|f| f.split("</section>").next()).expect("the homepage's FAQ");
+    let text = plain(faq);
+    assert!(!text.contains("servers to plan your day"), "the FAQ still says Knowlu's servers plan the day (C28)");
+    assert!(text.contains("is ranked into your day on your computer"), "the FAQ must say the ranking runs on the computer (C28)");
+    assert!(
+        text.contains("Unless you choose This computer only, a copy of your tasks and notes is also kept in your Knowlu account"),
+        "the FAQ must say the work is also in the account (C28 review I1, privacy.html's promise)"
+    );
+    assert_eq!(says_ai(faq), 0, "the FAQ must not say AI");
+}
+
 #[test]
 fn the_release_drop_folder_stays_in_git() {
     assert!(site("releases/.gitkeep").is_file(), "the drop folder exists in git");
