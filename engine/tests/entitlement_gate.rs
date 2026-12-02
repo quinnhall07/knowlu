@@ -159,6 +159,50 @@ fn cache_path_in_is_exactly_the_apps_profile_folder_layout() {
 }
 
 #[test]
+fn the_app_data_base_is_localappdata_on_windows_home_library_on_a_mac_and_none_elsewhere() {
+    // Sources spec D8.1 and D8.2: one function decides the app-data base, and its pure core takes
+    // the system and the environment as arguments, so every branch is tested on whatever machine
+    // runs this. Each system's variable is tried set, empty and unset, with the other system's
+    // variable set beside it, so neither branch can read the other's.
+    fn env<'a>(set: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name| set.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string())
+    }
+    // Windows: a non-empty `LOCALAPPDATA`, exactly as `gate` has always read it.
+    assert_eq!(
+        entitle::app_data_base_for("windows", env(&[("LOCALAPPDATA", "C:\\fake-appdata"), ("HOME", "/fake-home")])),
+        Some(PathBuf::from("C:\\fake-appdata"))
+    );
+    assert_eq!(entitle::app_data_base_for("windows", env(&[("LOCALAPPDATA", ""), ("HOME", "/fake-home")])), None, "windows, empty");
+    assert_eq!(entitle::app_data_base_for("windows", env(&[("HOME", "/fake-home")])), None, "windows, unset");
+    // macOS: `$HOME/Library/Application Support`. A Mac never has `LOCALAPPDATA`, and one that did
+    // must not move the folder.
+    let mac = Path::new("/fake-home").join("Library").join("Application Support");
+    assert_eq!(
+        entitle::app_data_base_for("macos", env(&[("HOME", "/fake-home"), ("LOCALAPPDATA", "C:\\fake-appdata")])),
+        Some(mac.clone())
+    );
+    assert_eq!(entitle::app_data_base_for("macos", env(&[("HOME", ""), ("LOCALAPPDATA", "C:\\fake-appdata")])), None, "macos, empty");
+    assert_eq!(entitle::app_data_base_for("macos", env(&[("LOCALAPPDATA", "C:\\fake-appdata")])), None, "macos, unset");
+    // So the Mac's cache is under `~/Library/Application Support/knowlu/`, lowercase as on Windows.
+    assert_eq!(
+        entitle::cache_path_in(&mac, "profile_0a1b2c3d4e"),
+        Path::new("/fake-home").join("Library").join("Application Support").join("knowlu")
+            .join("profiles").join("profile_0a1b2c3d4e").join("entitlement.json")
+    );
+    // Any other system: no base, whatever is set. No base means the gate runs, as it always has.
+    let sets: [&[(&str, &str)]; 3] = [
+        &[("LOCALAPPDATA", "C:\\fake-appdata"), ("HOME", "/fake-home")],
+        &[("LOCALAPPDATA", ""), ("HOME", "")],
+        &[],
+    ];
+    for os in ["linux", "freebsd", ""] {
+        for set in sets {
+            assert_eq!(entitle::app_data_base_for(os, env(set)), None, "{os:?} {set:?}");
+        }
+    }
+}
+
+#[test]
 fn gate_in_runs_on_a_fresh_active_cache_and_refuses_a_stale_one() {
     // Review I3, the entitled path exercised for the first time: every prior `gate_in` case used a
     // status that gates regardless of the file's contents.

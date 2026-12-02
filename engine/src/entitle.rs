@@ -66,6 +66,29 @@ fn is_profile_id(id: &str) -> bool {
 /// `app/src/state.rs::app_data_root_in`'s path, and the seam every test uses.
 pub fn app_data_root_in(base: &Path) -> PathBuf { base.join("knowlu") }
 
+/// The base every app-data path is built on, on this system (sources spec D8.1): both binaries add
+/// `knowlu` to it (`app_data_root_in` here, `app/src/state.rs::app_data_root_in` there). `None`
+/// when this system has none, which the gate reads as "run".
+pub fn app_data_base() -> Option<PathBuf> {
+    app_data_base_for(std::env::consts::OS, |name| std::env::var(name).ok())
+}
+
+/// `app_data_base`'s pure core. `os` is the system as `std::env::consts::OS` names it, and `var`
+/// reads an environment variable the way `std::env::var(..).ok()` does, so every branch is tested
+/// on any machine (`engine/tests/entitlement_gate.rs`).
+/// - `windows`: a non-empty `LOCALAPPDATA`, exactly as the gate has always read it;
+/// - `macos`: a non-empty `HOME`, plus `Library/Application Support`. An empty `HOME` is no base,
+///   as an empty `LOCALAPPDATA` is, rather than a path relative to wherever the engine started;
+/// - any other system: none.
+pub fn app_data_base_for(os: &str, var: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let set = |name: &str| var(name).filter(|s| !s.is_empty());
+    match os {
+        "windows" => set("LOCALAPPDATA").map(PathBuf::from),
+        "macos" => set("HOME").map(|home| Path::new(&home).join("Library").join("Application Support")),
+        _ => None,
+    }
+}
+
 pub fn cache_path_in(base: &Path, profile: &str) -> PathBuf {
     app_data_root_in(base).join("profiles").join(profile).join("entitlement.json")
 }
