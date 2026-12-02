@@ -551,8 +551,8 @@ fn rename_over(tmp: &Path, path: &Path) -> Result<(), String> {
 /// every other byte; the file's raw bytes are edited, never `pystr::read_text`/`write_text`,
 /// which would rewrite every line's ending.
 ///
-/// First `state/schedule-changed.json` gets `local`'s `at` (now) and `was` (the times before the
-/// save), then the settings file; each is written beside and renamed over, because the scheduler
+/// First `state/schedule-changed.json` gets `local`'s `at` (now) and `was` (the times on the list
+/// without a break since before any save in the last 24 hours), then the settings file; each is written beside and renamed over, because the scheduler
 /// re-reads the file every tick and a half-written one reads as no runners. No journal record:
 /// the file is not a note. A refusal names its reason and writes nothing.
 pub fn set_local_times(vault: &Path, times: &[String], now: Option<Timestamp>) -> Result<(), String> {
@@ -578,11 +578,27 @@ pub fn set_local_times(vault: &Path, times: &[String], now: Option<Timestamp>) -
         let _ = std::fs::remove_file(&tmp);
         return Err(CHANGES_MORE.to_string());
     }
-    if let Err(e) = write_marker(vault, &now_ts(now), &was) {
+    let at = now.unwrap_or_else(Timestamp::now);
+    let was = kept_since_last_save(vault, &was, at);
+    if let Err(e) = write_marker(vault, &now_ts(Some(at)), &was) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
     rename_over(&tmp, &path)
+}
+
+/// The list this save replaces, less any time a save in the last 24 hours added: a time counts as
+/// kept only if it has been on the list without a break since before that save. An older entry
+/// affects no due time [`expected_status`] can still read.
+fn kept_since_last_save(vault: &Path, before: &[String], now: Timestamp) -> Vec<String> {
+    match schedule_changes(vault).remove("local") {
+        Some(prev) if now.duration_since(prev.at) < SignedDuration::from_hours(24) => before
+            .iter()
+            .filter(|t| runner_clock(t).is_some_and(|c| prev.was.contains(&c)))
+            .cloned()
+            .collect(),
+        _ => before.to_vec(),
+    }
 }
 
 /// `state/schedule-changed.json` with `local` set; other runners' keys are kept.
@@ -1912,6 +1928,31 @@ mod tests {
             // 12:00 and 18:00 become 09:00 and 18:00 at 10:00; yesterday's 18:00 never ran.
             let v = vault_with("kept", &wizard_file("\n"));
             set_local_times(&v, &strings(&["09:00", "18:00"]), Some(ten())).unwrap();
+            assert_eq!(
+                rows(&v, on(29, 10, 30)),
+                vec![("2026-08-28T18:00:00Z".to_string(), "missing")]
+            );
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn a_time_a_save_added_reads_as_new_after_a_second_save_the_same_day() {
+            // 12:00 and 18:00 become 08:00 and 18:00 at 10:00, then 08:00 and 21:00 at 10:05.
+            // 08:00 was added by the first save, so today's 08:00 is not owed by the old list.
+            let v = vault_with("twosaves", &wizard_file("\r\n"));
+            set_local_times(&v, &strings(&["08:00", "18:00"]), Some(on(29, 10, 0))).unwrap();
+            set_local_times(&v, &strings(&["08:00", "21:00"]), Some(on(29, 10, 5))).unwrap();
+            assert_eq!(rows(&v, on(29, 10, 30)), vec![]);
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn a_time_kept_through_two_saves_that_did_not_run_still_reads_missing() {
+            // 12:00 and 18:00 become 09:00 and 18:00 at 10:00, then 09:00, 18:00 and 23:00 at
+            // 10:05; yesterday's 18:00 never ran.
+            let v = vault_with("twokept", &wizard_file("\n"));
+            set_local_times(&v, &strings(&["09:00", "18:00"]), Some(on(29, 10, 0))).unwrap();
+            set_local_times(&v, &strings(&["09:00", "18:00", "23:00"]), Some(on(29, 10, 5))).unwrap();
             assert_eq!(
                 rows(&v, on(29, 10, 30)),
                 vec![("2026-08-28T18:00:00Z".to_string(), "missing")]

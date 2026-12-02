@@ -224,8 +224,8 @@ is now `64e6b302`, with every v0.4.2 small fix merged; what that moved is §8, i
   Settings, Status (`carried/status.js:242-246`), a line in the diagnostics (`app/src/tray.rs:187-190`) and
   `warn_count` (`surface.rs:2079-2080`, `:2527`).
 - **The fix:** the setter also writes a generated `state/schedule-changed.json` through `ledger::dumps_value`. It
-  carries the time of the save and the list the file held before it, for example
-  `{"local": {"at": "<UTC ts>", "was": ["12:00", "18:00"]}}`. `expected_status` drops a due time before `at` only when
+  carries the time of the save and, as `was`, the times on the list without a break since before any save in the last
+  24 hours, for example `{"local": {"at": "<UTC ts>", "was": ["12:00", "18:00"]}}`. `expected_status` drops a due time before `at` only when
   its `HH:MM` was not in `was` (re-review N2). So a time the student kept is judged as today: if yesterday's 18:00 did
   not run and the student moves 12:00 to 09:00 and keeps 18:00, that 18:00 still reads "missing". With no file (every
   existing vault, every fixture) nothing changes. Rejected: a key in `runners.yaml` (a format change); the file's
