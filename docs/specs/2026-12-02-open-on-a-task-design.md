@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-02. **Size: Contract.** It adds a task frontmatter field (a vault byte format) and an allow-list that
 decides what the app hands to the browser (roadmap `docs/plans/2026-11-21-v04x-to-v050-roadmap.md:1401-1404`).
-No file on the contract list changes (§9).
+No file on the contract list changes (§9). *(Changed 2026-12-02: Quinn approved putting `engine/src/links.rs` and `engine/tests/task_links.rs` on the list, §9 and §12; the CLAUDE.md edit is the main session's, in this lane's PR.)*
 **Status:** reviewed twice, and round 2's fixes are applied. Round 1: `docs/reports/2026-12-02-v047-open-on-a-task-spec-review.md`
 (§13). Round 2, the last: `docs/reports/2026-12-02-v047-open-on-a-task-spec-rereview.md` (§14).
 Next: a plan with a fidelity ledger in `docs/plans/`.
@@ -318,8 +318,8 @@ reload.** An app restored on a Lock in address would open a browser nobody asked
   student pastes.
 - **Links from mail.** No mail claim carries one (D2). A test makes the first mail writer that adds one fail by name (§7),
   so it comes through review. Any later mail link passes the same open-time check.
-- **A fallback to the school system's front page** when a feed item has no `URL`. Quinn's call (§12, Q2).
-- **Open on every row of Home and Tasks.** Quinn's call (§12, Q1).
+- **A fallback to the school system's front page** when a feed item has no `URL`. Quinn's call (§12, Q2). *(Changed 2026-12-02: answered, no Open; §12.)*
+- **Open on every row of Home and Tasks.** Quinn's call (§12, Q1). *(Changed 2026-12-02: answered, Details and Lock in only; §12.)*
 - **A navigation filter on the main window.** It would back up D10's rule, but it touches every page's navigation. A
   separate change, later.
 
@@ -553,8 +553,8 @@ applies to every `surface.rs` diff (`docs/specs/2026-12-01-v043-shown-design.md:
 | Task | Agent (model, effort) | Files | What, and why this agent |
 |---|---|---|---|
 | **T0** shapes | main session | none in the repo | On a scratch profile with the dev logins: does a zyBooks section open at D2's path; does VHL's `detail_url` page open in a signed-in browser; does a live Blackboard feed and a live Canvas feed carry a `URL` property, and of what shape (D2.1); does VHL's dashboard host vary (U4); do item URLs carry other query parameters (U9). The plan records shapes only, never a value. A live read is the main session's |
-| **T1** failing tests | `test-writer` (Opus 5.5, high) | new `engine/tests/task_links.rs`; `app/tests/ui_details.rs`, `ui_lockin.rs`, `ui_cross.rs`; a test in `engine/src/mail/text.rs` | §7's link-rule, page and mail-tripwire tests, failing. Tests only, from the spec. The opener's tests are T7's, so the workspace compiles from T2 on |
-| **T2** the rule | `implementer` (Opus 5.5, high) | new `engine/src/links.rs`; `engine/src/lib.rs` (one `mod` line) | D5, D6, `task_link`, `source_may_set_link` (D4), the three sentences and the rule that picks one (D10). High, not the implementer's default medium (`CLAUDE.md:131`), by the map's first question (`CLAUDE.md:142-143`, a silent error that could leak a credential): a crafted string that reaches `ShellExecuteW` can start a program as the student, and that program can read their Credential Manager entries. Medium is the alternative. Checks for `sites.rs` at start and at merge (D6). If Quinn puts it on the contract list first, this is `contract-engineer`'s (Opus 5.5, xhigh) |
+| **T1** failing tests | `test-writer` (Opus 5.5, high) | new `engine/tests/task_links.rs`; `app/tests/ui_details.rs`, `ui_lockin.rs`, `ui_cross.rs`; a test in `engine/src/mail/text.rs` | §7's link-rule, page and mail-tripwire tests, failing. Tests only, from the spec. The opener's tests are T7's, so the workspace compiles from T2 on. *(Changed 2026-12-02: the CLAUDE.md edit that puts `engine/src/links.rs` and `engine/tests/task_links.rs` on the contract list is the lane's first commit, made by the main session before T1 starts. So `engine/tests/task_links.rs` is `contract-engineer`'s (Opus 5.5, xhigh), reviewed by `contract-reviewer`; the other test files and the mail test stay `test-writer`'s.)* |
+| **T2** the rule | `implementer` (Opus 5.5, high) | new `engine/src/links.rs`; `engine/src/lib.rs` (one `mod` line) | D5, D6, `task_link`, `source_may_set_link` (D4), the three sentences and the rule that picks one (D10). High, not the implementer's default medium (`CLAUDE.md:131`), by the map's first question (`CLAUDE.md:142-143`, a silent error that could leak a credential): a crafted string that reaches `ShellExecuteW` can start a program as the student, and that program can read their Credential Manager entries. Medium is the alternative. Checks for `sites.rs` at start and at merge (D6). If Quinn puts it on the contract list first, this is `contract-engineer`'s (Opus 5.5, xhigh). *(Changed 2026-12-02: Quinn approved the list edit, and it is the lane's first commit, before T1. So T2 is `contract-engineer`'s (Opus 5.5, xhigh), and `contract-reviewer` reads its diff.)* |
 | **T3** the feed | `implementer` (Opus 5.5, medium) | `engine/src/ingest.rs`; `engine/src/cloudmodel.rs` | D2's feed row, D2.1, D4 for `ingest` through T2's `source_may_set_link`, D7's file. Specified, checked by tests |
 | **T4** the host | `cloud-engineer` (Opus 5.5, high) | `cloud/supabase/functions/ingest-ics/handler.ts`, `handler_test.ts` | `feed_host` in the reply (about three lines) and the comment's one line (D7). Staging deploy: the main session. **Production deploy: waits for Quinn's word** |
 | **T5** the vendors | `implementer` (Opus 5.5, medium) | `engine/src/zybooks.rs`; `engine/src/vhl.rs`; `engine/src/coursework.rs` | D2's vendor rows, D3 (VHL's origin included), D4 for `coursework` through T2's `source_may_set_link`. The frozen parsers stay untouched |
@@ -610,8 +610,10 @@ written and not yet on main.
 - Whether any build waits for Draft A or Draft C to be signed is with Quinn, asked 2026-12-02 and unanswered. Roadmap
   §5.13 (`:1387-1408`) names neither draft, and nothing in this spec rests on either as far as this read found; this
   spec decides nothing about it, and the start of T0-T8 follows Quinn's answer.
+  - **Changed 2026-12-02: answered.** Asked which holds for the two unsigned amendment drafts, A (the Mac) and C (school sign-in): Quinn, 2026-12-02: "Build on my rulings, sign later (Recommended)", whose description read: "v0.4.4's sign-in panel and the Mac work are built and merged on what you have already ruled. Both amendment texts are written and signed in the pre-pilot pass." So the start of T0-T8 waits for no signature. This spec still decides nothing about the drafts.
 - A rule change, recommended: put `engine/src/links.rs` and `engine/tests/task_links.rs` on the contract list, as the
   sources spec did for its two files (`:1555`). It is not needed to start.
+  - **Changed 2026-12-02: approved.** Quinn approved "Contract list gains links.rs" (v0.4.7: `engine/src/links.rs` and `engine/tests/task_links.rs` join the contract list), one of three small CLAUDE.md edits, all approved. The main session makes the edit in this lane's PR, as the lane's first commit, before T1 starts; it is not made yet. T1's `task_links.rs` and T2 are then `contract-engineer`'s, and `contract-reviewer` reads both diffs (their rows above).
 
 ## 10. Unverified, and the check that settles each
 
@@ -644,9 +646,13 @@ yet". A vault whose feed lives only in `config/ingest.yaml` never learns its sch
 
 1. **Where does Open show?** Recommend: in a task's Details and in Lock in only. Home stays as quiet as it is, and every
    row already carries `link`, so adding Open to Home's and Tasks' rows later is a page-only change.
+
+   Quinn, 2026-12-02: "Details and Lock in only (Recommended)"
 2. **A school-system task with no page of its own: no Open, or Open to the school system's front page?** Recommend: no
    Open. A front page is not the task's page. If live Blackboard feeds carry no `URL` (U1), Blackboard tasks get Open when
    a Blackboard reader writes real links.
+
+   Quinn, 2026-12-02: "No Open (Recommended)"
 
 Decided here without asking, each low-stakes and reversible: the name `link` (D1); Canvas's calendar address becomes the
 assignment's page (D2.1); no card for a link and no new run-record key (D4); the one-time What changed burst after the
