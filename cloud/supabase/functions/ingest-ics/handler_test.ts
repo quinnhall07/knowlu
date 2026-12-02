@@ -177,12 +177,12 @@ Deno.test("the reply names the stored feed's host and no other part of its addre
 Deno.test("a stored address with a query, a port and credentials still gives only the host", async () => {
   const response = await icsHandler(
     OK,
-    hostDeps("https://user:pass-secret@lms.example.invalid:443/feed/f.ics?token=tok-secret#frag"),
+    hostDeps("https://user:pass-secret@lms.example.invalid:8443/feed/f.ics?token=tok-secret#frag"),
   )(new Request("http://127.0.0.1/ingest-ics"));
   assertEquals(response.status, 200);
   const text = await response.text();
   assertEquals(JSON.parse(text).feed_host, "lms.example.invalid");
-  for (const part of ["token", "tok-secret", "pass-secret", "user", "?", "#frag", ":443", "/feed"]) {
+  for (const part of ["token", "tok-secret", "pass-secret", "user", "?", "#frag", ":8443", "/feed"]) {
     assertEquals(text.includes(part), false, `the reply carries "${part}"`);
   }
 });
