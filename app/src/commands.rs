@@ -323,7 +323,7 @@ pub fn set_update_times_inner(cs: &ConsoleState, times: Vec<String>) -> Result<V
 pub fn export_vault_inner(cs: &ConsoleState, dest: &str) -> Result<Value, String> {
     let dest = std::path::Path::new(dest);
     if !dest.is_absolute() {
-        return Ok(json!({ "ok": false, "error": "choose a folder to export to", "path": Value::Null }));
+        return Ok(json!({ "ok": false, "error": "Choose a folder to export to.", "path": Value::Null }));
     }
     let _io = cs.vault_io.lock().unwrap_or_else(|e| e.into_inner());
     Ok(envelope(knowlu_engine::backup::export(&cs.vault, dest, now_in(cs).date()).map(|p| json!(p.to_string_lossy())), "path"))

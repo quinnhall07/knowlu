@@ -1308,7 +1308,7 @@ fn export_vault_writes_one_zip_into_the_chosen_folder_and_refuses_no_folder() {
     for bad in ["", "relative/folder"] {
         let env = export_vault_inner(&cs, bad).unwrap();
         assert_eq!((env["ok"].clone(), env["path"].clone()), (json!(false), json!(null)), "{bad:?}: {env}");
-        assert!(env["error"].is_string(), "{env}");
+        assert_eq!(env["error"], json!("Choose a folder to export to."), "{env}");
     }
     assert_eq!(tree_bytes(&v), before, "nothing was written in the vault");
     let _ = std::fs::remove_dir_all(&dest);

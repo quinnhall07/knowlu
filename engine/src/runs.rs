@@ -393,6 +393,14 @@ fn strict_minutes(t: &str) -> Option<i32> {
     (hour <= 23 && minute <= 59).then_some(hour * 60 + minute)
 }
 
+/// A checked time as the Settings row says it (fmt.js `clock`): "12 PM", "7:30 AM".
+fn said(minutes: i32) -> String {
+    let (hour, minute) = (minutes / 60, minutes % 60);
+    let twelve = if hour % 12 == 0 { 12 } else { hour % 12 };
+    let mm = if minute == 0 { String::new() } else { format!(":{minute:02}") };
+    format!("{twelve}{mm} {}", if hour < 12 { "AM" } else { "PM" })
+}
+
 /// One to three times, no repeats, at least three hours apart counting across midnight; sorted.
 fn checked_times(times: &[String]) -> Result<Vec<String>, String> {
     if times.is_empty() {
@@ -406,20 +414,20 @@ fn checked_times(times: &[String]) -> Result<Vec<String>, String> {
         let minutes = strict_minutes(t)
             .ok_or_else(|| format!("\"{t}\" is not a time. Write it as HH:MM, from 00:00 to 23:59."))?;
         if clock.iter().any(|(seen, _)| *seen == minutes) {
-            return Err(format!("{t} is there twice."));
+            return Err(format!("{} is there twice.", said(minutes)));
         }
         clock.push((minutes, t));
     }
     clock.sort();
-    let too_close = |a: &str, b: &str| format!("{a} and {b} are less than three hours apart.");
+    let too_close = |a: i32, b: i32| format!("{} and {} are less than three hours apart.", said(a), said(b));
     for pair in clock.windows(2) {
         if pair[1].0 - pair[0].0 < LEAST_GAP_MINUTES {
-            return Err(too_close(pair[0].1, pair[1].1));
+            return Err(too_close(pair[0].0, pair[1].0));
         }
     }
     if let (Some(first), Some(last)) = (clock.first(), clock.last()) {
         if clock.len() > 1 && first.0 + 24 * 60 - last.0 < LEAST_GAP_MINUTES {
-            return Err(too_close(last.1, first.1));
+            return Err(too_close(last.0, first.0));
         }
     }
     Ok(clock.into_iter().map(|(_, t)| t.to_string()).collect())
@@ -1828,14 +1836,19 @@ mod tests {
                     format!("\"{bad}\" is not a time. Write it as HH:MM, from 00:00 to 23:59.")
                 );
             }
-            assert_eq!(refused("repeat", &file, &["12:00", "18:00", "12:00"]), "12:00 is there twice.");
+            assert_eq!(refused("repeat", &file, &["12:00", "18:00", "12:00"]), "12 PM is there twice.");
+            assert_eq!(refused("repeat-min", &file, &["07:30", "18:00", "07:30"]), "7:30 AM is there twice.");
             assert_eq!(
                 refused("close", &file, &["14:00", "12:00"]),
-                "12:00 and 14:00 are less than three hours apart."
+                "12 PM and 2 PM are less than three hours apart."
             );
             assert_eq!(
                 refused("midnight", &file, &["01:00", "23:00"]),
-                "23:00 and 01:00 are less than three hours apart."
+                "11 PM and 1 AM are less than three hours apart."
+            );
+            assert_eq!(
+                refused("midnight-min", &file, &["00:05", "22:45"]),
+                "10:45 PM and 12:05 AM are less than three hours apart."
             );
         }
 
