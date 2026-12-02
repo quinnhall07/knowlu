@@ -237,6 +237,9 @@ is now `64e6b302`, with every v0.4.2 small fix merged; what that moved is §8, i
 - **After saving:** a new time that already passed today with no run runs at once, because a late slot is still owed
   (`engine/src/schedule.rs:40-56`); then the new times hold. Settings says "Saved. Knowlu updates at 08:00 and
   18:00." Question 2.
+- **Changed 2026-12-02 (the F-23 re-check):** a time added by a save in the last 24 hours is judged only from the latest
+  save. So a miss between two saves made the same day can go uncounted, and the marker never shows a false amber
+  (`docs/reports/2026-12-02-v043-records-settings-recheck.md`). Revisit only if per-time history is ever wanted.
 
 **D7. F-25: Export writes one zip of the student's notes into a folder the student picks.**
 - New: `backup::export(vault, dest_dir, today)`. It zips the note folders (`ids::NOTE_FOLDERS`, `ids.rs:23-24`) and
