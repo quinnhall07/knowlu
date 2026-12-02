@@ -1,5 +1,8 @@
 # v0.4.3: what Knowlu already knows, shown (design note)
 
+**Status, 2026-12-02.** Quinn answered the five questions in "Questions that are Quinn's" as recommended; each answer
+is recorded under its question. No decision changed.
+
 **Status, 2026-12-01.** Round 1: `docs/reports/2026-12-01-v043-review.md`. Re-review: `docs/reports/2026-12-01-v043-rereview.md`,
 verdict PASS. Open items applied as worded after the re-review; not reviewed again. Written by `planner` (Opus 5.5, xhigh).
 
@@ -389,6 +392,13 @@ What runs at the same time:
 
 ## 4. What can be built now, and what waits
 
+**Changed 2026-12-02; this paragraph governs where the text below differs.** Asked whether finished work waits for a
+v0.4.2 release, Quinn answered: "Merge as it passes, tag later (Recommended)". So no task below is held for v0.4.2's
+tag: each merges to `main` on green CI and a passing review (`HANDOFF.md` §1; the roadmap's dated marker at
+constraint 2). Draft D was signed on 2026-12-02 as Amendment 2026-11-21d, so T15 no longer waits for a signature and
+is built after both task groups. Whether T16 waits for draft A's signature is with Quinn (asked 2026-12-02,
+unanswered here); until the answer, T16 waits, and so does the M-03 plan it is built from.
+
 Built and reviewed now on `bf0e0ffb` or later (`64e6b302` today), then held until v0.4.2 is tagged (constraint 2,
 `:515-516`; v0.4.2 is not tagged yet):
 - T1, T2, T3, T4, T5, T7, T8, T9, T10, T11 and T14.
@@ -616,23 +626,28 @@ Questions 1 to 4 keep their numbers (the F-23 plan cites 2 and 3). Question 5 co
    first (`class.js:669-723` in the design folder); the research suggested the next letter up.
    - **Recommendation:** up to four, as D2 builds. *Why:* the list stops at a need of 100, so it never shows a letter
      out of reach, and a student weighing an A against a B needs both.
+   - Quinn, 2026-12-02: "Up to four (Recommended)"
 2. **When a new update time has already passed today, should Knowlu update at once?**
    - **Recommendation:** yes, as D6 says. *Why:* the scheduler already runs a slot it still owes
      (`engine/src/schedule.rs:40-56`), so it needs no code, and the student gets a fresh plan straight away.
+   - Quinn, 2026-12-02: "Yes (Recommended)"
 3. **How many update times may a student set, and how far apart?** Each one is a cloud judgment and a sign-in to every
    school site. The wizard sets two and the mockup shows three. Close times a wizard already wrote stay accepted
    (`scaffold.rs:484-489`).
    - **Recommendation:** one to three, at least three hours apart counting across midnight, as the F-23 plan builds.
      *Why:* three covers morning, midday and evening, and more would add model cost and the risk of a locked school
      account for little gain.
+   - Quinn, 2026-12-02: "One to three, 3+ hours apart (Recommended)"
 4. **Should Export include the calendar-question cards (`commitment-ask`, `commitment-check`)?** They sit in
    `approvals/` and hold only what Knowlu guessed from the student's calendar and the student has not decided. r2 put
    them in; the re-review recommends leaving them out, and D7 now builds that.
    - **Recommendation:** leave them out. *Why:* `CLAUDE.md` says these cards never leave the device, with no scope
      limited to sync, and what the student confirmed or declined is in `commitments/`, which the export carries.
+   - Quinn, 2026-12-02: "Leave them out (Recommended)"
 5. **"End this class": what happens to the class's open tasks?** This is the T-04 plan's Question 1, which keeps that
    number there because draft D and v0.4.6's design cite it. Draft D's D3 reads "From v0.4.6 on, an ended class's
    leftover tasks are offered on a review card, however the class was ended"
    (`docs/specs/2026-12-01-amendment-draft-d-new-semester.md:65-66`, worktree `draft-d`, unsigned).
    - **Recommendation:** they stay on the list, and the confirm says how many. *Why:* Knowlu changes nothing the
      student has not confirmed, and the core's leftover card (T-08) offers them from v0.4.6.
+   - Quinn, 2026-12-02: "Yes, they stay (Recommended)"

@@ -12,7 +12,7 @@ bullet, the "Ruled, not yet signed" bullet, and the lines reworded to drop a loc
 name), and again 2026-12-01 for the v0.4.1 release (the prices bullet's switch sentence, the v0.4.1 bullet's opening,
 its three sub-bullets from "Released" to "Left from §8 C" where "What remains" stood, the findings line, the
 first-in-v0.4.2 list, the after-the-tag bullet's heading, the Production sub-bullet, the v0.4.1 line that opens §1
-and the v0.4.0 block's `latest.json` clause), and shortened on 2026-12-01 (the C-series record of §1 and the 2026-09-29 lane table and streams table of §2 moved verbatim to `docs/reports/2026-12-01-handoff-history.md`; the session-5 table of 2026-10-18 and the lanes paragraph of 2026-09-30 in §2 stay, since its L1, L5 and L11 T6 rows are still open and the signed amendments cite its 2026-10-16 paragraph), and refreshed 2026-12-02 for the state of v0.4.2 (the v0.4.2 block that opens §1, the findings, first-in-v0.4.2 and small-items bullets, and the `authGetUser` row of §4).** Read this whole file, then `CLAUDE.md`, then `docs/specs/2026-09-09-knowlu-cloud-design.md`
+and the v0.4.0 block's `latest.json` clause), and shortened on 2026-12-01 (the C-series record of §1 and the 2026-09-29 lane table and streams table of §2 moved verbatim to `docs/reports/2026-12-01-handoff-history.md`; the session-5 table of 2026-10-18 and the lanes paragraph of 2026-09-30 in §2 stay, since its L1, L5 and L11 T6 rows are still open and the signed amendments cite its 2026-10-16 paragraph), and refreshed 2026-12-02 for the state of v0.4.2 (the v0.4.2 block that opens §1, the findings, first-in-v0.4.2 and small-items bullets, and the `authGetUser` row of §4), and again 2026-12-02 for the build-first steer (§1's bullets "How the work runs now", "Being built now", "Parked until one pass before the pilot" and "The rejoin", and §3's RESUME line; after its review, the contract-list check in §1's opening line, the money-back sentence and follow-up (a); the refresh also gave §1 its opening heading, the merged bullet's "After the small fixes" sentence, the "Signed by Quinn" and "Answered by Quinn" bullets, the rewritten open-PRs bullet and the staging bullet's guard and site clauses, removed the "Left before the tag" bullet and closed follow-up (g)).** Read this whole file, then `CLAUDE.md`, then `docs/specs/2026-09-09-knowlu-cloud-design.md`
 (signed; §11a holds the rulings made after signing), then the plan you are executing. Everything
 older under `docs/` is history or design authority from the previous repository (`PROVENANCE.md`).
 
@@ -20,7 +20,28 @@ older under `docs/` is history or design authority from the previous repository 
 
 ## 1. State, in facts
 
-▶ **2026-12-02: v0.4.2 is being built and is not tagged** (the newest tag is `v0.4.1`). Facts are from `git log origin/main` and `gh pr view` (repo `quinnhall07/knowlu`); dates are UTC; the ids are the roadmap's (`docs/plans/2026-11-21-v04x-to-v050-roadmap.md`, its v0.4.2 row and table); each PR's body names its review reports; no PR edits a file CLAUDE.md's contract list names (`git diff --name-only d550ea45 origin/main`).
+▶ **2026-12-02: v0.4.2 is not tagged, and no work waits for a tag** (the newest tag is `v0.4.1`). Facts are from `git log origin/main` and `gh pr view` (repo `quinnhall07/knowlu`); dates are UTC; the ids are the roadmap's (`docs/plans/2026-11-21-v04x-to-v050-roadmap.md`, its v0.4.2 row and table); each PR's body names its review reports; no PR edits a file CLAUDE.md's contract list names (`git diff --name-only d550ea45 d3374b64` over the contract list prints nothing).
+- **How the work runs now.** Quinn's steer, and one answer, of 2026-12-02:
+  - Quinn, 2026-12-02: "It should be noted; nothing we do waits on accounts. There are no users UNTIL the pilot, so our focus should be implementing fast."
+  - Quinn, 2026-12-02: "In fact, going forward, can we just forget about terms of service, privacy policy, and specific wording? I just want to make the product how I want and make it well. Then, before the pilot, we can work out what needs to be updated."
+  - Asked whether finished work waits for a v0.4.2 release or merges as it passes review. Quinn, 2026-12-02: "Merge as it passes, tag later (Recommended)"
+  - So finished work merges to `main` on green CI and a passing review. Nothing waits on accounts, the terms, privacy wording or a tag; the roadmap's
+    rule that a release's work is held until the release before it is tagged (its constraint 2) no longer holds work back. Every tag is still asked of Quinn.
+- **Being built now (in flight, not done):** v0.4.3 on two branches, `feat/v043-read-model` (T1, T3, T8, T11, T2, T4, T14) and `feat/v043-records-settings`
+  (T10, T9, T5, T6, T7, T12, T13), each then reviewed; T15 "End this class" follows both; T16 (the macOS job) is parked with Draft A. The site environment's
+  tasks 1 and 2 on `ci/site-environment`; its step 0 reads are done (the Cloudflare pair are repository secrets; no `site` environment exists; `release`
+  allows only `v*` tags; `test` is a required check). The guard: its sandbox read G0 is done with no stop condition
+  (`docs/reports/2026-12-02-guard-g0-sandbox-read.md`, on `feat/v042-guard`) and its build is running. The plans for v0.4.4 and v0.4.6 are being written.
+- **Parked until one pass before the pilot** (Quinn's second quote above). The one list the pass starts from, with Quinn's answers so far and what is
+  open, is `docs/notes/2026-12-02-parked-for-the-pre-pilot-pass.md`: the privacy bump B2 with its terms half (spec #103, no plan); terms re-acceptance C1
+  (#105, open, no plan); the money-back amendment's consequences; the terms email, the account counts and the 14-day notice; the lawyer's list; Google's
+  submission, which waits for the privacy page. None of them holds the work above.
+  Draft A, the Mac (#113, open, unsigned), and Draft C (not written) are listed there too, parked on the controller's reading of the steer, put to Quinn on
+  2026-12-02; unanswered here. The recommendation: keep Draft A parked (only v0.4.3's T16 and v0.4.4's Mac seams wait on it, and the roadmap's constraint 10
+  already holds them), and write Draft C now, as Quinn asked under v0.4.4's question 9. Until Quinn answers, v0.4.4's password-field guard (T9b)
+  waits for Draft C's signature, and T9a's login panel waits with it (its password field fails `app/tests/ui_shell.rs`'s guard until T9b widens it), so "Sign in again", "Add a source" and v0.4.4's release wait for Draft C (the spec's D12); T1 to T8 and T9a's site rows can be built and merged first.
+- **The rejoin** (`docs/plans/2026-12-02-rejoin-after-membership-ends-plan.md`, #121): not started; no branch holds it. Its tag waits for gate G, the guard's
+  G2 and G7 in production (the plan's answer 2).
 - **Merged to `main` on 2026-12-01:** #95 the incident plan, `docs/reference/incident-plan.md` (C14); #96 the cloud's sign-in check answers 503 when the auth
   service fails, not "signed out" (H-11); #97 billing and last-resort logs carry no request path, id or error message (finding 9 of the S1 report); #99 the Done
   tab lists closed tasks only, with their real title and class, and a class page lists its done tasks (S-02, H-13, F-19); #100 five console fixes (S-01, S-03, S-04,
@@ -30,29 +51,36 @@ older under `docs/` is history or design authority from the previous repository 
   folder review; #109 the site's FAQ says the day is ranked on the computer (C28); #110 an auth outage stops the engine's judge arm after one probe; #111 every
   shown time in 12-hour form, and the `t20` fixture check passes again (BR-04's remainder); #117 Settings says a membership period's end on the student's own day; #118 the tray's Open vault folder
   checks the folder exists before opening it. Two more documents, no code: #114 the v0.4.3 design note with its three one-page plans, and #115 the v0.4.4 spec (sources in the console).
-- **Open PRs:** #98 (every agent names its model and effort, and CLAUDE.md's model section: a rule change, waits for Quinn) and #105 (the terms re-acceptance C1 spec:
-  its second review failed on one finding, N1; the fix was applied as worded and has not been reviewed, and Quinn's question 6 comes first).
-  Three more wait for Quinn the same way (second review failed, fix applied as worded, not reviewed again): #112 Amendment Draft D (the new semester) and #113 Amendment
-  Draft A (the Mac), both unsigned, and #116 the v0.4.6 spec (a new semester, the core), which rests on Draft D.
-- **Left before the tag:** the privacy bump B2 (the roadmap's P-1, X-1, H-08, C17, C18, C21, C3, C4, M-02's wording and SA-05; spec #103, plan waits for Quinn) and terms
-  re-acceptance C1 (#105), which ride one release (roadmap 5.8), plus the three "First in v0.4.2" items (the guard #102, the rejoin #106, the site environment #104; follow-up (g) below), whose code is not started and waits for Quinn's answers.
+  After the small fixes, the same day: #98 (every agent names its model and effort, and CLAUDE.md's model section), #112 (Draft D), #116 (the v0.4.6 spec with
+  Quinn's eight answers), #120 (the guard's plan), #121 (the rejoin's plan), #122 (the site environment's plan), #123 (the money-back amendment) and #124
+  (Quinn's answers in the v0.4.3 note and the v0.4.4 spec).
+- **Signed by Quinn, 2026-12-02:** Amendment 2026-11-21d, the new semester (Draft D), entered at the end of the cloud design (#112).
+  Quinn, 2026-12-02: "I sign Draft D as worded"
+  And the money-back amendment (`docs/specs/2026-12-02-amendment-draft-money-back-first-charge.md`, #123): signed, but its entry into the cloud design and every
+  consequence (the terms page, the catalog line, the homepage line, VISION, the README check, and the four lane notes) wait for the pre-pilot pass; until then the published terms stand.
+  Quinn, 2026-12-02: "I sign the money-back amendment as worded"
+- **Answered by Quinn on 2026-12-02, each recorded in its document:** the guard's note (8 questions) and plan (2: the guard's production deploy carries #96, #97
+  and #107, and the notice line below); the rejoin's note (4) and plan (2); the site environment's note (5) and plan (4); Draft D (6); the v0.4.6 spec (8);
+  the v0.4.3 note (5); the v0.4.4 spec (8). The guard's notice line:
+  Quinn, 2026-12-02: "This refund is for our mistake. It is not a money-back refund."
+- **Open PRs from the earlier list:** #105 (C1) and #113 (Draft A), both parked (above).
 - **Staging holds every cloud change** (#96, #97, #107): all 27 functions deployed from `main` at `3c7d6131` on 2026-12-01, and six again (`telemetry`, `issues`,
   `billing-checkout`, `events`, `judge-rules`, `gmail-read`) at `fd42a96d` on 2026-12-02; the smokes are comments on #96, #97 and #107. **Production holds none of
-  them:** each PR says production waits for Quinn's word, and the last production deploy recorded here is the four functions of 2026-11-30 (below). **The site's
-  C28 wording is on `main` and not deployed**; knowlu.com changes only with a tag (below). The app and engine changes (#99 to #101, #110, #111, #117, #118) reach students with the tag.
+  them:** each PR says production waits for Quinn's word, the guard's production deploy will carry all three (its plan), and the last production deploy recorded here is the four functions of 2026-11-30 (below). **The site's
+  C28 wording is on `main` and not deployed**; it rides the site environment's first run, and until that run knowlu.com changes only with a tag (below). The app and engine changes (#99 to #101, #110, #111, #117, #118) reach students with the tag.
 - **Seen live, 2026-12-01:** a dev build of #99, #100 and #101 on a scratch profile pointed at staging, driven through the page only: the Done tab and a class page's
   done list, Lock in's Start next, the clock, "Since", the Read formatter and Open folder (comments on #99, #100, #101). **Seen live, 2026-12-02:** a dev build of `main` at `fc991977` on a scratch vault: no page shows a raw
   or 24-hour time, and a due change reads by the date rule on Home's What changed and in Details' History (comment on #111). **Not seen live:** #110 (staging cannot produce an auth
   outage), #117 (it needs a member whose period ends near midnight UTC) and #118 (the tray cannot be driven without keyboard or mouse input).
 - **Follow-ups found** (not started unless marked closed): (a) `app/src/account.rs` (about line 2303) reads any 503 from `google-connect` as "Google sign-in is not available right now"; it should match the exact
-  not-configured body (#96's follow-up). The file is on the contract list; recommended to ride B2's `account.rs` task. (b) Closed by #118: the tray's Open vault folder checks the folder exists first and keeps its
+  not-configured body (#96's follow-up). The file is on the contract list; it waits for the next `account.rs` Contract task, v0.4.4's (the roadmap's constraint 4). (b) Closed by #118: the tray's Open vault folder checks the folder exists first and keeps its
   one `explorer.exe` call, so the pin in `app/tests/account.rs` did not change. (c) Closed by #117: of the three places named, only `pages/settings.js`'s period end held an
   instant; `carried/deck.js` and `carried/mail.js` hold plain dates. A mail card's date is the message's UTC day by design (`engine/src/mailreconcile/rules.rs`, `message_day`);
   whether it should be the student's own day is an open engine question.
   (d) `app/tests/commands.rs::a_write_waits_for_the_vault_lock_a_sync_would_be_holding` failed on timing under load twice on 2026-12-01 (waits of 123.7 and 136.6 ms against its
   150 ms floor, in the open-folder re-review) and passed alone; a flake to loosen if it recurs. (e) `ci.yml` runs no `scripts/ui-fixture` check, which is how `t20` went red unseen.
-  (f) Every `--vault` launch writes the autostart entry for that profile (found in #101's live check). (g) The plans for the guard (#102), B2 (#103), the site environment
-  (#104) and the rejoin (#106) wait for Quinn's answers to each note's questions; C21 (the console facts the privacy page states) waits for Quinn's dashboards. (h) Seen in the 2026-12-02 live check, unchanged by #111: Details' Start by shows the engine's `12/3` form, not the date
+  (f) Every `--vault` launch writes the autostart entry for that profile (found in #101's live check). (g) Closed: the guard, rejoin and site environment plans
+  are merged with Quinn's answers (#120 to #122); B2 is parked, and C21 (the console facts the privacy page states, B2's D16, which wait for Quinn's dashboards) with it. (h) Seen in the 2026-12-02 live check, unchanged by #111: Details' Start by shows the engine's `12/3` form, not the date
   rule, and the record sentence on Home's What changed and in History is the engine's own, with the note's file path and "(actor via dashboard)" in it; whether to reword either is a design question.
 
 ▶ **2026-12-01: v0.4.1 is released** (the pricing lane; tag `v0.4.1` on `de2c354d`). Its record is the v0.4.1 bullet below; the v0.4.0 block that follows is kept as written.
@@ -282,7 +310,7 @@ goes L7 then L5; `app/tests/grades.rs` is L2's first (the `displayGrade.score` t
 
 ## 3. Sequence: the stages
 
-**▶ RESUME HERE (2026-09-29).** Work moves in stages named for what the student gets, signed by Quinn
+**▶ RESUME HERE (2026-09-29; for 2026-12-02 on, start at §1's first block: what is being built, what is parked until one pass before the pilot, and why nothing waits on accounts, the terms, privacy wording or a tag).** Work moves in stages named for what the student gets, signed by Quinn
 on 2026-09-29 (the cloud design's Amendment 2026-09-29, ruling 10): **MVP → Pilot → Launch → Beyond**,
 entered through **Integrate**, this session's one-time entry gate (not one of ruling 10's stages).
 **This section is the single ordering.** `VISION.md`'s "Build order" states the stages and
