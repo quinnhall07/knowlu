@@ -1,10 +1,10 @@
-# Amendment draft D: the new semester (r3, 2026-12-01, UNSIGNED)
+# Amendment draft D: the new semester (r3, 2026-12-01, signed 2026-12-02)
 
 2026-12-01. Round 1: `docs/reports/2026-12-01-draft-d-review.md`. Re-review:
 `docs/reports/2026-12-01-draft-d-re-review.md`, verdict FAIL (one Important, N1). Open items applied as worded after the
 re-review; not reviewed again.
 
-**Status.** A draft for Quinn's signature; the wording is Quinn's, and the signed text stands until Quinn signs. It
+**Status.** Signed by Quinn on 2026-12-02; the signed words are Amendment 2026-11-21d at the end of the cloud design, and what follows is the draft as it stood. A draft for Quinn's signature; the wording is Quinn's, and the signed text stands until Quinn signs. It
 edits no signed file. **Size:** Contract (a vault byte format). **Waiting on it:** "End this class" (T-04, v0.4.3)
 needs D1; the new-semester core (v0.4.6) needs all of it. Plan: `docs/plans/2026-11-21-v04x-to-v050-roadmap.md`
 ("roadmap", `:1137`, `:1231`, `:1316-1385`). Code is cited at `origin/main` `d550ea45`.
@@ -114,11 +114,11 @@ term's classes (T-07, roadmap `:1371-1372`); how many fall classes carry `until:
 
 ## 6. Signature
 
-> ## Amendment 2026-11-21d — the new semester: suggest and confirm, one vault, `archived`, `term:` and `ends:` on class notes, the deadline (Quinn's rulings of 2026-11-21) — **UNSIGNED**
+> ## Amendment 2026-11-21d — the new semester: suggest and confirm, one vault, `archived`, `term:` and `ends:` on class notes, the deadline (Quinn's rulings of 2026-11-21) — **SIGNED by Quinn, 2026-12-02**
 >
 > Authority: Quinn's rulings 13, 17, 18 and 38 of 2026-11-21, recorded in the roadmap session's run ledger, a private
 > file, and quoted in draft D's §1; Quinn's ruling of 2026-10-02, kept. Reviewed twice
-> (`docs/reports/2026-12-01-draft-d-review.md`, `____`) and signed by Quinn on ____ ("____").
+> (`docs/reports/2026-12-01-draft-d-review.md`, `docs/reports/2026-12-01-draft-d-re-review.md`) and signed by Quinn on 2026-12-02 ("I sign Draft D as worded").
 >
 > (1) to (5): D1 to D5's sentences as Quinn words them, D2's with `term:` from v0.4.6 on and with `ends:`, D3's with
 > each class ended on its own and, from v0.4.6 on, an ended class's leftovers. (6): S1, with its markers.
@@ -136,6 +136,8 @@ Q1 to Q3 keep their numbers, which the core spec cites; Q4 to Q6 come from the r
    starts". The week is not slack: the release and the January proof on a copy of a real fall vault (roadmap
    `:1353-1356`) both land by 2027-01-11. If signed, "the week" changes at roadmap `:255`, `:611`, `:638`, `:1117`,
    `:1382`, `:2194`, `:2289` and `:2363`, and the readings at `:175-177`, `:1323` and `:2483-2484` get a marker.
+
+   Quinn, 2026-12-02: "The day (Recommended)"
 2. **Does "No term-start logic and no school's dates in code" bind the whole product?** It is written about the mail
    backfill; the term inventory left its reach to Quinn. Product-wide it reaches one school's term months in code
    (`engine/src/registrar.rs:29`, `:53-58`, `:613-624`; plan ruling R1-f,
@@ -144,23 +146,33 @@ Q1 to Q3 keep their numbers, which the core spec cites; Q4 to Q6 come from the r
    `app/src/lms_link.rs:561-627`). **Recommend: not in D;** signed now, it would contradict shipped code. Ask it with
    v0.4.15's registrar piece (T-14, roadmap `:1654-1655`); whether that piece takes the months out of code, the roadmap
    does not say.
+
+   Quinn, 2026-12-02: "Not in this amendment (Recommended)"
 3. **A `CLAUDE.md` line for a class note's status and term?** The roadmap's list has none (roadmap `:2427-2439`), and
    `CLAUDE.md:64-65` already binds both. **Recommend: none.** If Quinn wants one, Quinn words it, in T-04's PR (roadmap
    `:2423-2425`).
+
+   Quinn, 2026-12-02: "No new line (Recommended)"
 4. **Sign D3's leftovers sentence with "from v0.4.6 on"?** (re-review N1) The card arrives with the core (T-08,
    v0.4.6), but a student can end a class by hand from v0.4.3 (T-04). **Recommend: yes,** with D1's *Why* and §6's
    item (3) to match, as this draft now has them. It keeps D3 true in v0.4.3 to v0.4.5, where T-04 keeps a hand-ended
    class's tasks with no card, and it leaves T-08's card kind in v0.4.6.
+
+   Quinn, 2026-12-02: "Yes, "from v0.4.6 on" (Recommended)"
 5. **Leftovers on a card per class, one at a time, in place of ruling 18's "one review card"?** (N2) The controller's
    record of ruling 18 (§1, row 18) and roadmap `:1365` say "one review card"; the core spec allows one pending card
    at a time (its D6.2, condition 3), so a class that ends later gets its own. **Recommend: sign D3's per-class
    wording,** with its *Why* saying that this changes ruling 18's record, as it now does. A year-long class or a class
    ended by hand would otherwise hold everyone's leftovers back.
+
+   Quinn, 2026-12-02: "Per class (Recommended)"
 6. **The draft's length?** (I3) By the re-review's count, r3's lines 1-142 come to 1,883 words and §1-§5 to 1,485,
    against round 1's cap of about 800; "Review r1" below gives an older figure that the re-review found does not
    match. **Recommend: accept §1-§5 as they stand, and drop "Review r1: what was done" when the block moves into the
    cloud design.** The cites are what the re-review checked against the code, and the five signed sentences are bold,
    short and set apart, so they cannot be lost in the evidence.
+
+   Quinn, 2026-12-02: "Accept it (Recommended)"
 
 ## Review r1: what was done
 
