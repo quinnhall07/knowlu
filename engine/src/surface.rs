@@ -2578,7 +2578,7 @@ fn build_state_with(
         unreadable: l.unreadable.iter().map(|n| format!("tasks/{n}")).collect(),
         moved: if view == View::Today { l.moved.clone() } else { None },
         courses: courses(vault, &l, today),
-        grades: crate::grades::course_grades(vault),
+        grades: crate::grades::course_grades(vault, civil),
         warnings: Vec::new(),
     };
     state.warnings = journal.warnings().to_vec();
