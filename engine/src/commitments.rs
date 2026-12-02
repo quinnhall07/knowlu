@@ -672,36 +672,65 @@ fn to_code(text: &str) -> Option<String> {
     to_code_exempt(text, &BTreeSet::new())
 }
 
-/// The code table under construction: a code's first claimant is remembered even after the code
-/// is dropped, so a third source repeating either side never re-warns (one warning per code).
+/// The code table under construction: for each code, the highest rank any claim has carried
+/// (current over ended, v0.4.6 D3.5 (b)) and the distinct slugs that claimed it at that rank, in
+/// arrival order, with the claim count at which a second one arrived. Only the top rank is kept,
+/// so the owner never depends on the order claims arrive in, and a third claimant repeating
+/// either side never re-warns (one warning per code).
 #[derive(Default)]
 struct Table {
-    codes: BTreeMap<String, String>,
-    owner: BTreeMap<String, String>,
-    dropped: BTreeSet<String>,
-    warnings: Vec<String>,
+    best: BTreeMap<String, (bool, Vec<String>, Option<usize>)>,
+    seen: usize,
 }
 
 impl Table {
-    /// First mapping wins; a code a second, different slug claims is dropped (removed, not kept
-    /// for either side) with one warning — when in doubt, do not propose (§3.4).
-    fn claim(&mut self, code: String, slug: &str) {
-        match self.owner.get(&code).cloned() {
-            None => {
-                self.owner.insert(code.clone(), slug.to_string());
-                self.codes.insert(code, slug.to_string());
-            }
-            Some(existing) if existing == slug => {}
-            Some(existing) => {
-                if self.dropped.insert(code.clone()) {
-                    self.warnings.push(format!(
-                        "code {code}: claimed by both {existing} and {slug}; dropped"
-                    ));
-                }
-                self.codes.remove(&code);
+    /// A code's one top-ranked claimant owns it; two different slugs of the top rank drop it
+    /// (removed, not kept for either side) with one warning — when in doubt, do not propose
+    /// (§3.4). `current` is the claimant's rank: a current class outranks an ended one.
+    fn claim(&mut self, code: String, slug: &str, current: bool) {
+        self.seen += 1;
+        let entry = self
+            .best
+            .entry(code)
+            .or_insert_with(|| (current, Vec::new(), None));
+        if current && !entry.0 {
+            *entry = (current, Vec::new(), None);
+        } else if current != entry.0 {
+            return;
+        }
+        if !entry.1.iter().any(|s| s == slug) {
+            entry.1.push(slug.to_string());
+            if entry.1.len() == 2 {
+                entry.2 = Some(self.seen);
             }
         }
     }
+
+    /// The table and its warnings, in the order the codes were dropped.
+    fn finish(self) -> (BTreeMap<String, String>, Vec<String>) {
+        let mut codes = BTreeMap::new();
+        let mut dropped: Vec<(usize, String)> = Vec::new();
+        for (code, (_, slugs, at)) in self.best {
+            match at {
+                None => {
+                    codes.insert(code, slugs[0].clone());
+                }
+                Some(at) => dropped.push((
+                    at,
+                    format!("code {code}: claimed by both {} and {}; dropped", slugs[0], slugs[1]),
+                )),
+            }
+        }
+        dropped.sort();
+        (codes, dropped.into_iter().map(|(_, w)| w).collect())
+    }
+}
+
+/// A claimant's rank in the code table: `status:` absent or `active` is current
+/// (`active_courses`'s reading).
+fn status_is_current(status: &str) -> bool {
+    let status = status.trim();
+    status.is_empty() || status == "active"
 }
 
 /// One readable `courses/*.md` note's claim on the code table (v0.4.6 plan §3): its slug, its
@@ -787,16 +816,21 @@ fn claims_and_exempt(vault: &Path) -> (Vec<ClassClaim>, BTreeSet<String>) {
 }
 
 /// The vault's compact-code → course-slug table (§3.4, C3, R7), read, never fetched, plus one
-/// warning per code two different courses claim. In order, first mapping wins: every
+/// warning per code two different courses of the same rank claim. The claims, in order: every
 /// `courses/*.md` note in file-name order (its `code`, `title` and `name` fields, then its own
 /// slug, as [`class_claims`] reads them), then `config/ingest.yaml`'s `course_map` keys in file
-/// order.
+/// order. A current class outranks an ended one for a code (v0.4.6 D3.5 (b)): a note's claim
+/// carries its own status, a `course_map` line the status of the class note its slug names, and a
+/// line naming no class note counts as current.
 pub fn code_table(vault: &Path) -> (BTreeMap<String, String>, Vec<String>) {
     let mut table = Table::default();
     let (claims, exempt) = claims_and_exempt(vault);
+    let mut rank: BTreeMap<String, bool> = BTreeMap::new();
     for claim in claims {
+        let current = status_is_current(&claim.status);
+        rank.entry(claim.slug.clone()).or_insert(current);
         for code in claim.codes {
-            table.claim(code, &claim.slug);
+            table.claim(code, &claim.slug, current);
         }
     }
 
@@ -806,7 +840,8 @@ pub fn code_table(vault: &Path) -> (BTreeMap<String, String>, Vec<String>) {
                 for (k, v) in mapping.iter() {
                     if let (Some(key), Some(slug)) = (k.as_str(), v.as_str()) {
                         if let Some(code) = to_code_exempt(key, &exempt) {
-                            table.claim(code, slug);
+                            let current = rank.get(slug).copied().unwrap_or(true);
+                            table.claim(code, slug, current);
                         }
                     }
                 }
@@ -814,7 +849,7 @@ pub fn code_table(vault: &Path) -> (BTreeMap<String, String>, Vec<String>) {
         }
     }
 
-    (table.codes, table.warnings)
+    table.finish()
 }
 
 /// Each known slug's own name words, lower-cased, from its `courses/*.md` note's `title` and
@@ -2564,7 +2599,12 @@ pub fn signature(
 /// A course written as a slug or as a code, in one comparable form: the compact code (§3.4's
 /// normalisation, the classifier's own), mapped through the vault's code table to its slug when it
 /// names one, then compacted again (`CS 100`, `cs-100`, `CS100` → `CS100` for the slug `cs-100`).
+/// A class note's exact slug means that class before any code lookup (v0.4.6 D3.5 (a)), so after
+/// a retake `cs-100` stays the ended class while `CS 100` means the current one.
 pub(crate) fn course_key(course: &str, codes: &Codes) -> String {
+    if codes.names.contains_key(course) {
+        return compact(course);
+    }
     let code = compact(course);
     match codes.table.get(&code) {
         Some(slug) => compact(slug),
@@ -6384,6 +6424,80 @@ mod tests {
             warnings,
             vec!["code CS100: claimed by both cs-100-a and cs-100-b; dropped"]
         );
+    }
+
+    /// v0.4.6 test group 8: a retake beside the class it replaces and the wizard's config line.
+    fn retake_vault(name: &str) -> PathBuf {
+        let v = vault(name);
+        course_note(
+            &v,
+            "cs-100.md",
+            "title: \"CS 100 - Invented Studies\"\nslug: cs-100\ncode: \"CS 100\"\nstatus: archived\n",
+        );
+        course_note(
+            &v,
+            "cs-100-2027-01.md",
+            "title: \"CS 100 - Invented Studies\"\nslug: cs-100-2027-01\ncode: \"CS 100\"\nstatus: active\nterm: 2027-01\n",
+        );
+        std::fs::create_dir_all(v.join("config")).unwrap();
+        std::fs::write(v.join("config").join("ingest.yaml"), "course_map:\n  CS 100: cs-100\n").unwrap();
+        v
+    }
+
+    #[test]
+    fn a_retaken_code_maps_to_the_current_class_over_the_wizards_config_line() {
+        let v = retake_vault("codes-retake");
+        let (codes, warnings) = code_table(&v);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(codes.get("CS100"), Some(&"cs-100-2027-01".to_string()));
+    }
+
+    #[test]
+    fn a_class_taken_three_times_maps_its_code_to_the_current_one() {
+        let v = vault("codes-three-times");
+        for (file, slug, status) in [
+            ("cs-100.md", "cs-100", "archived"),
+            ("cs-100-2026-01.md", "cs-100-2026-01", "archived"),
+            ("cs-100-2027-01.md", "cs-100-2027-01", "active"),
+        ] {
+            course_note(&v, file, &format!("title: \"CS 100\"\nslug: {slug}\ncode: \"CS 100\"\nstatus: {status}\n"));
+        }
+        let (codes, warnings) = code_table(&v);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(codes.get("CS100"), Some(&"cs-100-2027-01".to_string()));
+    }
+
+    #[test]
+    fn two_current_classes_still_drop_a_shared_code_over_an_ended_one() {
+        let v = vault("codes-two-current");
+        course_note(&v, "a.md", "title: \"CS 100\"\nslug: cs-100\nstatus: archived\n");
+        course_note(&v, "b.md", "title: \"CS 100\"\nslug: cs-100-b\nstatus: active\n");
+        course_note(&v, "c.md", "title: \"CS 100\"\nslug: cs-100-c\n");
+        let (codes, warnings) = code_table(&v);
+        assert!(!codes.contains_key("CS100"), "{codes:?}");
+        assert_eq!(warnings, vec!["code CS100: claimed by both cs-100-b and cs-100-c; dropped"]);
+    }
+
+    #[test]
+    fn course_key_reads_a_class_notes_exact_slug_as_that_class() {
+        let v = retake_vault("codes-retake-key");
+        let (codes, _) = Codes::load(&v);
+        assert_eq!(course_key("cs-100", &codes), "CS100", "the ended class's own slug");
+        assert_eq!(course_key("cs-100-2027-01", &codes), "CS100202701");
+        assert_eq!(course_key("CS 100", &codes), "CS100202701", "the code means the current class");
+    }
+
+    #[test]
+    fn course_key_gives_todays_answers_where_no_two_notes_share_a_code() {
+        let v = vault("codes-key-unshared");
+        course_note(&v, "cs-100.md", "title: \"CS 100\"\nslug: cs-100\ncode: \"CS 100\"\n");
+        course_note(&v, "intro-bio.md", "title: \"Invented Biology\"\nslug: intro-bio\ncode: \"BIO 110\"\nstatus: archived\n");
+        let (codes, warnings) = Codes::load(&v);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let before = |c: &str| codes.table.get(&compact(c)).map(|s| compact(s)).unwrap_or_else(|| compact(c));
+        for c in ["cs-100", "CS 100", "CS100", "intro-bio", "BIO 110", "bio-110", "MA 201", ""] {
+            assert_eq!(course_key(c, &codes), before(c), "{c:?}");
+        }
     }
 
     #[test]
