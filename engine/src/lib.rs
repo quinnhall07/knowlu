@@ -86,6 +86,9 @@ pub mod cli;
 // The read model for the desktop console (plan 2026-09-02): read-only, computed from the vault
 // `cli` already knows how to load, never written to it.
 pub mod surface;
+// Open on a task (v0.4.7, spec 2026-12-02): the one rule for a task's `link`, the allow-list that
+// decides what the app hands the browser, and the guard a source asks before it backfills a link.
+pub mod links;
 
 // The student's profile (M2 spec §7.6, hand-off H1): `profile/preferences.md` and
 // `profile/interests.md` read into plain data and written through `write`, never parsed and re-dumped.
