@@ -4,6 +4,7 @@
 // calendar. It lives in C1's `sources` table, encrypted at rest, is read here with the service
 // role, and never appears in a reply, an error body or a log line (§3.1, §9). The device gets the
 // feed text and parses it with the same `ingest::parse_ics` the golden `today.md` oracle covers.
+// The host is the one part of the address that leaves the server (`feed_host`, open-on-a-task D7).
 import type { Entitle } from "../_shared/judge_handler.ts";
 
 export interface IcsDeps {
@@ -54,6 +55,21 @@ export function pastDueUids(ics: string, now: Date): string[] {
   return out;
 }
 
+/**
+ * The stored feed URL's hostname, lowercased by hand, or `null` (open-on-a-task D7, plan P14).
+ * Never throws: the reply must not fail because of the host, so a string `new URL` rejects, or one
+ * with no host, is a missing host. Only the hostname is read — never the path, query, port or
+ * credentials, which is where the capability token lives.
+ */
+function feedHost(url: string): string | null {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "" ? null : host;
+  } catch {
+    return null;
+  }
+}
+
 export function icsHandler(entitle: Entitle, deps: IcsDeps): (req: Request) => Promise<Response> {
   return async (req: Request): Promise<Response> => {
     if (req.method !== "GET") return Response.json({ error: "GET only" }, { status: 405 });
@@ -76,9 +92,11 @@ export function icsHandler(entitle: Entitle, deps: IcsDeps): (req: Request) => P
       }
       // `first_run=1` is sent by the engine when the vault has no `today.md` (R-C2-9).
       const firstRun = new URL(req.url).searchParams.get("first_run") === "1";
+      const host = feedHost(url);
       return Response.json({
         ics,
         past_due_uids: firstRun ? pastDueUids(ics, deps.now()) : [],
+        ...(host === null ? {} : { feed_host: host }),
       });
     } catch (e) {
       if (e instanceof Response) return e;

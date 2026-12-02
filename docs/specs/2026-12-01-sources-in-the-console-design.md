@@ -3,6 +3,15 @@
 **Status, 2026-12-02.** Quinn answered §8's nine questions as recommended (question 4 through v0.4.6's §5 Q3); each
 answer is recorded under its question. No decision changed.
 
+**Changed 2026-12-02, later the same day; this paragraph governs where the text below differs.** Quinn answered the question
+of which holds for the two unsigned amendment drafts, A (the Mac) and C (school sign-in), which the text below treats as
+waiting for signatures. Quinn, 2026-12-02: "Build on my rulings, sign later (Recommended)", whose description read: "v0.4.4's sign-in panel and the Mac work are built and merged on what you have already ruled. Both amendment texts are written and signed in the pre-pilot pass." So no build task waits for Draft A or Draft C to be signed: v0.4.4's login panel (T9a,
+T9b step 2) and release, v0.4.3's T16 and the M-03 plan, and T10c are built and merged on Quinn's rulings, and both
+drafts are written and signed in the pre-pilot pass. Where the text below says a task or the release "waits for Draft A"
+or "waits for Draft C", it no longer does; D12, the task table, the waves and §8 Q9 carry a dated line beside each such
+place. The task table also holds T10a and T10b "only after Draft A is signed"; T10a and T10b are Mac work, so the answer
+("the Mac work") covers them, and they no longer wait either.
+
 **Review status, 2026-12-01.** Round 1: `docs/reports/2026-12-01-v044-review.md`. Re-review:
 `docs/reports/2026-12-01-v044-re-review.md`, verdict PASS; open items applied as worded after the re-review; not
 reviewed again. Written against `d550ea45`; `origin/main` is now `64e6b302`.
@@ -336,7 +345,7 @@ existing tests then cover them, and a page check (§4) makes sure they carry the
 
 The roadmap's draft C names both tests among the signed texts it changes (`:1136`: "the two tests that allow exactly two
 password fields"). So this widening rests on Draft C. That is the part of v0.4.4 that waits for Draft C's signature
-(D12; §8 Q3). What Settings asks for is still a coursework login (`site/privacy.html:65`). The change is that it can be
+(D12; §8 Q3). *(Changed 2026-12-02: it does not wait; see the status paragraph above.)* What Settings asks for is still a coursework login (`site/privacy.html:65`). The change is that it can be
 asked for in a second place.
 
 ### D4. "Add a source"
@@ -968,6 +977,8 @@ All three items are `contract-engineer`'s, reviewed by `contract-reviewer`.
 
 ### D12. What waits for Draft A, and what rests on Draft C
 
+**Changed 2026-12-02:** nothing in this section waits for a signature any more. Quinn, 2026-12-02: "Build on my rulings, sign later (Recommended)", whose description read: "v0.4.4's sign-in panel and the Mac work are built and merged on what you have already ruled. Both amendment texts are written and signed in the pre-pilot pass." The text below is kept as written; read "waits" as "is built and merged on Quinn's rulings, and the draft is signed in the pre-pilot pass".
+
 **Draft A (the Mac).**
 - Quinn's answer on the Mac's amendment was "Sign as drafted (Recommended)" (ledger row 08:44, round 4 (4)). The draft
   itself is still unsigned (Draft A §1, r2).
@@ -1002,7 +1013,7 @@ is 7.4's, `:2265-2278`), so that v0.4.13's spec and the onboarding branch can st
   signed text the day it is signed.
 - **Nothing else rests on it.** No school sign-in, no wizard change, no new password kind.
 - **If v0.4.4 is ready first,** the whole release waits rather than ship without Settings' login panel, because without
-  that panel there is no Sign in again (D3) and no Add (D4). §8 Q3.
+  that panel there is no Sign in again (D3) and no Add (D4). §8 Q3. *(Changed 2026-12-02: it does not wait for Draft C's signature; see the paragraph at the top of this section.)*
 
 The roadmap cites the wizard's guard as `ui_wizard.rs:478-492` (`:1136`). At `d550ea45` it is `:500-516`; the plan
 cites it by name.
@@ -1316,10 +1327,10 @@ No task needs code over about 40 lines written out in the plan.
 | **T7** the console commands | `implementer` | new `app/src/sources.rs`; `app/src/lib.rs` (one `mod` line); `app/src/main.rs` (the console list, `:270`); new `app/tests/sources.rs`, Windows-gated from the start (§4); `app/tests/handler_lists.rs`; `app/tests/ui_shell.rs` (the console count at `:300` only) | D3 and D4.1, D4.4, D4.5's signed-out refusal, D6.1's command; all three commands async. The plan recounts the handler lists. `sources.rs` saves logins, so `contract-reviewer` reviews it as well as `reviewer` |
 | **T8** `account.rs`'s turn | `contract-engineer` | `app/src/account.rs`; `app/tests/account.rs` | D11 items 1 and 2, with D3.3's guard, and item 3 if Draft A is signed, with §4's Delete my data tests, Windows-gated from the start. Contract-list file. Reviewed by `contract-reviewer` |
 | **T9a** the pages | `console-ui` | `app/static/js/carried/sources.js`; `app/static/js/pages/class.js`; `app/tests/ui_settings.rs` (v0.4.3 T13's row check, §4); `app/static/css/settings.css` and `app/static/css/classes.css` only if a rule is missing | D3.6's panel, with its line about where the login is kept and its start controls under the owed lock, D6.2 and D6.3. Each site-table row replaces v0.4.3 T13's plain row with the same id, and §4's check holds one row per site (D6.2). The rows reuse `.st-row` (`settings.css:23`) with the logo column `.st-src` (`mail.css:2-8`), and the class page's source line `.cp-gsrc` (`classes.css:155`). Pages call commands through `KnowluData.call` (`sources.js:75`), so `data.js` does not change |
-| **T9b** the password-field guard | `test-writer` | `app/tests/ui_shell.rs` | D3.6's widening, plus §4's page checks. Only after Draft C is signed |
-| **T10a** the Mac seams in contract files | `contract-engineer` | `engine/src/entitle.rs`; `engine/tests/entitlement_gate.rs` | D8.1 and D8.2. Only after Draft A is signed |
-| **T10b** the Mac seams elsewhere | `implementer` | `app/src/state.rs`; `app/src/main.rs` (`:124`); `app/src/commands.rs` (the message at `:702-706`); `app/src/report.rs`; `app/src/tray.rs`; `app/src/scheduler.rs`; `app/build.rs`; the six engine-path lines in D9.1 (`app/tests/{onboarding,registrar,scheduler,week}.rs`); `app/src/scaffold.rs` and `app/tests/scaffold.rs` (D9.2's lines and pin) | D8.3, D9. Only after Draft A is signed |
-| **T10c** the macOS job | `implementer` | `.github/workflows/ci.yml`; `engine/tests/workflows.rs`; `cfg(windows)` on the Credential Manager tests, the `credman_lock` include and the `CREDMAN_LOCK` static in `app/tests/{account,onboarding,scheduler}.rs`; `app/tests/bundle_config.rs` (the PowerShell test, `:91-110`); `app/tests/sources.rs` (checked; edited only if the first run finds a gap) | D10, with its stop rules. Only after Draft A is signed and v0.4.3's T16 has put the job on `main`, in whichever release carries T16 (below, "If v0.4.3's T15 or T16 slips"). Turning "required" on is the main session's, with Quinn's go |
+| **T9b** the password-field guard | `test-writer` | `app/tests/ui_shell.rs` | D3.6's widening, plus §4's page checks. Only after Draft C is signed *(Changed 2026-12-02: no longer; built on Quinn's rulings, Draft C signed in the pre-pilot pass)* |
+| **T10a** the Mac seams in contract files | `contract-engineer` | `engine/src/entitle.rs`; `engine/tests/entitlement_gate.rs` | D8.1 and D8.2. Only after Draft A is signed *(Changed 2026-12-02: no longer, read under Quinn's answer at the top)* |
+| **T10b** the Mac seams elsewhere | `implementer` | `app/src/state.rs`; `app/src/main.rs` (`:124`); `app/src/commands.rs` (the message at `:702-706`); `app/src/report.rs`; `app/src/tray.rs`; `app/src/scheduler.rs`; `app/build.rs`; the six engine-path lines in D9.1 (`app/tests/{onboarding,registrar,scheduler,week}.rs`); `app/src/scaffold.rs` and `app/tests/scaffold.rs` (D9.2's lines and pin) | D8.3, D9. Only after Draft A is signed *(Changed 2026-12-02: no longer, read under Quinn's answer at the top)* |
+| **T10c** the macOS job | `implementer` | `.github/workflows/ci.yml`; `engine/tests/workflows.rs`; `cfg(windows)` on the Credential Manager tests, the `credman_lock` include and the `CREDMAN_LOCK` static in `app/tests/{account,onboarding,scheduler}.rs`; `app/tests/bundle_config.rs` (the PowerShell test, `:91-110`); `app/tests/sources.rs` (checked; edited only if the first run finds a gap) | D10, with its stop rules. Only after Draft A is signed *(Changed 2026-12-02: no longer; Quinn's answer names T10c)* and v0.4.3's T16 has put the job on `main`, in whichever release carries T16 (below, "If v0.4.3's T15 or T16 slips"). Turning "required" on is the main session's, with Quinn's go |
 | **T11** the reference docs | `docs-keeper` | `docs/reference/app.md` (the new console commands, recounted by script); `docs/reference/engine-commands.md` (coursework's `login:` items); `HANDOFF.md` | Last, after the merges |
 | **Live proof** | main session | none | §5 |
 
@@ -1328,12 +1339,12 @@ No task needs code over about 40 lines written out in the plan.
 | Wave | Tasks | Notes |
 |---|---|---|
 | 1 | T1 | Alone. It is the floor everything else stands on |
-| 2 | T2, and T4a once Draft A is signed or §8 Q2 is answered yes | In parallel. They share only `engine/src/lib.rs`, one line each, which `integrator` merges |
+| 2 | T2, and T4a once Draft A is signed or §8 Q2 is answered yes *(Changed 2026-12-02: Q2 is answered yes)* | In parallel. They share only `engine/src/lib.rs`, one line each, which `integrator` merges |
 | 3 | T3 (after T1, T2) and T6 (after T2, T4a) | In parallel. Their files do not overlap |
 | 4 | T4b (after T3, T4a), then T5 (after §7 items 17 and 18) | `coursework.rs` and `zybooks.rs` take one task at a time |
 | 5 | T7 (after T4a, T5, T6, and v0.4.3's T12) and T8 (after T2, T4a, and v0.4.2's two `account.rs` changes) | In parallel. Their files do not overlap |
-| 6 | T9a (after T7 and v0.4.3's T4 and T13, and after v0.4.3's T15 only if T15 merges first), then T9b (after T7 and Draft C) | Where T15 lands: "If v0.4.3's T15 or T16 slips", below |
-| held | T10a, T10b, T10c (after Draft A); T10b after T6, T7 and v0.4.3's T12; T10c after T8, T10b and v0.4.3's T16, wherever T16 lands | |
+| 6 | T9a (after T7 and v0.4.3's T4 and T13, and after v0.4.3's T15 only if T15 merges first), then T9b (after T7 and Draft C) *(Changed 2026-12-02: not after Draft C's signature)* | Where T15 lands: "If v0.4.3's T15 or T16 slips", below |
+| held *(Changed 2026-12-02: no longer held for Draft A's signature)* | T10a, T10b, T10c (after Draft A); T10b after T6, T7 and v0.4.3's T12; T10c after T8, T10b and v0.4.3's T16, wherever T16 lands | |
 | last | T11, then the live proof | |
 
 **Files that force an order.** v0.4.3's file list is its note's task table and the file tables of its three plans
@@ -1364,7 +1375,7 @@ No task needs code over about 40 lines written out in the plan.
 **If v0.4.3's T15 or T16 slips.** v0.4.3 r2 lets T15 (End this class) wait for Draft D and T16 (the macOS engine job)
 wait for Draft A (its §4, "Waits for a signature"). Its §4 now names where each rides if its signature comes after
 v0.4.3's tag: T15 rides v0.4.4 if Draft D is signed and the T-04 plan reviewed before v0.4.4 tags, and otherwise
-v0.4.6; T16 rides the first release to tag after Draft A is signed and the M-03 plan reviewed. v0.4.4 holds that:
+v0.4.6; T16 rides the first release to tag after Draft A is signed and the M-03 plan reviewed. *(Changed 2026-12-02: T16 no longer waits for Draft A's signature; the M-03 plan's one review still comes first.)* v0.4.4 holds that:
 - **T16.** Only T10c waits for it. If Draft A is signed after v0.4.3 tags, T16 rides a later release, which may be
   v0.4.4's own train or the held Contract release of D12; there T16 merges first and T10c widens its job after. Nothing
   else in v0.4.4 waits: its tests are Windows-gated from the start (§4).
@@ -1379,7 +1390,7 @@ v0.4.6; T16 rides the first release to tag after Draft A is signed and the M-03 
 
 **Built and held before v0.4.3 tags.** T1 through T6 touch no page, not `main.rs` and not `account.rs`, and v0.4.3 r2
 touches none of their files. That includes T4a's line in `app/src/lib.rs`: v0.4.3 adds no module there (above). So
-T1 to T3 can be built now; T4a to T6 once Draft A is signed or Q2 is answered yes. Each is built on a branch and held
+T1 to T3 can be built now; T4a to T6 once Draft A is signed or Q2 is answered yes *(Changed 2026-12-02: Q2 is answered yes)*. Each is built on a branch and held
 until v0.4.3 has tagged and rebased after it, so v0.4.3 ships nothing of v0.4.4's. T1 alone may merge early, since it
 only adds tests of today's behaviour. T7 waits on T5 and on v0.4.3's T12. T8 waits on v0.4.2's `account.rs` work. T9a waits on v0.4.3's page tasks.
 
@@ -1396,7 +1407,7 @@ review can follow them.
    plans; §6, "Files that force an order").
 3. **Settled: the shape of v0.4.3's macOS job.** Its plan, r2, names it `test-macos` and gives its shape (D10). What its
    first run fails on is not a reading; D10's stop rules handle it, and item 4 is the app's half. When it reaches
-   `main` depends on Draft A's signature (§6, "If v0.4.3's T15 or T16 slips").
+   `main` depends on Draft A's signature (§6, "If v0.4.3's T15 or T16 slips"). *(Changed 2026-12-02: it does not; see the paragraph at the top.)*
 4. **Whether the app compiles on macOS once D7 and D8.3 are done.** That covers other ungated Windows calls, and
    `tauri`'s `x11` and `dbus` features on macOS (`app/Cargo.toml`). *Check:* the macOS job's first app build (D10's stop
    rules).
@@ -1564,6 +1575,8 @@ Each question has one recommendation and its reason. Questions 1 to 8 keep the n
    leaves every student-facing piece of v0.4.4 waiting on the Mac amendment.
 
    Quinn, 2026-12-02: "Yes (Recommended)"
+
+   Changed 2026-12-02: no longer; see the status paragraph at the top.
 3. **How Draft C words the password-field guard (D3.6).** Sign in again and Add need one password field in Settings,
    which widens one of the two tests Draft C names as signed text. v0.4.4 ships after Draft C's signature, as the
    roadmap plans (`:1136`). **Recommend:** Draft C describes the guard as "password fields only for homework-site
@@ -1571,6 +1584,8 @@ Each question has one recommendation and its reason. Questions 1 to 8 keep the n
    widening contradicts Draft C's text on the day it is signed.
 
    Quinn, 2026-12-02: "Yes, those words (Recommended)"
+
+   Changed 2026-12-02: no longer; see the status paragraph at the top.
 4. **Where a personal calendar link after setup goes (D4.6).** This is v0.4.6's §5 Q3, asked there once; one answer
    settles both specs. The school's feed moves to v0.4.6 either way (its D5.1 step 5). **Recommend: v0.4.8, the
    Calendar release.** *Why:* no new term needs it, v0.4.6 has a fixed January deadline, and v0.4.8 can reuse v0.4.6's
@@ -1629,3 +1644,11 @@ Each question has one recommendation and its reason. Questions 1 to 8 keep the n
 
    Draft D was signed by Quinn on 2026-12-02. Draft A's questions 1, 2, 4 and 5 were answered as recommended the same
    day; its signature is pending one wording check.
+
+   Then, asked which holds for the two unsigned amendment drafts, A (the Mac) and C (school sign-in), given that Quinn had
+   said that day to leave terms, privacy and wording until one pass before the pilot:
+
+   Quinn, 2026-12-02: "Build on my rulings, sign later (Recommended)", whose description read: "v0.4.4's sign-in panel and the Mac work are built and merged on what you have already ruled. Both amendment texts are written and signed in the pre-pilot pass."
+
+   *Changed 2026-12-02: what this question recommended, signing Draft A and Draft C before v0.4.4's wave 2, no longer
+   holds. Both texts are written and signed in the pre-pilot pass, and no build task waits for either signature.*

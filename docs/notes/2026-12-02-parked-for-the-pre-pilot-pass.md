@@ -5,7 +5,7 @@ the privacy page and wording:
 
 Quinn, 2026-12-02: "In fact, going forward, can we just forget about terms of service, privacy policy, and specific wording? I just want to make the product how I want and make it well. Then, before the pilot, we can work out what needs to be updated."
 
-Nothing below holds any other work (`HANDOFF.md` §1), with two exceptions: Draft A holds v0.4.3's T16 and the Mac seams (section 4), and Draft C holds v0.4.4's T9b, T9a's login panel and so that release (section 5). For each item: what it is, where its document is, what Quinn
+Nothing below holds any other work (`HANDOFF.md` §1). Changed 2026-12-02: this paragraph named two exceptions, Draft A holding v0.4.3's T16 and the Mac seams (section 4) and Draft C holding v0.4.4's T9b, T9a's login panel and so that release (section 5); Quinn's answer (section 4) removed both, so no build task waits on either draft. For each item: what it is, where its document is, what Quinn
 already answered (verbatim, by that document's own question numbers) and what is still open. Answers given before the
 steer are kept here for the pass; where this note is their only record, it says so.
 
@@ -108,12 +108,15 @@ Also, v0.4.4's spec (`docs/specs/2026-12-01-sources-in-the-console-design.md`), 
 interface before Draft A is signed:
 Quinn, 2026-12-02: "Yes (Recommended)"
 
-**Why it is here.** Parked on the controller's reading of the steer, put to Quinn on 2026-12-02; unanswered here. The
-recommendation: keep it parked, since only T16 and the Mac seams wait on it and the roadmap's constraint 10 already holds
-them.
+**Why it is here.** Parked by Quinn's answer, not by the controller's reading of the steer. Asked which holds for the
+two unsigned amendment drafts, A (the Mac) and C (school sign-in):
+Quinn, 2026-12-02: "Build on my rulings, sign later (Recommended)", whose description read: "v0.4.4's sign-in panel and the Mac work are built and merged on what you have already ruled. Both amendment texts are written and signed in the pre-pilot pass."
+So no build task waits for Draft A to be signed: v0.4.3's T16 (the macOS job), the M-03 plan and the Mac seams of v0.4.4's D12
+(v0.4.4's T10c) are built and merged on Quinn's rulings. The M-03 plan still needs its one review before it is built.
 
 **Open.** Question 3 and C3 were not asked: C3's sentence has an open wording finding (the appendix, with its three
-questions). The signature. Waiting on it: v0.4.3's T16 (the macOS job) and the Mac seams of v0.4.4's D12.
+questions). The signature, in the pre-pilot pass. Changed 2026-12-02: v0.4.3's T16 and the Mac seams no longer wait on it
+(above).
 
 ## 5. Draft C, the onboarding and the school sign-in
 
@@ -124,11 +127,16 @@ questions). The signature. Waiting on it: v0.4.3's T16 (the macOS job) and the M
 - Question 9. The signatures v0.4.4 waits on.
   Quinn, 2026-12-02: "Yes, write Draft C now (Recommended)"
 
-**Why it is here.** Parked on the controller's reading of the steer, put to Quinn on 2026-12-02; unanswered here. The
-recommendation: write it now, as Quinn asked under question 9. Until Quinn answers, v0.4.4's password-field guard (T9b,
-"Only after Draft C is signed") waits for its signature, and T9a's login panel waits with it (its password field fails `app/tests/ui_shell.rs`'s guard until T9b widens it), so "Sign in again", "Add a source" and v0.4.4's release wait for it (the spec's D12); T1 to T8 and T9a's site rows can be built and merged first.
+**Why it is here.** Parked by Quinn's answer, not by the controller's reading of the steer. The question was put on
+2026-12-02 (section 4 quotes the answer): "Build on my rulings, sign later (Recommended)", whose description read: "v0.4.4's sign-in panel and the Mac work are built and merged on what you have already ruled. Both amendment texts are written and signed in the pre-pilot pass."
+Changed 2026-12-02: this section said, before that answer, that v0.4.4's password-field guard (T9b, "Only after Draft C is
+signed") waited for Draft C's signature, and T9a's login panel with it, so "Sign in again", "Add a source" and v0.4.4's
+release waited for it (the spec's D12), and that the recommendation was to write Draft C now. What holds now: no build task
+waits for Draft C's signature. v0.4.4's login panel (T9a, T9b step 2) and release are built and merged on Quinn's rulings,
+and Draft C is written and signed in the pre-pilot pass, not now. (Question 9's answer above, "Yes, write Draft C now
+(Recommended)", is kept as given; this later answer sets when.)
 
-**Open.** Writing it, its two reviews, the signature. v0.4.4's guard widening (T9b) and v0.4.13 rest on it.
+**Open.** Writing it, its two reviews, the signature, all in the pre-pilot pass. Changed 2026-12-02: v0.4.4's guard widening (T9b) no longer rests on it. Quinn's answer does not name v0.4.13, whose roadmap row still lists "draft C signed" among what it needs; that stays as written until Quinn rules on it.
 
 ## 6. The terms email, the account counts and the 14-day notice
 

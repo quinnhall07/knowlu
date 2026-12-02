@@ -1271,7 +1271,7 @@ recommended, and a different answer reopens the decision it names.
 **Settled since the re-review** (its "For Quinn" item 9, the edits it asked of other documents, as those documents read
 now): Draft D's D2 carries the `ends:` sentence (Q2); the v0.4.4 spec's D4.6 and §8 Q4 place the personal link at
 v0.4.8 and ask Q3 here; and the v0.4.3 note's §4 sends T15 to v0.4.4, failing that v0.4.6, and T16 to the first release
-after draft A is signed (D12). Nothing there is left for Quinn to decide.
+after draft A is signed (D12). Nothing there is left for Quinn to decide. *(Changed 2026-12-02: T16 no longer waits for draft A's signature; Quinn, 2026-12-02: "Build on my rulings, sign later (Recommended)", whose description read: "v0.4.4's sign-in panel and the Mac work are built and merged on what you have already ruled. Both amendment texts are written and signed in the pre-pilot pass.")*
 
 ## Review r1: what was done
 
