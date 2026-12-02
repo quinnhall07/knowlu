@@ -604,15 +604,15 @@ is settled on staging in S-b.
 
 | U | Answer, with the date | What the plan does with it |
 |---|---|---|
-| U1 | *(open)* | the `refunded` line: with the tax shown to come back, "Its charge is refunded in full, to the card or account you paid with."; otherwise "Its charge is refunded, to the card or account you paid with." (G8, review M3; 2.4 d and e). If the whole remainder does not return everything the student paid: section 12, item 1, before T2b |
-| U2 | *(open)* | T1's invoice and payment paths, the payment id shape, the refund's parameters |
-| U3 | *(open)* | T1's "key in use" match |
-| U4 | *(open)* | T1's cancel parameters |
-| U5 | *(open)* | — |
-| U6 | *(open)* | T2b's Kept line |
-| U7 | *(open)* | S-b and S-c's method |
-| U10 | *(open)* sandbox; production: Quinn's read before D | — |
-| U11 | *(open)* | T1's refused-cancel branch |
+| U1 | Allowed (2026-12-02). A full refund through the API of a Managed Payments payment (the invoice's issuer is Stripe) succeeded for the whole charge, 1299 of 1299. That charge carried $0.00 tax, so tax coming back was not shown | the `refunded` line: with the tax shown to come back, "Its charge is refunded in full, to the card or account you paid with."; otherwise "Its charge is refunded, to the card or account you paid with." (G8, review M3; 2.4 d and e). If the whole remainder does not return everything the student paid: section 12, item 1, before T2b |
+| U2 | Read (2026-12-02). At `2025-03-31.basil` a paid invoice names no payment itself: `GET /v1/invoice_payments?invoice=<id>` returns one item, `status` `paid`, whose `payment.type` is `payment_intent` and `payment.payment_intent` is a `pi_…` id. That payment intent's `latest_charge` gives `amount` and `amount_refunded`. A refund is `POST /v1/refunds` with `payment_intent=<pi>` (and `amount` for a part). A subscription's paid invoices: `GET /v1/invoices?subscription=<id>&status=paid`; each names its subscription at `parent.subscription_details.subscription` | T1's invoice and payment paths, the payment id shape, the refund's parameters |
+| U3 | Read (2026-12-02). Already refunded: refused, `invalid_request_error`, code `charge_already_refunded`. More than remains: refused, `invalid_request_error`, no code ("greater than unrefunded amount on charge"; above the charge itself, "greater than charge amount"). Disputed (the disputing test card): refused, code `charge_disputed`. One key twice with the same terms: the first refund comes back again, same id. One key with another amount: refused, type `idempotency_error`. The same key at once from two calls: one succeeds and the other is refused with code `idempotency_key_in_use`, which is T1's transient match. Key lifetime, from Stripe's page: "For API v1, you can remove keys from the system automatically after they’re at least 24 hours old." | T1's "key in use" match |
+| U4 | Read (2026-12-02). `DELETE /v1/subscriptions/<id>` with `invoice_now=false` and `prorate=false`: one trialing and one active (yearly, paid) subscription each went to `canceled` with no new invoice, no proration line and no pending invoice item. `customer.subscription.deleted` carried the metadata mark both times. Both subscriptions were made through the API (U7), not through Checkout | T1's cancel parameters |
+| U5 | Read (2026-12-02). After a create and after an immediate cancel, the list and the read by id both showed the new state on the first read, sent as soon as the write returned, and on two more. A CLI call takes 1.5 to 3 s, so "within a second" here is the write's own return. Not tried after a Checkout completing: S-b records that | — |
+| U6 | Read (2026-12-02). A listed subscription carries the same first item's price and `items.data[0].current_period_end` as its single read (this version has no top-level `current_period_end`) | T2b's Kept line |
+| U7 | Allowed (2026-12-02): `POST /v1/subscriptions` with a saved test card made a trialing and an active subscription. They are not Managed Payments subscriptions (their invoice's issuer is `self`, with no tax line), so S-b and S-c still use concurrent checkouts | S-b and S-c's method |
+| U10 | The sandbox key refunded, marked and cancelled (2026-12-02) sandbox; production: Quinn's read before D | — |
+| U11 | Read (2026-12-02). The second `DELETE` is refused: `invalid_request_error`, code `resource_missing` ("No such subscription"), and the subscription still reads `canceled` | T1's refused-cancel branch |
 
 ## 6. The staging proof (main session; staging and the sandbox; after R1 and T4, on the PR's head)
 
