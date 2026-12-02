@@ -151,9 +151,10 @@
     }
     return '<section class="dt-sec" data-body-host><h3 class="sec-h">Notes</h3>' + bodyHtml + '<button class="tbtn" type="button" data-body-edit>' + h(text ? "Edit" : "Add notes") + "</button></section>";
   }
+  /* a journal stamp by the date rule; "" when it does not parse (BR-04: never the raw stamp) */
   function whenOf(ts) {
-    var d = new Date(ts);
-    return isNaN(d.getTime()) ? String(ts || "") : KnowluFmt.date(d) + ", " + KnowluFmt.clock(d);
+    var p = KnowluFmt.parse(ts);
+    return p ? KnowluFmt.date(p.d) + ", " + KnowluFmt.clock(p.d) : "";
   }
   function histRowHtml(r) {
     return '<li><span class="dt-when">' + h(whenOf(r.ts)) + "</span><span>" + h(r.text) + "</span></li>";

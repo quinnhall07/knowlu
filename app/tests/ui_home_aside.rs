@@ -65,7 +65,8 @@ fn what_changed_reads_delta_moved_good_to_know_and_mail_applied() {
     for read in ["st.delta", ".summary", ".records", "st.moved", "st.good_to_know", "mailHtml("] {
         assert!(changed.contains(read), "What changed reads {read}");
     }
-    assert!(fn_body(&js, "function recordHtml(").contains("h(r.text)"), "a record's text goes through h()");
+    assert!(fn_body(&js, "function recordHtml(").contains("h(recordText(r))"), "a record's text goes through h()");
+    assert!(fn_body(&js, "function recordText(").contains("String(r.text || \"\")"), "the line is the engine's text");
     let gtk = fn_body(&js, "function gtkHtml(");
     assert!(gtk.contains("data-kind=\"info\"") && gtk.contains("data-close-info=\""), "a good-to-know row is an info row with Close");
     assert!(gtk.contains("h(x.title)") && gtk.contains("h(x.id)"), "escaped");

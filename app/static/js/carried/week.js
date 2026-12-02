@@ -246,12 +246,23 @@
 
   /* ---- the registrar's list (B5, spec A2 item 13): a note is named by its title (the block holds its path), an
      unread row is worded here, and every value is escaped; nothing is worked out. ---- */
+  /* "HH:MM" as a 12-hour clock ("10:10 AM"); "" when it is not one. Only the clock is read, so the day is any day. */
+  function regClock(hm) {
+    var p = KnowluFmt.parse("2000-01-01T" + hm);
+    return p ? KnowluFmt.clock(p.d) : "";
+  }
   function regMeets(list) {
     return list.map(function (m) {
-      return m.days.map(function (d) { return d.charAt(0).toUpperCase() + d.slice(1, 3); }).join("/") + " " + m.start + "–" + m.end;
+      var s = regClock(m.start), e = regClock(m.end);
+      return m.days.map(function (d) { return d.charAt(0).toUpperCase() + d.slice(1, 3); }).join("/") + (s && e ? " " + s + "–" + e : "");
     }).join(", ");
   }
-  function regValue(v) { return v == null || v === "" ? "nothing" : Array.isArray(v) ? regMeets(v) : v; }
+  /* a day the registrar names ("Fri Dec 4"), by the date rule; "" when it is not a stamp */
+  function regDay(x) {
+    var p = typeof x === "string" ? KnowluFmt.parse(x) : null;
+    return p ? KnowluFmt.date(p.d) + (p.time ? ", " + KnowluFmt.clock(p.d) : "") : "";
+  }
+  function regValue(v) { return v == null || v === "" ? "nothing" : Array.isArray(v) ? regMeets(v) : regDay(v) || v; }
   function regField(f) { return Object.prototype.hasOwnProperty.call(REG_FIELDS, f) ? REG_FIELDS[f] : f; }
   /* returns markup: the title is escaped here, once */
   function regTitle(note, key, commitments) {
@@ -266,7 +277,8 @@
   }
   function endedHtml(e, ctx) {
     var tail = e.kept_yours ? KEPT_YOURS_HTML : "";
-    return regTitle(e.note, null, ctx.commitments) + " ended on " + h(e.until) + tail;
+    var on = regDay(e.until);
+    return regTitle(e.note, null, ctx.commitments) + (on ? " ended on " + h(on) : " ended") + tail;
   }
   function keptHtml(e, ctx) {
     var card = Object.prototype.hasOwnProperty.call(CARDS, e.card) ? CARDS[e.card] : CARDS.listed;

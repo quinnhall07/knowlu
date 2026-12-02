@@ -1176,3 +1176,93 @@ fn fmt_parse_reads_a_utc_stamp_by_a_strict_pattern() {
     assert!(parse.contains("return isNaN(d.getTime()) ? null : { d: d, time: true };"), "an instant that does not exist is null: {parse}");
     assert_eq!(parse.matches("new Date(s)").count(), 1, "the one lenient parse sits behind INSTANT: {parse}");
 }
+
+/// The argument list of each `new Date(...)` in `code`, up to its matching `)`.
+fn new_date_args(code: &str) -> Vec<&str> {
+    code.match_indices("new Date(")
+        .map(|(i, head)| {
+            let rest = &code[i + head.len()..];
+            let mut depth = 1;
+            let end = rest
+                .char_indices()
+                .find(|&(_, c)| {
+                    match c {
+                        '(' => depth += 1,
+                        ')' => depth -= 1,
+                        _ => {}
+                    }
+                    depth == 0
+                })
+                .map_or(rest.len(), |(j, _)| j);
+            &rest[..end]
+        })
+        .collect()
+}
+
+/// True when `args` has a comma outside any bracket: `new Date(y, m, d, ...)` builds a date from its parts.
+fn has_top_level_comma(args: &str) -> bool {
+    let mut depth = 0;
+    args.chars().any(|c| {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            ',' if depth == 0 => return true,
+            _ => {}
+        }
+        false
+    })
+}
+
+/// BR-04's remainder (roadmap 5.8, v0.4.2): every time the page shows goes through fmt.js, in local 12-hour time, and a
+/// stamp that does not parse shows nothing, never "Invalid Date" and never the stamp itself. No script but fmt.js reads
+/// a stamp with a one-argument `new Date(...)` (V8's lenient parse); `new Date()` and a date built from its parts stay.
+/// The places that showed a time raw or in 24-hour form: Home's schedule and free time (a raw `09:00 to 10:15` when
+/// the span did not parse), What changed (a record's old and new stamps, quoted in the engine's sentence), the
+/// registrar's meeting times and days, Status's flagged, due and run stamps, and the Details history.
+#[test]
+fn every_shown_time_goes_through_fmt_in_twelve_hour_time() {
+    for (file, code) in all_code() {
+        if file == "js/fmt.js" {
+            continue;
+        }
+        for args in new_date_args(&code) {
+            assert!(args.trim().is_empty() || has_top_level_comma(args), "{file}: `new Date({args})` parses a stamp of its own; use KnowluFmt.parse");
+        }
+    }
+    let aside = code_of("js/pages/home_aside.js");
+    for f in ["function blockHtml(", "function freeRowHtml("] {
+        let body = fn_body(&aside, f);
+        assert!(body.contains("KnowluFmt.span(") && !body.contains("b.start + \" to \" + b.end"), "{f} says its times by the rule, never raw: {body}");
+    }
+    assert!(fn_body(&aside, "function recordHtml(").contains("h(recordText(r))"), "a record's line is its said text");
+    let said = fn_body(&aside, "function recordText(");
+    for part in ["r.old", "r.new", "KnowluFmt.parse(", "KnowluFmt.due(", "JSON.stringify("] {
+        assert!(said.contains(part), "a record's stamp values are said by the rule ({part}): {said}");
+    }
+    let week = code_of("js/carried/week.js");
+    let meets = fn_body(&week, "function regMeets(");
+    assert!(meets.contains("regClock(m.start)") && meets.contains("regClock(m.end)") && !meets.contains("m.start + \""), "a registrar meeting's times are 12-hour: {meets}");
+    let clock = fn_body(&week, "function regClock(");
+    assert!(clock.contains("KnowluFmt.parse(") && clock.contains("KnowluFmt.clock(p.d)"), "through fmt.js: {clock}");
+    let day = fn_body(&week, "function regDay(");
+    assert!(day.contains("KnowluFmt.parse(") && day.contains("KnowluFmt.date(p.d)") && day.contains(": \"\";"), "a registrar day by the rule, else nothing: {day}");
+    assert!(fn_body(&week, "function regValue(").contains("regDay(v) || v"), "a value that is a day is said as one");
+    let ended = fn_body(&week, "function endedHtml(");
+    assert!(ended.contains("var on = regDay(e.until);") && !ended.contains("h(e.until)"), "an end day by the rule, never raw: {ended}");
+    let status = code_of("js/carried/status.js");
+    assert!(fn_body(&status, "function localHM(").contains("KnowluFmt.parse("), "Status reads its stamps through fmt.js");
+    let stamp = fn_body(&status, "function stamp(");
+    assert!(stamp.contains("if (!p) { return \"\"; }") && !stamp.contains("String(x"), "a stamp that does not parse says nothing: {stamp}");
+    let issue = fn_body(&status, "function issueHtml(");
+    assert!(issue.contains("var flagged = stamp(r.opened_at);") && issue.contains("if (flagged) {"), "no bare \"Flagged\": {issue}");
+    assert!(fn_body(&status, "function expectedHtml(").contains("due ? \"Due \" + due : \"\""), "no bare \"Due\"");
+    let update = code_of("js/carried/update.js");
+    assert!(fn_body(&update, "function localHM(").contains("KnowluFmt.parse("), "the update row reads its stamp through fmt.js");
+    let details = code_of("js/carried/details.js");
+    let when = fn_body(&details, "function whenOf(");
+    assert!(when.contains("KnowluFmt.parse(") && !when.contains("String(ts"), "a history row's time by the rule, else nothing: {when}");
+    let class = code_of("js/pages/class.js");
+    assert!(fn_body(&class, "function gradeBigHtml(").contains("KnowluFmt.read(g.fetched_at)"), "the grade's read line by the rule");
+    let foot = fn_body(&class, "function breakdownFootHtml(");
+    assert!(foot.contains("var read = KnowluFmt.read(g.fetched_at);") && foot.contains("h(read)"), "the breakdown's read line is said once: {foot}");
+}

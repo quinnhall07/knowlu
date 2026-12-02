@@ -223,7 +223,7 @@ fn the_mybama_list_shows_changed_ended_kept_status_and_unread_rows() {
     let lines = bodies(&wk, &["function changedHtml(", "function endedHtml(", "function keptHtml(", "function statusHtml(", "function unreadHtml("]);
     assert!(lines.contains("e.kept_yours") && lines.contains("e.card"), "ended says kept yours; kept says filed, waiting or listed");
     assert!(lines.contains("e.registrar") && lines.contains("e.student"), "kept shows both values");
-    for part in ["h(regValue(", "h(e.status)", "h(e.until)"] {
+    for part in ["h(regValue(", "h(e.status)", "h(on)"] {
         assert!(lines.contains(part), "escaped: {part}");
     }
     assert!(!lines.contains("h(e.reason"), "the page words an unread row itself and never shows the engine's sentence");

@@ -61,8 +61,17 @@
     }
     return "";
   }
+  /* the engine's sentence, with an old or new value that is a stamp said by the date rule (BR-04): the sentence quotes
+     each value as JSON writes it, so that quoted stamp is what is replaced */
+  function recordText(r) {
+    var text = String(r.text || "");
+    [r.old, r.new].forEach(function (v) {
+      if (typeof v === "string" && KnowluFmt.parse(v)) { text = text.split(JSON.stringify(v)).join(KnowluFmt.due(v)); }
+    });
+    return text;
+  }
   function recordHtml(r) {
-    return '<li class="ha-rec">' + h(r.text) + "</li>";
+    return '<li class="ha-rec">' + h(recordText(r)) + "</li>";
   }
   function movedHtml(st) {
     var m = st.moved;
@@ -166,7 +175,7 @@
     var name = b.label === "class" ? "Class" : b.label;
     return '<li class="ha-sc' + (slot ? " " + h(slot) : "") + (past ? " is-past" : "") + (next ? " is-next" : "") + '" data-from="' + h(b.start) + '" data-to="' + h(b.end) + '"' + (past && !EARLY_OPEN ? " hidden" : "") + ">" +
       '<i class="mk" aria-hidden="true"></i><span class="ha-sc-nm">' + h(name) + "</span>" +
-      '<span class="ha-sc-t">' + h(KnowluFmt.span(stamp(b.start), stamp(b.end)) || b.start + " to " + b.end) + "</span></li>";
+      '<span class="ha-sc-t">' + h(KnowluFmt.span(stamp(b.start), stamp(b.end))) + "</span></li>";
   }
   /* the now mark shows from the day's first block until the last class or busy block has ended */
   function showsNow(st) {
@@ -201,7 +210,7 @@
   }
   function freeRowHtml(b) {
     var takes = Array.isArray(b.takes) ? b.takes : [];
-    return '<li class="ha-free-row" data-from="' + h(b.start) + '" data-to="' + h(b.end) + '"><span class="ha-free-when">' + h(KnowluFmt.span(stamp(b.start), stamp(b.end)) || b.start + " to " + b.end) + "</span>" +
+    return '<li class="ha-free-row" data-from="' + h(b.start) + '" data-to="' + h(b.end) + '"><span class="ha-free-when">' + h(KnowluFmt.span(stamp(b.start), stamp(b.end))) + "</span>" +
       '<span class="ha-free-h">' + h(KnowluFmt.minutes((Number(b.hours) || 0) * 60)) + "</span>" +
       (takes.length ? '<ul class="ha-takes">' + takes.map(takeHtml).join("") + "</ul>" : "") + "</li>";
   }

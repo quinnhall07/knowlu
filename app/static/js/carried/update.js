@@ -23,9 +23,8 @@
   function firstLine(s) { return String(s == null ? "" : s).split("\n")[0]; }
   /* a local time from the updater's UTC stamp; "" when it does not parse */
   function localHM(iso) {
-    var d = new Date(iso);
-    if (!iso || isNaN(d.getTime())) { return ""; }
-    return KnowluFmt.clock(d);
+    var p = KnowluFmt.parse(iso);
+    return p ? KnowluFmt.clock(p.d) : "";
   }
   function setUpdateState(text) {
     var s = el("set-update-state");
