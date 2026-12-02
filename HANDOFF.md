@@ -41,8 +41,9 @@ older under `docs/` is history or design authority from the previous repository 
   them:** each PR says production waits for Quinn's word, and the last production deploy recorded here is the four functions of 2026-11-30 (below). **The site's
   C28 wording is on `main` and not deployed**; knowlu.com changes only with a tag (below). The app and engine changes (#99 to #101, #110, #111, #117, #118) reach students with the tag.
 - **Seen live, 2026-12-01:** a dev build of #99, #100 and #101 on a scratch profile pointed at staging, driven through the page only: the Done tab and a class page's
-  done list, Lock in's Start next, the clock, "Since", the Read formatter and Open folder (comments on #99, #100, #101). **Not seen live:** #111's 12-hour times (its
-  body says so), #110 (staging cannot produce an auth outage), #117 and #118 (their bodies say so).
+  done list, Lock in's Start next, the clock, "Since", the Read formatter and Open folder (comments on #99, #100, #101). **Seen live, 2026-12-02:** a dev build of `main` at `fc991977` on a scratch vault: no page shows a raw
+  or 24-hour time, and a due change reads by the date rule on Home's What changed and in Details' History (comment on #111). **Not seen live:** #110 (staging cannot produce an auth
+  outage), #117 (it needs a member whose period ends near midnight UTC) and #118 (the tray cannot be driven without keyboard or mouse input).
 - **Follow-ups found** (not started unless marked closed): (a) `app/src/account.rs` (about line 2303) reads any 503 from `google-connect` as "Google sign-in is not available right now"; it should match the exact
   not-configured body (#96's follow-up). The file is on the contract list; recommended to ride B2's `account.rs` task. (b) Closed by #118: the tray's Open vault folder checks the folder exists first and keeps its
   one `explorer.exe` call, so the pin in `app/tests/account.rs` did not change. (c) Closed by #117: of the three places named, only `pages/settings.js`'s period end held an
@@ -51,7 +52,8 @@ older under `docs/` is history or design authority from the previous repository 
   (d) `app/tests/commands.rs::a_write_waits_for_the_vault_lock_a_sync_would_be_holding` failed on timing under load twice on 2026-12-01 (waits of 123.7 and 136.6 ms against its
   150 ms floor, in the open-folder re-review) and passed alone; a flake to loosen if it recurs. (e) `ci.yml` runs no `scripts/ui-fixture` check, which is how `t20` went red unseen.
   (f) Every `--vault` launch writes the autostart entry for that profile (found in #101's live check). (g) The plans for the guard (#102), B2 (#103), the site environment
-  (#104) and the rejoin (#106) wait for Quinn's answers to each note's questions; C21 (the console facts the privacy page states) waits for Quinn's dashboards.
+  (#104) and the rejoin (#106) wait for Quinn's answers to each note's questions; C21 (the console facts the privacy page states) waits for Quinn's dashboards. (h) Seen in the 2026-12-02 live check, unchanged by #111: Details' Start by shows the engine's `12/3` form, not the date
+  rule, and the record sentence on Home's What changed and in History is the engine's own, with the note's file path and "(actor via dashboard)" in it; whether to reword either is a design question.
 
 ▶ **2026-12-01: v0.4.1 is released** (the pricing lane; tag `v0.4.1` on `de2c354d`). Its record is the v0.4.1 bullet below; the v0.4.0 block that follows is kept as written.
 
