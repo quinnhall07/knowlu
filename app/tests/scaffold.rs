@@ -990,6 +990,92 @@ fn a_chosen_school_becomes_campus_yaml_and_a_timezone_suggestion() {
     }
 }
 
+// ---- v0.4.4 T1: the whole bytes of `ingest_yaml`, before the site table writes its blocks ---------
+//
+// Plan `docs/plans/2026-12-02-v044-sources-in-the-console-plan.md` T1, spec D1.3: the one block writer
+// (`sites::config_block`) must write exactly what setup writes today, so today's bytes are pinned whole
+// first, comment lines included. Every code, course and section is invented. The comment changes once,
+// with D9.2, in a commit that says why.
+
+/// The lines every plan below shares: an account vault (so `ics_url` is the empty key), no course map,
+/// no calendars.
+const PIN_HEAD: &str = "ics_url: ''\ntimezone: 'America/Chicago'\ncourse_map: {}\ncalendars: []\n";
+const PIN_COMMENT: &str = "\n# Passwords are NOT here. They live in Windows Credential Manager under the\n\
+                           # credential_target names below.\ncoursework:\n";
+const PIN_ZYBOOKS_OPEN: &str = "  zybooks:\n    enabled: true\n    credential_target: 'knowlu/profile_0123456789/zybooks'\n";
+const PIN_ZYBOOKS_DEFAULTS: &str = "    categories:\n      HW: hw\n      Lab: lab\n      Project: project\n\
+                                    \x20   effort:\n      minutes_per_section: 6\n      floors:\n        hw: 0.25\n        lab: 0.5\n        project: 1.0\n\
+                                    \x20   importance:\n      hw: 2\n      lab: 2\n      project: 2\n";
+const PIN_VHL: &str = "  vhl:\n    enabled: true\n    credential_target: 'knowlu/profile_0123456789/vhl'\n    importance: 3\n\
+                       \x20   sections:\n      '7654321':\n        course: 'sp-101'\n        label: 'SP 101 Tarea'\n";
+
+/// `plan_for` with a fixed profile id, so the credential targets are known bytes.
+fn pin_plan() -> VaultPlan {
+    let mut p = plan_for(&std::env::temp_dir().join("knowlu-ingest-pin-vault"));
+    p.profile_id = "profile_0123456789".into();
+    p
+}
+
+fn pin_book() -> knowlu::scaffold::BookMapping {
+    knowlu::scaffold::BookMapping { code: "EXBIO200Spring2027".into(), course: "bio-200".into(), label: "BIO 200".into() }
+}
+
+fn pin_section() -> knowlu::scaffold::SectionMapping {
+    knowlu::scaffold::SectionMapping { section: "7654321".into(), course: "sp-101".into(), label: "SP 101 Tarea".into() }
+}
+
+#[test]
+fn ingest_yaml_writes_todays_exact_bytes_for_each_coursework_plan() {
+    let zybooks_bare = [PIN_ZYBOOKS_OPEN, "    ignore: []\n", PIN_ZYBOOKS_DEFAULTS, "    courses: {}\n"].concat();
+    let zybooks_mapped = [
+        PIN_ZYBOOKS_OPEN,
+        "    ignore:\n      - 'HowToUseZyBooks2'\n",
+        PIN_ZYBOOKS_DEFAULTS,
+        "    courses:\n      'EXBIO200Spring2027':\n        course: 'bio-200'\n        label: 'BIO 200'\n",
+    ]
+    .concat();
+
+    // Neither site: no comment and no `coursework:` key at all.
+    assert_eq!(ingest_yaml(&pin_plan()).unwrap(), PIN_HEAD);
+
+    // zyBooks alone, with nothing mapped and nothing ignored.
+    let mut p = pin_plan();
+    p.zybooks = true;
+    assert_eq!(ingest_yaml(&p).unwrap(), [PIN_HEAD, PIN_COMMENT, &zybooks_bare].concat());
+
+    // zyBooks alone, with one mapping and one ignore code.
+    p.zybooks_courses = vec![pin_book()];
+    p.zybooks_ignore = vec!["HowToUseZyBooks2".into()];
+    assert_eq!(ingest_yaml(&p).unwrap(), [PIN_HEAD, PIN_COMMENT, &zybooks_mapped].concat());
+
+    // VHL alone, with one section. Its block has no `ignore:` line.
+    let mut p = pin_plan();
+    p.vhl = true;
+    p.vhl_sections = vec![pin_section()];
+    assert_eq!(ingest_yaml(&p).unwrap(), [PIN_HEAD, PIN_COMMENT, PIN_VHL].concat());
+
+    // Both, zyBooks first, under the one comment.
+    p.zybooks = true;
+    p.zybooks_courses = vec![pin_book()];
+    p.zybooks_ignore = vec!["HowToUseZyBooks2".into()];
+    assert_eq!(ingest_yaml(&p).unwrap(), [PIN_HEAD, PIN_COMMENT, &zybooks_mapped, PIN_VHL].concat());
+}
+
+/// The refusal names the field, so a control character in a typed course or label is refused whole
+/// rather than written out (`yaml_scalar`). Pinned as today's exact text.
+#[test]
+fn ingest_yaml_refuses_a_control_character_in_a_course_or_a_label_by_field_name() {
+    let mut p = pin_plan();
+    p.zybooks = true;
+    p.zybooks_courses = vec![knowlu::scaffold::BookMapping { course: "bio\u{7}200".into(), ..pin_book() }];
+    assert_eq!(ingest_yaml(&p).unwrap_err(), "zybook course: control character U+0007 is not allowed");
+
+    let mut p = pin_plan();
+    p.vhl = true;
+    p.vhl_sections = vec![knowlu::scaffold::SectionMapping { label: "SP 101\u{1}Tarea".into(), ..pin_section() }];
+    assert_eq!(ingest_yaml(&p).unwrap_err(), "vhl label: control character U+0001 is not allowed");
+}
+
 // ---- T14: the mail columns of `Curated` (email spec §4.1, D7) -------------------------------------
 
 #[test]
