@@ -1563,10 +1563,13 @@ fn transition_note(
         return Ok(());
     }
 
-    if (kind == COMMITMENT_CHECK || kind == COMMITMENT_ASK) && matches!(status.as_str(), "refused" | "superseded") {
+    let settles_quietly = [COMMITMENT_CHECK, COMMITMENT_ASK, crate::term::END_KIND, crate::term::LEFTOVERS_KIND]
+        .contains(&kind.as_str());
+    if settles_quietly && matches!(status.as_str(), "refused" | "superseded") {
         // Fix round 1, m1 (controller ruling): the settlement's stamp landed and the run died
         // before the move. Finish it, quietly. `commitment-check` only: the amend path keeps its
-        // behaviour.
+        // behaviour. v0.4.6 D4.4 (review I4): the two term kinds too, whose withdrawal stamps
+        // `superseded` before its move.
         delete(vault, &rel, ctx, journal)?;
         return Ok(());
     }
@@ -1818,6 +1821,34 @@ fn transition_note(
                     write_literals(vault, &rel, &literals, ctx, journal, &WriteOpts::default())?;
                     delete(vault, &rel, ctx, journal)?;
                     result.warnings.push(format!("{name}: {}", crate::commitments::single_line(&why)));
+                }
+            }
+        } else if kind == crate::term::END_KIND || kind == crate::term::LEFTOVERS_KIND {
+            // v0.4.6 D4.4 and D6.3: the classes and their meetings, or the cleared tasks, first, as
+            // `agent:knowlu.term`; the stamp second, as the `commitment-ask` arm does. A leftovers
+            // card with no `keep:` answer goes back to pending, unarchived, with the warning.
+            let settled = if kind == crate::term::END_KIND {
+                crate::term::settle_end(vault, meta, today, ctx, journal)?
+            } else {
+                crate::term::settle_leftovers(vault, meta, today, ctx, journal)?
+            };
+            match settled {
+                crate::term::Settled::Returned(why) => {
+                    let literals = vec![("status".to_string(), "pending".to_string())];
+                    write_literals(vault, &rel, &literals, ctx, journal, &WriteOpts::default())?;
+                    result.warnings.push(format!("{name}: {}", crate::commitments::single_line(&why)));
+                }
+                crate::term::Settled::Executed { warnings } => {
+                    result
+                        .warnings
+                        .extend(warnings.iter().map(|w| format!("{name}: {}", crate::commitments::single_line(w))));
+                    let literals = vec![
+                        ("status".to_string(), "executed".to_string()),
+                        ("executed_at".to_string(), stamped),
+                    ];
+                    write_literals(vault, &rel, &literals, ctx, journal, &WriteOpts::default())?;
+                    delete(vault, &rel, ctx, journal)?;
+                    result.executed.push(stem);
                 }
             }
         } else if kind == "coursework-map" {
@@ -6237,6 +6268,187 @@ mod tests {
             let done = withdraw_asks(&v, &[], &set, &default_ctx(), &mut Journal::new(&v));
             assert_eq!(done.withdrawn, ["commitment-ask-when-does-bui-100-meet"]);
             assert!(!card.exists());
+        }
+    }
+
+    // v0.4.6 C5 (new-semester spec D4.4, D6.3): the approved arms of the two term cards, the
+    // stamped-but-unmoved branch, and the generic rejected path. Every class, task and date is
+    // invented.
+    mod term_cards {
+        use super::*;
+
+        const ACTOR: &str = "agent:knowlu.term";
+        const END_STEM: &str = "term-end-appr_00000000c1";
+        const LEFT_STEM: &str = "term-leftovers-appr_00000000c2";
+
+        fn write_note(vault: &Path, rel: &str, text: &str) {
+            let path = vault.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            pystr::write_text(&path, text).unwrap();
+        }
+
+        /// One current class, QX 101, that ended on 2026-08-10 (before `TODAY`), with one meeting
+        /// still in play and one past-due task.
+        fn term_vault() -> PathBuf {
+            let v = vault();
+            write_note(
+                &v,
+                "courses/qx-101.md",
+                "---\nid: course_00000000a1\ntitle: \"QX 101\"\nslug: qx-101\nstatus: active\nends: 2026-08-10\n---\n\nInvented.\n",
+            );
+            write_note(
+                &v,
+                "commitments/qx-lec.md",
+                "---\nid: cmt_00000000a1\ntype: commitment\nkind: class\ntitle: \"Invented lecture\"\ncourse: qx-101\n\
+                 meets: [{days: [mon], start: \"09:00\", end: \"09:50\"}]\nstatus: confirmed\n---\n\nInvented.\n",
+            );
+            write_note(
+                &v,
+                "tasks/a.md",
+                "---\nid: task_00000000a1\ntitle: \"Invented task\"\nstatus: active\ncourse: qx-101\ndue: 2026-08-05\neffort_hours: 1.0\n---\n",
+            );
+            v
+        }
+
+        /// A term card as `term::file_card` files it, at `status`; `list` is its list line(s).
+        fn card(vault: &Path, stem: &str, kind: &str, list: &str, status: &str) -> PathBuf {
+            let id = stem.trim_start_matches(&format!("{kind}-"));
+            let front = format!(
+                "type: approval\nkind: {kind}\ntitle: Invented\nstatus: {status}\n{list}\nproposed_at: 2026-08-19\n\
+                 first_proposed_at: 2026-08-19\nexpires: null\nsnooze_until: null\ncreated_by: term\nid: {id}"
+            );
+            proposal(vault, &format!("{stem}.md"), &front, "Invented.\n")
+        }
+
+        fn end_card(vault: &Path, status: &str) -> PathBuf {
+            card(vault, END_STEM, "term-end", "classes: [course_00000000a1]", status)
+        }
+
+        fn leftovers_card(vault: &Path, status: &str, keep: Option<&str>) -> PathBuf {
+            let list = match keep {
+                Some(keep) => format!("tasks: [task_00000000a1]\nkeep: {keep}"),
+                None => "tasks: [task_00000000a1]".to_string(),
+            };
+            card(vault, LEFT_STEM, "term-leftovers", &list, status)
+        }
+
+        /// What `decide_in` does: the status as the student, then the pass as `agent:approvals`.
+        fn decide(vault: &Path, card: &Path, status: &str) -> ApprovalsResult {
+            let console = WriteContext::new("quinn", "dashboard");
+            let mut journal = Journal::new(vault);
+            let literals = vec![("status".to_string(), status.to_string())];
+            write_literals(vault, &rel_path(vault, card), &literals, &console, &mut journal, &WriteOpts::default()).unwrap();
+            process_approvals(vault, TODAY, now(), &default_ctx(), &mut journal)
+        }
+
+        fn archived(vault: &Path, card: &Path) -> PathBuf {
+            vault.join("archive").join(card.file_name().unwrap())
+        }
+
+        /// `(op, field, new, actor)` of every journal record on the note with `id`.
+        fn records_of(vault: &Path, id: &str) -> Vec<[String; 4]> {
+            let text = |r: &crate::ledger::Record, k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+            journal_records(vault)
+                .iter()
+                .filter(|r| r.get("id").and_then(|v| v.as_str()) == Some(id))
+                .map(|r| ["op", "field", "new", "actor"].map(|k| text(r, k)))
+                .collect()
+        }
+
+        #[test]
+        fn an_approved_term_end_card_settles_and_is_archived_executed() {
+            let v = term_vault();
+            let card = end_card(&v, "pending");
+            let result = decide(&v, &card, "approved");
+            assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+            assert_eq!(result.executed, [END_STEM]);
+            assert!(!card.exists());
+            let done = archived(&v, &card);
+            assert_eq!(field(&done, "status"), "executed");
+            assert_eq!(field(&done, "executed_at"), "2026-08-20 12:00");
+            assert_eq!(field(&v.join("courses").join("qx-101.md"), "status"), "archived");
+            assert_eq!(
+                records_of(&v, "course_00000000a1"),
+                [["set", "status", "archived", ACTOR].map(str::to_string)]
+            );
+            assert!(read(&v.join("commitments").join("qx-lec.md")).contains("\nuntil: 2026-08-10\n"));
+            assert!(v.join("tasks").join("a.md").exists(), "its open task stays until the leftovers card");
+        }
+
+        #[test]
+        fn an_approved_leftovers_card_with_no_keep_goes_back_to_pending_with_one_warning() {
+            let v = term_vault();
+            let card = leftovers_card(&v, "pending", None);
+            let result = decide(&v, &card, "approved");
+            assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+            assert!(result.warnings[0].starts_with(&format!("{LEFT_STEM}.md: no answer yet")), "{:?}", result.warnings);
+            assert!(result.executed.is_empty(), "{:?}", result.executed);
+            assert!(card.exists(), "the card stays in approvals/");
+            assert_eq!(field(&card, "status"), "pending");
+            assert!(v.join("tasks").join("a.md").exists(), "nothing is cleared");
+        }
+
+        #[test]
+        fn an_approved_leftovers_card_with_keep_clears_the_rest_and_is_archived_executed() {
+            let v = term_vault();
+            let card = leftovers_card(&v, "pending", Some("[]"));
+            let result = decide(&v, &card, "approved");
+            assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+            assert_eq!(result.executed, [LEFT_STEM]);
+            assert_eq!(field(&archived(&v, &card), "status"), "executed");
+            assert!(!v.join("tasks").join("a.md").exists() && v.join("archive").join("a.md").exists());
+            let moved = records_of(&v, "task_00000000a1");
+            assert_eq!(moved.len(), 1, "{moved:?}");
+            assert_eq!((moved[0][0].as_str(), moved[0][3].as_str()), ("delete", ACTOR));
+        }
+
+        #[test]
+        fn a_superseded_term_card_of_either_kind_left_unmoved_is_archived_quietly() {
+            let v = term_vault();
+            let cards = [end_card(&v, "superseded"), leftovers_card(&v, "superseded", None)];
+            let result = run(&v);
+            assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+            assert!(result.executed.is_empty() && result.rejected.is_empty());
+            for card in &cards {
+                assert!(!card.exists());
+                assert_eq!(field(&archived(&v, card), "status"), "superseded");
+            }
+            assert_eq!(field(&v.join("courses").join("qx-101.md"), "status"), "active", "nothing is settled");
+        }
+
+        #[test]
+        fn a_rejected_term_card_of_either_kind_is_archived_rejected() {
+            let v = term_vault();
+            let end = end_card(&v, "pending");
+            let left = leftovers_card(&v, "pending", None);
+            for (card, stem) in [(&end, END_STEM), (&left, LEFT_STEM)] {
+                let result = decide(&v, card, "rejected");
+                assert!(result.warnings.is_empty(), "{stem}: {:?}", result.warnings);
+                assert_eq!(result.rejected, [stem]);
+                assert!(!card.exists());
+                assert_eq!(field(&archived(&v, card), "status"), "rejected");
+            }
+            assert_eq!(field(&v.join("courses").join("qx-101.md"), "status"), "active");
+            assert!(!read(&v.join("commitments").join("qx-lec.md")).contains("until:"));
+            assert!(v.join("tasks").join("a.md").exists());
+        }
+
+        #[test]
+        fn neither_term_kind_warns_unknown_kind() {
+            let v = term_vault();
+            end_card(&v, "pending");
+            leftovers_card(&v, "pending", None);
+            let result = run(&v);
+            assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+            assert_eq!(result.pending, 2);
+
+            let v = term_vault();
+            end_card(&v, "approved");
+            leftovers_card(&v, "approved", Some("[task_00000000a1]"));
+            let result = run(&v);
+            assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+            assert_eq!(result.executed, [END_STEM, LEFT_STEM]);
+            assert!(v.join("tasks").join("a.md").exists(), "a kept task stays");
         }
     }
 
