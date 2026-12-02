@@ -2660,6 +2660,18 @@ Deno.test("a_duplicate_cancelled_by_a_concurrent_run_gets_no_confirmation", asyn
     assertEquals(logged, ["stripe-webhook: checkout.session.completed: the guard could not re-read (503)"]);
   }
   {
+    // A definite refusal of that read (a 4xx but a 429) is one line, and the confirmation goes: nothing
+    // shows B is a duplicate, and a 502 would only be refused again on every redelivery.
+    const stripe = setUp((s) => s.fail("fetch sub_B", new SubscriptionReadError(403)));
+    const { deps, seen } = loggedDeps(stripe);
+    const { res, logged } = await run(checkoutEvent({ subscription: "sub_B" }), deps);
+    assertEquals(res.status, 200);
+    assertEquals(await res.json(), { ok: true, confirmed: true });
+    assertEquals(seen.mails.length, 1);
+    assertEquals(seen.recorded, ["evt_checkout_1"]);
+    assertEquals(logged, ["stripe-webhook: checkout.session.completed: the guard could not re-read (403)"]);
+  }
+  {
     // Not a race: the list lags and leaves B out while B still reads live and unmarked. B's own
     // confirmation still goes (the known limit of review M9, kept).
     const a = stripeSub("sub_A", T - 100);
