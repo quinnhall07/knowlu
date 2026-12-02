@@ -147,6 +147,20 @@ fn the_tray_refuses_a_missing_vault_folder_and_logs_only_the_sentence() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Source pin (review M1): the tray's menu handler runs on the event loop, and `is_dir` on an
+/// unreachable network share can wait out the SMB timeout, so the "vault-folder" arm hands the check
+/// and the open to a thread of its own, as "run-now" and "update" do, and never calls them inline.
+#[test]
+fn the_trays_folder_check_runs_off_the_event_loop() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("tray.rs");
+    let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let arm_at = src.find("\"vault-folder\" =>").expect("the tray's vault-folder arm");
+    let arm = &src[arm_at..arm_at + src[arm_at..].find("\"report\" =>").expect("the arm after it")];
+    let spawn = arm.find("std::thread::spawn(").expect("the vault-folder arm spawns a thread");
+    let call = arm.find("open_vault_folder_from_tray(").expect("the vault-folder arm calls open_vault_folder_from_tray");
+    assert!(spawn < call, "the folder check runs inside the spawned thread, not on the event loop");
+}
+
 /// Source pins: the folder opens through `ShellExecuteW`, never through `explorer.exe`, a child
 /// process or a shell string; the command takes nothing from the page but the managed state; and it
 /// does not reach into `account.rs`, which is on the contract list.

@@ -121,10 +121,15 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
                 // Spec §4.1: the vault is visible, and the tray points at it. `explorer.exe` with a
                 // path is the whole of it — no shell verb, no `cmd`, and no console window. Only an
                 // existing folder reaches it: on a missing one Explorer would open its default view.
+                // The check runs on a thread of its own, as "run-now" and "update" do: `is_dir` on an
+                // unreachable network share can wait out the SMB timeout, and this is the event loop.
                 let cs = app.state::<ConsoleState>();
-                use knowlu_engine::childproc::NoConsole;
-                open_vault_folder_from_tray(&cs.vault, &cs.data_dir.join("logs"), |dir| {
-                    let _ = std::process::Command::new("explorer.exe").no_console().arg(dir.as_os_str()).spawn();
+                let (vault, logs) = (cs.vault.clone(), cs.data_dir.join("logs"));
+                std::thread::spawn(move || {
+                    use knowlu_engine::childproc::NoConsole;
+                    open_vault_folder_from_tray(&vault, &logs, |dir| {
+                        let _ = std::process::Command::new("explorer.exe").no_console().arg(dir.as_os_str()).spawn();
+                    });
                 });
             }
             "report" => {
