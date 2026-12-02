@@ -1339,3 +1339,216 @@ fn closed_tasks_lists_a_close_older_than_the_week_in_states_row_shape_and_writes
     assert!(row(&closed_tasks_inner(&cs).unwrap()["closed"]).is_some(), "a close thirty days back is listed");
     assert_eq!(tree_bytes(&v), before, "nothing was written");
 }
+
+// ---- v0.4.3 T15 (spec D9, "End this class"; plan docs/plans/2026-12-01-v043-t04-end-this-class-plan.md) ----
+
+/// A vault the wizard made (`scaffold::create_vault`) with one enrolled class, `courses/abc-101.md`,
+/// in the wizard's own bytes: an `id: course_…` line and `status: active` unquoted, CRLF on Windows.
+/// Returns the folder to remove, the vault and its console. Every name and code is invented.
+fn class_vault(name: &str) -> (PathBuf, PathBuf, ConsoleState) {
+    let parent = std::env::temp_dir().join(format!("qo-class-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&parent);
+    std::fs::create_dir_all(&parent).unwrap();
+    let v = parent.join("Fall 2026");
+    let plan = knowlu::scaffold::VaultPlan {
+        profile_id: knowlu::profiles::id_for(&v),
+        ics_url: None,
+        personal_calendar: None,
+        google_calendar: false,
+        timezone: "America/Chicago".into(),
+        slots: vec!["12:00".into(), "18:00".into()],
+        device: "M".into(),
+        campus: "none".into(),
+        campus_choice: Default::default(),
+        zybooks: false,
+        vhl: false,
+        zybooks_courses: Vec::new(),
+        vhl_sections: Vec::new(),
+        zybooks_ignore: Vec::new(),
+        course_map: Vec::new(),
+        courses: vec![knowlu::scaffold::CourseSeed {
+            code: "UAABC101Fall2026".into(),
+            name: "Invented Studies".into(),
+            slug: "abc-101".into(),
+            label: "ABC 101".into(),
+        }],
+        api_base: knowlu::account::api_base(),
+        anon_key: "anon".into(),
+        account_id: "acc-1".into(),
+        human_actor: knowlu_engine::journal::HUMAN_ACTOR,
+    };
+    knowlu::scaffold::create_vault(&v, &plan).unwrap();
+    let cs = ConsoleState::open(v.clone(), parent.join("appdata"));
+    (parent, v, cs)
+}
+
+/// The class's entry in the read model `state` returns, which is where the page reads it.
+fn class_entry(cs: &ConsoleState, slug: &str) -> serde_json::Value {
+    let s = state_inner(cs, "today").unwrap();
+    let courses = &s["state"]["courses"];
+    courses.as_array().and_then(|c| c.iter().find(|e| e["slug"] == slug)).cloned().unwrap_or_else(|| panic!("no entry for {slug}: {courses}"))
+}
+
+/// The class's `id`, from its entry, as the page will call `set_fields` with it.
+fn class_id(cs: &ConsoleState, slug: &str) -> String {
+    let e = class_entry(cs, slug);
+    e["id"].as_str().unwrap_or_else(|| panic!("{slug}: the entry carries no id: {e}")).to_string()
+}
+
+fn set_status(cs: &ConsoleState, target: &str, value: serde_json::Value) -> serde_json::Value {
+    let mut f = serde_json::Map::new();
+    f.insert("status".into(), value);
+    set_fields_inner(cs, "today", target, f).unwrap()
+}
+
+/// Test 1: ending a class changes exactly one line of the wizard's note, to `status: archived`
+/// unquoted, CRLF kept, and journals one `set` record as the vault's human via `dashboard`.
+#[test]
+fn ending_a_class_changes_one_line_to_status_archived_and_journals_it() {
+    let (parent, v, cs) = class_vault("end");
+    let note = v.join("courses/abc-101.md");
+    let original = std::fs::read_to_string(&note).unwrap();
+    let nl = knowlu_engine::pystr::NEWLINE;
+    let was = format!("{nl}status: active{nl}");
+    assert_eq!(original.matches(&was).count(), 1, "the wizard's note, unquoted: {original:?}");
+    assert!(original.contains(&format!("{nl}id: course_")), "the wizard's note carries an opaque id: {original:?}");
+    let before = journal_records(&v);
+    let id = class_id(&cs, "abc-101");
+
+    let env = set_status(&cs, &id, json!("archived"));
+    assert_eq!(env["ok"], true, "{env}");
+    let expected = original.replacen(&was, &format!("{nl}status: archived{nl}"), 1);
+    assert_eq!(std::fs::read(&note).unwrap(), expected.into_bytes(), "exactly one line changed");
+    let after = journal_records(&v);
+    assert_eq!(after.len(), before.len() + 1, "one record");
+    let rec = after.iter().find(|r| !before.contains(r)).unwrap();
+    assert_eq!(
+        (&rec["op"], &rec["path"], &rec["id"], &rec["field"], &rec["old"], &rec["new"]),
+        (&json!("set"), &json!("courses/abc-101.md"), &json!(id), &json!("status"), &json!("active"), &json!("archived")),
+        "{rec}"
+    );
+    assert_eq!((rec["actor"].as_str(), rec["via"].as_str()), (Some(knowlu_engine::journal::HUMAN_ACTOR), Some("dashboard")), "{rec}");
+    assert_eq!(rec["actor"], json!(console_ctx(&v).unwrap().actor), "the vault's own token");
+    let entry = env["state"]["courses"].as_array().unwrap().iter().find(|e| e["slug"] == "abc-101").unwrap().clone();
+    assert_eq!(entry["status"], "archived", "the returned state shows it ended: {entry}");
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// Test 2: Undo (`status: active`) on the ended wizard's note gives back its original bytes.
+#[test]
+fn undo_gives_back_the_wizards_class_note_byte_for_byte() {
+    let (parent, v, cs) = class_vault("undo");
+    let note = v.join("courses/abc-101.md");
+    let original = std::fs::read(&note).unwrap();
+    let id = class_id(&cs, "abc-101");
+    assert_eq!(set_status(&cs, &id, json!("archived"))["ok"], true);
+    assert_ne!(std::fs::read(&note).unwrap(), original, "setup: ended");
+    let env = set_status(&cs, &id, json!("active"));
+    assert_eq!(env["ok"], true, "{env}");
+    assert_eq!(std::fs::read(&note).unwrap(), original, "the wizard's bytes, exactly");
+    let undo: Vec<_> = journal_records(&v).into_iter().filter(|r| r["field"] == "status" && r["id"] == json!(id) && r["new"] == "active").collect();
+    assert_eq!(undo.len(), 1, "{undo:?}");
+    assert_eq!((&undo[0]["old"], &undo[0]["actor"], &undo[0]["via"]), (&json!("archived"), &json!(knowlu_engine::journal::HUMAN_ACTOR), &json!("dashboard")));
+    assert_eq!(class_entry(&cs, "abc-101")["status"], "active");
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// Test 3: a class note with no `status:` line (current) ends by gaining `status: archived`
+/// (record `old` null), and Undo leaves `status: active`, which reads as current too.
+#[test]
+fn a_class_note_with_no_status_line_ends_and_undoes_to_status_active() {
+    let (parent, v, cs) = class_vault("nostatus");
+    let note = v.join("courses/def-202.md");
+    std::fs::write(&note, "---\ntitle: \"DEF 202\"\nslug: def-202\nid: course_0000000202\n---\n\nInvented.\n").unwrap();
+    let lines = || std::fs::read_to_string(&note).unwrap().replace("\r\n", "\n").lines().filter(|l| l.starts_with("status")).map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(class_entry(&cs, "def-202")["status"], serde_json::Value::Null, "no status line: current");
+    let id = class_id(&cs, "def-202");
+
+    assert_eq!(set_status(&cs, &id, json!("archived"))["ok"], true);
+    assert_eq!(lines(), ["status: archived"]);
+    let rec = journal_records(&v).into_iter().find(|r| r["field"] == "status" && r["id"] == json!(id)).unwrap();
+    assert_eq!((&rec["old"], &rec["new"]), (&serde_json::Value::Null, &json!("archived")), "{rec}");
+    assert_eq!(class_entry(&cs, "def-202")["status"], "archived");
+
+    assert_eq!(set_status(&cs, &id, json!("active"))["ok"], true);
+    assert_eq!(lines(), ["status: active"], "Undo leaves status: active");
+    assert_eq!(class_entry(&cs, "def-202")["status"], "active", "which reads as current");
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// Test 4: on a class note, any status but `active` or `archived` is refused with the engine's
+/// words, the current state, and nothing written, to the note or the journal: by id, by path on a
+/// note with no `id:`, and through `tasks/../courses/`. `null` keeps its own error. A task still
+/// takes `done`.
+#[test]
+fn a_class_takes_only_active_or_archived_and_a_refusal_writes_nothing() {
+    let (parent, v, cs) = class_vault("refuse");
+    std::fs::write(v.join("courses/ghi-303.md"), "---\ntitle: \"GHI 303\"\nslug: ghi-303\nstatus: active\n---\n\nInvented.\n").unwrap();
+    let id = class_id(&cs, "abc-101");
+    for target in [id.as_str(), "courses/ghi-303.md", "tasks/../courses/ghi-303.md", "tasks/../courses/abc-101.md"] {
+        for (value, shown) in [(json!("done"), "\"done\""), (json!(""), "\"\""), (json!(3), "3")] {
+            let before = tree_bytes(&v);
+            let env = set_status(&cs, target, value.clone());
+            assert_eq!(env["ok"], false, "{target} {value}: {env}");
+            assert_eq!(env["error"], json!(format!("status on a class can only be \"active\" or \"archived\", not {shown}")), "{target}: {env}");
+            assert_eq!(env["state"]["schema"], 1, "a refusal carries the current state");
+            assert_eq!(tree_bytes(&v), before, "{target} {value}: nothing written");
+        }
+        let env = set_status(&cs, target, serde_json::Value::Null);
+        assert_eq!(env["error"], "status cannot be empty", "{target}: null keeps its own error");
+    }
+    assert_eq!(class_entry(&cs, "abc-101")["status"], "active");
+    assert_eq!(class_entry(&cs, "ghi-303")["status"], "active");
+    let env = set_status(&cs, "tasks/get-to-know-knowlu.md", json!("done"));
+    assert_eq!(env["ok"], true, "a task still takes done: {env}");
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// Test 8: an ended class never appears in Done, which lists tasks only; a task closed beside it
+/// does, so the list is being read.
+#[test]
+fn an_ended_class_never_appears_in_done() {
+    let (parent, _v, cs) = class_vault("done");
+    let id = class_id(&cs, "abc-101");
+    assert_eq!(set_status(&cs, &id, json!("archived"))["ok"], true);
+    let env = set_status(&cs, "tasks/get-to-know-knowlu.md", json!("done"));
+    assert_eq!(env["ok"], true, "{env}");
+    let closed = closed_tasks_inner(&cs).unwrap()["closed"].clone();
+    for (list, rows) in [("closed_this_week", &env["state"]["closed_this_week"]), ("closed_tasks", &closed)] {
+        let rows = rows.as_array().unwrap_or_else(|| panic!("{list}: {rows}"));
+        assert!(rows.iter().any(|r| r["path"] == "tasks/get-to-know-knowlu.md"), "{list}: {rows:?}");
+        assert!(rows.iter().all(|r| r["id"] != json!(id) && r["path"] != "courses/abc-101.md"), "{list}: {rows:?}");
+    }
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// Test 10: ending a class that is already ended writes no record and no byte, and is `ok`.
+#[test]
+fn ending_an_ended_class_again_writes_nothing() {
+    let (parent, v, cs) = class_vault("again");
+    let id = class_id(&cs, "abc-101");
+    assert_eq!(set_status(&cs, &id, json!("archived"))["ok"], true);
+    let before = tree_bytes(&v);
+    let env = set_status(&cs, &id, json!("archived"));
+    assert_eq!(env["ok"], true, "{env}");
+    assert_eq!(tree_bytes(&v), before, "no record and no byte");
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// Test 11: with a bad `config/actor.yaml`, End is refused with the reader's own named line, the
+/// current state, and nothing written.
+#[test]
+fn ending_a_class_with_a_bad_actor_file_is_refused_by_name_and_writes_nothing() {
+    let (parent, v, cs) = class_vault("bad-actor");
+    let id = class_id(&cs, "abc-101");
+    std::fs::write(v.join("config").join("actor.yaml"), "human_actor: alice\n").unwrap();
+    let before = tree_bytes(&v);
+    let env = set_status(&cs, &id, json!("archived"));
+    assert_eq!(env["ok"], false, "{env}");
+    let err = env["error"].as_str().unwrap();
+    assert!(err.starts_with("config/actor.yaml: ") && err.contains("\"alice\""), "{err}");
+    assert_eq!(err, knowlu_engine::journal::read_human_actor(&v).unwrap_err().to_string(), "the reader's own line");
+    assert_eq!(env["state"]["schema"], 1, "a refusal still carries the current state");
+    assert_eq!(tree_bytes(&v), before, "nothing written");
+    let _ = std::fs::remove_dir_all(&parent);
+}

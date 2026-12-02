@@ -221,6 +221,9 @@ pub fn set_fields_inner(cs: &ConsoleState, view: &str, id: &str, fields: serde_j
             // field as a cancel — this is the server-side half of that rule, refused by name rather
             // than written and regretted (final fix wave, B8).
             if k == "status" && v.is_null() { return Err("status cannot be empty".to_string()); }
+            // v0.4.3 D9 ("End this class"): on a class note `status` is vault format, `active` or
+            // `archived` only. The engine says which notes are class notes and refuses any other word.
+            if k == "status" { knowlu_engine::commitments::check_course_status(&cs.vault, id, v)?; }
             if knowlu_engine::commitments::CONSOLE_FIELDS.contains(&k.as_str()) {
                 knowlu_engine::commitments::check_console_edit(&cs.vault, id, k, v)?;
             }
