@@ -1,5 +1,7 @@
 //! T9, Lock in (v0.4.0 note §4 "Lock in", plan §5 T9, §6): pins on `js/pages/lockin.js` and
-//! `css/lockin.css`. Red first: against T5's placeholders every test here fails.
+//! `css/lockin.css`. Red first: against T5's placeholders every test here fails. v0.4.7's pins on Open (spec
+//! `2026-12-02-open-on-a-task-design.md` D11, plan T1a), and the router's `entry` they rest on, are red until that
+//! release's T8.
 
 #[path = "support/ui_common.rs"]
 mod ui_common;
@@ -11,7 +13,8 @@ fn lockin_css() -> String { strip_css_comments(&read("css/lockin.css")) }
 
 /// Note §4: the queue is Home's order (Do today's rows, then Recommended's) from the chosen id
 /// (`#lockin/<id>`, the router's argument), open rows only; the page never ranks, and stores
-/// nothing: no storage, no setting, no command of its own (the one check is the kit's).
+/// nothing: no storage, no setting, no command of its own (the one check is the kit's) but v0.4.7's
+/// `open_task_link`, which opens the task's page and writes nothing (spec D8, D11).
 #[test]
 fn lockin_queue_is_homes_order_and_stores_nothing() {
     let js = lockin_js();
@@ -31,7 +34,8 @@ fn lockin_queue_is_homes_order_and_stores_nothing() {
     for no in ["localStorage", "sessionStorage", "indexedDB", "set_settings", "set_fields", "create_task"] {
         assert!(!js.contains(no), "Lock in stores something ({no})");
     }
-    assert!(commands_sent(&js).is_empty(), "Lock in sends no command of its own: {:?}", commands_sent(&js));
+    let sent = commands_sent(&js);
+    assert!(sent.iter().all(|c| c == "open_task_link"), "Lock in sends no command of its own but open_task_link: {sent:?}");
 }
 
 /// Note §4: Done is the check (`KnowluKit.check`: `set_fields {progress: 100, status: "done"}`), quiet, and
@@ -116,4 +120,121 @@ fn lockin_scales_hides_the_sidebar_and_fills_done_with_the_class_colour() {
             assert!(!rule.contains(gray), "lockin.css repaints a check gray ({gray}): {rule}");
         }
     }
+}
+
+// ---- a task's page (v0.4.7, spec D11, plan T1a) --------------------------------------------------
+
+fn is_ident_byte(b: u8) -> bool { b.is_ascii_alphanumeric() || b == b'_' || b == b'$' }
+
+/// The offset of each `.<field>` property read in `code` (never `.<field>_more`).
+fn reads_of(code: &str, field: &str) -> Vec<usize> {
+    let pat = format!(".{field}");
+    let b = code.as_bytes();
+    code.match_indices(&pat)
+        .map(|(i, _)| i)
+        .filter(|&i| {
+            let after = b.get(i + pat.len()).copied().unwrap_or(b' ');
+            i > 0 && !is_ident_byte(after) && (is_ident_byte(b[i - 1]) || b[i - 1] == b']' || b[i - 1] == b')')
+        })
+        .collect()
+}
+
+/// True when `body` tests `.<field>` before offset `upto`: `!x.f`, `x.f ? … : …`, or a term of an `if (…)` condition.
+fn checked_before(body: &str, field: &str, upto: usize) -> bool {
+    reads_of(body, field).into_iter().filter(|&r| r < upto).any(|at| {
+        let line_start = body[..at].rfind('\n').map_or(0, |i| i + 1);
+        let pre = body[line_start..at].trim_end_matches(|c: char| c.is_ascii_alphanumeric() || "_$.[]".contains(c));
+        let line_end = at + body[at..].find('\n').unwrap_or(body.len() - at);
+        let post = body[at + 1 + field.len()..line_end].trim_start();
+        let ternary = post.starts_with('?') && !post.starts_with("?.") && !post.starts_with("??");
+        let in_if = pre.contains("if (") && (post.starts_with(')') || post.starts_with("&&") || post.starts_with("||"));
+        pre.trim_end().ends_with('!') || ternary || in_if
+    })
+}
+
+/// The calls of `openPage(` in `code`, its definition not counted.
+fn open_page_calls(code: &str) -> usize { code.matches("openPage(").count() - code.matches("function openPage(").count() }
+
+/// D11: an **Open** button, `data-lk-open`, beside Done on the assignment shown, drawn only when that row has `link`
+/// (the read model sets it only for a link that would open, D9). A click on it opens through `openPage`. Red until T8.
+#[test]
+fn lockin_draws_open_beside_done_only_when_the_row_has_a_link() {
+    let js = lockin_js();
+    let work = fn_body(&js, "function workHtml(");
+    let at = work.find("data-lk-open").expect("the assignment shown has Open, data-lk-open");
+    let line = &work[work[..at].rfind('\n').map_or(0, |i| i + 1)..at + work[at..].find('\n').unwrap_or(work.len() - at)];
+    assert!(line.contains("<button") && line.contains(">Open<"), "Open is a button: {line}");
+    assert!(work.contains("data-lk-done>Done<"), "beside Done: {work}");
+    assert!(checked_before(work, "link", at), "Open is drawn only when the row has link: {work}");
+    assert_eq!(js.lines().filter(|l| l.contains("data-lk-open") && l.contains("<button")).count(), 1, "Lock in draws Open in one place");
+    let click = fn_body(&js, "function onClick(");
+    let bound = click.lines().find(|l| l.contains("closest(\"[data-lk-open]\")")).expect("a click on Open is bound");
+    assert!(bound.contains("openPage("), "a click on Open opens through openPage: {bound}");
+}
+
+/// D8, D11: `openPage(row)` is the one way Lock in opens a page. It does nothing for a row with no `link`, sends
+/// `open_task_link` with the row's id (never its address), and on a refusal or a failure shows the kit's toast once;
+/// the session goes on. Opening a page records nothing (plan §10): no usage event. Red until T8.
+#[test]
+fn lockin_opens_a_page_through_open_page_with_the_rows_id() {
+    let js = lockin_js();
+    assert_eq!(js.matches("function openPage(").count(), 1, "one openPage");
+    let open = fn_body(&js, "function openPage(");
+    let call = open.find("KnowluData.call(\"open_task_link\", ").expect("openPage sends open_task_link");
+    assert!(checked_before(open, "link", call), "a row with no link opens nothing (no toast for a task with no page): {open}");
+    let arg = fn_body(&open[call..], "{");
+    let id = arg.strip_prefix("{ id: ").and_then(|a| a.strip_suffix(" }")).unwrap_or_else(|| panic!("open_task_link takes an id and nothing else: {arg}"));
+    assert!(id.ends_with(".id") && !id.contains("link"), "open_task_link names the row's id: {arg}");
+    let answer = &open[call..];
+    assert!(answer.contains("env.ok"), "the answer's ok decides whether to say anything: {open}");
+    assert_eq!(answer.matches("KnowluKit.toast(").count(), 1, "a refusal or failure shows the kit's toast once: {open}");
+    assert!(!open.lines().any(is_ev_call), "opening a page records nothing: {open}");
+}
+
+/// D11: the page opens by itself once per task start, and only behind the student's own press: on a mount reached
+/// from inside the app (never when Lock in is the app's first page, `!ctx.entry`) for the first task, and on Start
+/// next for each next one. Never from `update` (a poll), Undo, Done, a break or Hide time. Red until T8.
+#[test]
+fn lockin_opens_by_itself_only_on_an_in_app_mount_and_on_start_next() {
+    let js = lockin_js();
+    let mount = fn_body(&js, "mount: function (");
+    let first = mount.find("openPage(").expect("a mount from inside the app opens the first task's page");
+    assert!(mount[..first].contains("QUEUE = queueFrom("), "it opens the queue's first task: {mount}");
+    for (i, _) in mount.match_indices("openPage(") {
+        assert!(mount[..i].contains("!ctx.entry"), "never when Lock in is the app's first page (start-up or a reload): {mount}");
+    }
+    let next = fn_body(&js, "function next(");
+    let moved = next.find("MODE = \"focus\"").expect("Start next moves on");
+    let opened = next.find("openPage(QUEUE[POS])").expect("Start next opens the next task's page");
+    assert!(moved < opened, "after the move, so it is the task now shown: {next}");
+    let click = fn_body(&js, "function onClick(");
+    assert_eq!(
+        open_page_calls(&js),
+        open_page_calls(mount) + open_page_calls(next) + open_page_calls(click),
+        "openPage is called from the in-app mount, Start next and the Open button only"
+    );
+    for f in ["update: function (", "function undo(", "function finish(", "function takeBreak(", "function skipBreak(", "function toggleHide(", "function draw("] {
+        assert!(!fn_body(&js, f).contains("openPage("), "{f} opens a page by itself (spec D11)");
+    }
+}
+
+/// Plan P13: the router tells a page whether it is the app's first: `entry` in the mount context, carried from
+/// `apply`'s `first` through `change` to `mount`, so it is true only for the route the app starts on (a start-up or a
+/// reload) and false for every route reached from inside the app. `replace` remounts nothing, so Start next is never
+/// an entry (`ui_shell::the_router_replaces_the_address_and_keeps_its_argument`). Red until T8.
+#[test]
+fn the_router_tells_a_page_whether_it_is_the_first_route() {
+    let router = strip_comments(&read("js/router.js"));
+    let mount = fn_body(&router, "function mount(");
+    let at = mount.find("mod.mount(CENTER, ").expect("the router mounts the page");
+    let ctx = fn_body(&mount[at..], "{");
+    for key in ["arg: arg", "state: KnowluData.state()", "firstRun: KnowluData.firstRun()", "entry: "] {
+        assert!(ctx.contains(key), "the mount context carries {key}: {ctx}");
+    }
+    let change = fn_body(&router, "function change(");
+    assert!(change.contains("mount(NAME, ARG, "), "change passes the entry flag to mount: {change}");
+    let apply = fn_body(&router, "function apply(");
+    assert!(apply.contains("var first = !STARTED;"), "first is the app's first apply: {apply}");
+    assert!(apply.contains("change(r, first)"), "apply passes first as the entry flag: {apply}");
+    assert!(!apply.contains("change(r)"), "every route change says whether it is the entry: {apply}");
 }

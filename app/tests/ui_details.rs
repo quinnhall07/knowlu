@@ -1,6 +1,7 @@
 //! T14, Details (v0.4.0 note §5 "Task drawer", plan §5 T14): pins on `js/carried/details.js` and
 //! `css/details.css`. The drawer's re-homed tests keep their names (plan §7 group "drawer") and read the
-//! new file. Red first: against T5's placeholder every test here fails.
+//! new file. Red first: against T5's placeholder every test here fails. v0.4.7's three pins on Open (spec
+//! `2026-12-02-open-on-a-task-design.md` D10, plan T1a) are red until that release's T8.
 
 #[path = "support/ui_common.rs"]
 mod ui_common;
@@ -19,6 +20,55 @@ fn list_after(text: &str, head: &str) -> Vec<String> {
 
 /// Every `ev(` line of `js`, trimmed.
 fn ev_lines(js: &str) -> Vec<&str> { js.lines().filter(|l| is_ev_call(l)).map(str::trim).collect() }
+
+fn is_ident_byte(b: u8) -> bool { b.is_ascii_alphanumeric() || b == b'_' || b == b'$' }
+
+/// The offset of each `.<field>` property read in `code` (never `.<field>_more`).
+fn reads_of(code: &str, field: &str) -> Vec<usize> {
+    let pat = format!(".{field}");
+    let b = code.as_bytes();
+    code.match_indices(&pat)
+        .map(|(i, _)| i)
+        .filter(|&i| {
+            let after = b.get(i + pat.len()).copied().unwrap_or(b' ');
+            i > 0 && !is_ident_byte(after) && (is_ident_byte(b[i - 1]) || b[i - 1] == b']' || b[i - 1] == b')')
+        })
+        .collect()
+}
+
+/// The text before the read at `at` on its line, with the object it reads from (`n`, `CUR.note`) taken off.
+fn before_read(code: &str, at: usize) -> &str {
+    let line_start = code[..at].rfind('\n').map_or(0, |i| i + 1);
+    code[line_start..at].trim_end_matches(|c: char| c.is_ascii_alphanumeric() || "_$.[]".contains(c))
+}
+
+/// True when the `.<field>` read at `at` only tests it: `!x.f`, `x.f ? … : …`, or a term of an `if (…)` condition.
+fn read_is_a_check(code: &str, at: usize, field: &str) -> bool {
+    let pre = before_read(code, at);
+    let line_end = at + code[at..].find('\n').unwrap_or(code.len() - at);
+    let post = code[at + 1 + field.len()..line_end].trim_start();
+    let ternary = post.starts_with('?') && !post.starts_with("?.") && !post.starts_with("??");
+    let in_if = pre.contains("if (") && (post.starts_with(')') || post.starts_with("&&") || post.starts_with("||"));
+    pre.trim_end().ends_with('!') || ternary || in_if
+}
+
+/// True when `body` tests `.<field>` somewhere before offset `upto`.
+fn checked_before(body: &str, field: &str, upto: usize) -> bool {
+    reads_of(body, field).into_iter().any(|r| r < upto && read_is_a_check(body, r, field))
+}
+
+/// The innermost named function (`function name(`, or a method `name: function (`) around offset `at`, as its offset
+/// in `js` and its text from `function` to its closing brace.
+fn enclosing_fn(js: &str, at: usize) -> (usize, &str) {
+    for (p, _) in js[..at].rmatch_indices("function") {
+        let named = js[p + "function".len()..].starts_with(' ') && js[p + "function ".len()..].starts_with(|c: char| c.is_ascii_alphabetic());
+        let method = js[..p].trim_end().ends_with(':');
+        if !(named || method) { continue; }
+        let body = fn_body(&js[p..], "function");
+        if p + body.len() > at { return (p, body); }
+    }
+    panic!("no named function holds offset {at}")
+}
 
 /// Re-homed, Details half (R2-1): a repaint never replaces an open task's Details. The panel
 /// re-reads its own note on a new state, by the id it was opened with, and never opens another; the
@@ -199,4 +249,70 @@ fn details_edits_the_fourteen_fields() {
     assert!(flag.contains("ev(\"issue_opened\", id, kind);"), "issue_opened");
     assert!(js.contains("<textarea"), "free text beside the categories");
     assert!(!js.contains("class=\"chip") && !js.contains("chips"), "toggles, never chips");
+}
+
+/// v0.4.7, spec D10 (plan T1a; Quinn, 2026-12-02: "Details and Lock in only"): an **Open** button, `data-dt-open`, in
+/// the actions row, drawn only behind the note's `link`, which the read model sets only for a link that would open
+/// (D9). The page reads the read model's `link`, never `frontmatter.link`. Red until T8.
+#[test]
+fn details_draws_open_only_behind_the_notes_link() {
+    let js = details_js();
+    let acts = fn_body(&js, "function actsHtml(");
+    let at = acts.find("data-dt-open").expect("the actions row draws Open, data-dt-open");
+    let line = acts[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line = &acts[line..at + acts[at..].find('\n').unwrap_or(acts.len() - at)];
+    assert!(line.contains("<button") && line.contains(">Open<"), "Open is a button: {line}");
+    assert!(checked_before(acts, "link", at), "Open is drawn only behind the note's link: {acts}");
+    let draws = js.lines().filter(|l| l.contains("data-dt-open") && l.contains("<button")).count();
+    assert_eq!(draws, 1, "Details draws Open in one place");
+    for no in ["frontmatter.link", "fm.link", "\"link\"", "'link'"] {
+        assert!(!js.contains(no), "Details reads {no}; Open goes by the read model's note.link (spec D9)");
+    }
+}
+
+/// D10: when the note's link would not open, the read model's `link_refused` sentence shows in its place: drawn only
+/// behind `link_refused`, escaped as the page escapes text, and read nowhere else. Red until T8.
+#[test]
+fn details_shows_the_refused_line_only_behind_link_refused() {
+    let js = details_js();
+    let reads = reads_of(&js, "link_refused");
+    assert!(!reads.is_empty(), "Details reads the note's link_refused");
+    let mut shown = 0;
+    for at in reads {
+        let pre = before_read(&js, at);
+        if pre.ends_with("h(") {
+            shown += 1;
+            let (start, body) = enclosing_fn(&js, at);
+            assert!(checked_before(body, "link_refused", at - start), "the refused line is drawn only behind link_refused: {body}");
+        } else {
+            let line = js[..at].lines().last().unwrap_or("");
+            assert!(read_is_a_check(&js, at, "link_refused"), "link_refused is drawn through h() or tested, nothing else: {line}");
+        }
+    }
+    assert!(shown >= 1, "the refused sentence is drawn, through h()");
+}
+
+/// D8, D10: Open sends `open_task_link` with the open note's id (never its address), from the click on
+/// `data-dt-open`; an `{ok: false}` answer shows its sentence in place in the panel, escaped, not as a toast. Opening
+/// a page records nothing (plan §10): no usage event.
+#[test]
+fn details_open_sends_the_notes_id_and_shows_a_refusal_in_place() {
+    let js = details_js();
+    let call = js.find("KnowluData.call(\"open_task_link\", ").expect("Details sends open_task_link");
+    let (start, opener) = enclosing_fn(&js, call);
+    let arg = fn_body(&js[call..], "{");
+    assert!(arg == "{ id: CUR.id }" || (arg == "{ id: id }" && opener.contains("var id = CUR.id;")), "open_task_link names the open note's id: {arg}");
+    let name = opener["function ".len()..].split('(').next().unwrap_or("").trim();
+    let bind = fn_body(&js, "function bindBody(");
+    let click = bind.lines().find(|l| l.contains("closest(\"[data-dt-open]\")")).expect("a click on Open is bound");
+    assert!(start == js.find("function bindBody(").unwrap() || click.contains(&format!("{name}(")), "the click on Open calls {name}: {click}");
+    let answer = &opener[call - start..];
+    assert!(answer.contains("env.ok"), "the answer's ok decides what shows: {opener}");
+    let said: Vec<&str> = answer.lines().filter(|l| l.contains("KnowluKit.refusal(env)")).collect();
+    assert!(!said.is_empty(), "an {{ok: false}} answer shows its sentence: {opener}");
+    for line in said {
+        assert!(line.contains("h(KnowluKit.refusal(env))") || line.contains(".textContent = "), "its sentence shows in place, escaped: {line}");
+    }
+    assert!(!opener.contains("KnowluKit.toast("), "the refusal shows in place, not as a toast: {opener}");
+    assert!(!opener.lines().any(is_ev_call), "opening a page records nothing: {opener}");
 }

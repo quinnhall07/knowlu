@@ -6,7 +6,8 @@
 //!
 //! These are guards, not red pins: they are expected green on arrival. A failing guard goes back to the
 //! task that owns the file it names (`v040/tNN-fix`); this file never changes page code. It reads through
-//! `ui_common`, so the swap's `ROOT` change (T23) carries it.
+//! `ui_common`, so the swap's `ROOT` change (T23) carries it. v0.4.7's three guards on a task's page are the
+//! exception: two of them stay red until its T8 draws Open (their section says which).
 #[path = "support/ui_common.rs"]
 mod ui_common;
 
@@ -294,4 +295,143 @@ fn every_shared_hook_a_file_calls_is_defined() {
         }
     }
     assert!(checked >= 50, "only {checked} cross-file calls found: the scan stopped working");
+}
+
+// ---- a task's page (v0.4.7) ----------------------------------------------------------------------
+//
+// Spec `2026-12-02-open-on-a-task-design.md` D10 and §7 "The pages" (plan T1a): the console's main window has no
+// navigation filter, so a page that put a task's address in an `href` would carry the Knowlu window away, and one that
+// handed it to the shell would skip the engine's check. A task's `link` is only ever a yes-or-no on the page; the
+// opener takes the note's id. The first guard is green on arrival; the other two stay red until T8 draws Open.
+
+/// The one file whose `.link` is not a task's: the feed-connect reply (`wizard.js`'s `c.link`, `r.link`).
+const WIZARD: &str = "js/wizard.js";
+
+/// What would take an address somewhere: an `href`, a `src`, `window.open` or any `.open(`, `location`, the router,
+/// or the wizard's external opener.
+const ADDRESS_SINKS: [&str; 7] = ["href", "src", "window.open", ".open(", "location", "KnowluRouter.", "open_external"];
+
+/// The offset of each `.link` property read in `code` (`x.link`, `x[i].link`, `f().link`; never `.link_refused` or
+/// `.links`).
+fn link_reads(code: &str) -> Vec<usize> {
+    let b = code.as_bytes();
+    code.match_indices(".link")
+        .map(|(i, _)| i)
+        .filter(|&i| {
+            let after = b.get(i + ".link".len()).copied().unwrap_or(b' ');
+            let before = if i > 0 { b[i - 1] } else { b' ' };
+            !is_ident_byte(after) && (is_ident_byte(before) || before == b']' || before == b')')
+        })
+        .collect()
+}
+
+/// The line of `code` that holds offset `at`, and `at`'s offset inside it.
+fn line_at(code: &str, at: usize) -> (&str, usize) {
+    let start = code[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = at + code[at..].find('\n').unwrap_or(code.len() - at);
+    (&code[start..end], at - start)
+}
+
+/// True when the `.link` read at `at` in `line` only tests the link: `!x.link`, `Boolean(x.link)`,
+/// `x.link ? … : …`, or a term of an `if (…)` condition.
+fn link_read_is_a_check(line: &str, at: usize) -> bool {
+    let object = line[..at].trim_end_matches(|c: char| c.is_ascii_alphanumeric() || "_$.[]".contains(c)).len();
+    let pre = line[..object].trim_end();
+    let post = line[at + ".link".len()..].trim_start();
+    let ternary = post.starts_with('?') && !post.starts_with("?.") && !post.starts_with("??");
+    let in_if = line[..object].contains("if (") && (post.starts_with(')') || post.starts_with("&&") || post.starts_with("||"));
+    pre.ends_with('!') || pre.ends_with("Boolean(") || ternary || in_if
+}
+
+/// Every line of `code` where a `.link` read shares the line with an address sink, as `sink: line`.
+fn link_into_an_address(code: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for at in link_reads(code) {
+        let (line, _) = line_at(code, at);
+        for sink in ADDRESS_SINKS.iter().filter(|s| line.contains(**s)) {
+            out.push(format!("{sink}: {}", line.trim()));
+        }
+    }
+    out
+}
+
+/// D10: no file under `js/` puts a `.link` into an `href`, a `src`, `window.open` or `location` (or hands it to the
+/// router or the wizard's opener), and none reads a link by `["link"]`, where the scan below would not see it. The
+/// scan is checked against planted lines first, so a scan that stopped working fails here.
+#[test]
+fn no_page_puts_a_link_into_an_address() {
+    for planted in [
+        "x.innerHTML = '<a href=\"' + h(row.link) + '\">Open</a>';",
+        "window.open(note.link);",
+        "location.assign(QUEUE[POS].link);",
+        "img.src = r.link;",
+        "KnowluRouter.go(row.link);",
+    ] {
+        assert!(!link_into_an_address(planted).is_empty(), "the scan misses {planted}");
+    }
+    assert!(link_into_an_address("(r.link ? '<button class=\"obtn\" type=\"button\" data-lk-open>Open</button>' : \"\")").is_empty(), "a check is not a sink");
+    let mut reads = 0;
+    for (f, code) in all_code() {
+        reads += link_reads(&code).len();
+        let found = link_into_an_address(&code);
+        assert!(found.is_empty(), "{f} puts a link into an address (spec D10): {found:?}");
+        for bracket in ["[\"link\"]", "['link']"] {
+            assert!(!code.contains(bracket), "{f} reads a link by {bracket}; read it as .link so this guard sees it");
+        }
+    }
+    assert!(reads >= 3, "only {reads} .link reads found (the wizard's feed reply alone has three): the scan stopped working");
+}
+
+/// Spec §7 "The pages": outside `wizard.js`, a `.link` is read only as a true-or-false check, which draws a button or
+/// starts `open_task_link`; it is never passed on, assigned, or shown. Details and Lock in each read one (red until T8).
+#[test]
+fn a_tasks_link_is_read_only_as_a_check() {
+    for (line, ok) in [
+        ("(n.link ? '<button>' : \"\")", true),
+        ("if (!row || !row.link) { return; }", true),
+        ("if (!ctx.entry && QUEUE[POS] && QUEUE[POS].link) { openPage(QUEUE[POS]); }", true),
+        ("var u = row.link;", false),
+        ("openPage(row.link);", false),
+        ("KnowluData.call(\"open_task_link\", { id: row.link });", false),
+        ("t.textContent = n.link || \"\";", false),
+    ] {
+        let at = link_reads(line)[0];
+        assert_eq!(link_read_is_a_check(line, at), ok, "the check rule reads {line} wrong");
+    }
+    let mut readers = Vec::new();
+    for (f, code) in all_code() {
+        if f == WIZARD { continue; }
+        let reads = link_reads(&code);
+        for &at in &reads {
+            let (line, i) = line_at(&code, at);
+            assert!(link_read_is_a_check(line, i), "{f} uses a task's link as a value, not a yes-or-no (spec §7): {}", line.trim());
+        }
+        if !reads.is_empty() { readers.push(f); }
+    }
+    for f in ["js/carried/details.js", "js/pages/lockin.js"] {
+        assert!(readers.iter().any(|r| r == f), "{f} reads no .link: Open is drawn behind the row's or the note's link (readers: {readers:?})");
+    }
+}
+
+/// D8: `open_task_link` is sent only from Details and Lock in, through `KnowluData.call`, and only with `{ id: … }`:
+/// the page names a note, never an address (red until T8).
+#[test]
+fn open_task_link_is_sent_only_from_details_and_lock_in_with_an_id() {
+    const HEAD: &str = "KnowluData.call(\"open_task_link\",";
+    let mut senders = Vec::new();
+    for (f, code) in all_code() {
+        let sent = commands_sent(&code).into_iter().filter(|c| c == "open_task_link").count();
+        if sent == 0 { continue; }
+        senders.push(f.clone());
+        let calls: Vec<usize> = code.match_indices(HEAD).map(|(i, _)| i).collect();
+        assert_eq!(calls.len(), sent, "{f}: every open_task_link is sent as {HEAD} {{ id: … }})");
+        for at in calls {
+            let rest = code[at + HEAD.len()..].trim_start();
+            assert!(rest.starts_with('{'), "{f}: open_task_link's argument is an object literal: {}", &rest[..rest.len().min(60)]);
+            let arg = fn_body(rest, "{");
+            assert_eq!(object_keys(arg), ["id"], "{f}: open_task_link takes an id and nothing else: {arg}");
+            assert!(!arg.contains("link"), "{f}: open_task_link is sent a link, not an id: {arg}");
+        }
+    }
+    assert_eq!(senders, ["js/carried/details.js", "js/pages/lockin.js"], "open_task_link is sent from Details and Lock in only (Quinn, 2026-12-02: \"Details and Lock in only\")");
 }
