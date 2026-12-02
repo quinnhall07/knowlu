@@ -1270,6 +1270,16 @@ fn a_human_create_without_a_link_leaves_the_link_to_the_source() {
     assert!(may_set(v, None));
 }
 
+/// P11: a note with no valid id gets no link backfill. Without the check, an empty journal and no
+/// link on disk would compare equal and let the source write.
+#[test]
+fn an_invalid_id_may_not_set() {
+    let s = Scratch::new("guard-bad-id");
+    for id in ["", "lab-5", "task_1", "TASK_00000000E1"] {
+        assert!(!links::source_may_set_link(&mut Journal::new(s.path()), id, None), "{id:?}");
+    }
+}
+
 /// P9: the note was created with its link and never set since, so its only record of the link is
 /// inside the `create` record's `new`.
 #[test]
