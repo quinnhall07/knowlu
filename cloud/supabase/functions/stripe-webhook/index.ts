@@ -1,6 +1,7 @@
 import { restFromEnv, restSelect, restUpsert } from "../_shared/db.ts";
 import { asResponse, fail } from "../_shared/http.ts";
 import { CATALOG, resolveCatalog } from "../_shared/price_catalog.ts";
+import { guardStripeFrom } from "./guard_stripe.ts";
 import { handle } from "./handler.ts";
 import { subscriptionReader } from "./subscription_read.ts";
 
@@ -58,6 +59,27 @@ Deno.serve(async (req) => {
         // UTC), and `handler.ts`'s stale guard compares these as instants, never as raw strings.
         return rows.length > 0 ? new Date(rows[0].updated_at).toISOString() : null;
       },
+      // The guard (note G7 f): the subscription the row names, beside its stamp, by the account id.
+      currentSubscriptionId: async (accountId) => {
+        const rows = await restSelect<{ stripe_subscription_id: string | null }>(
+          rest,
+          "entitlements",
+          `account_id=eq.${encodeURIComponent(accountId)}&select=stripe_subscription_id`,
+        );
+        return rows[0]?.stripe_subscription_id ?? null;
+      },
+      // The guard (note G4): the account's own Stripe customer, whose subscriptions it lists. A read of
+      // its own, not folded into `accountEmail`, whose body is pinned to the address alone.
+      accountCustomerId: async (accountId) => {
+        const rows = await restSelect<{ stripe_customer_id: string | null }>(
+          rest,
+          "accounts",
+          `id=eq.${encodeURIComponent(accountId)}&select=stripe_customer_id&limit=1`,
+        );
+        return rows[0]?.stripe_customer_id ?? null;
+      },
+      // The guard's own requests (note G11), with the key this function already reads: no new secret.
+      guard: guardStripeFrom(stripeKey, globalThis.fetch),
       writeEntitlement: (accountId, row, updatedAt) =>
         restUpsert(rest, "entitlements", [{
           account_id: accountId,

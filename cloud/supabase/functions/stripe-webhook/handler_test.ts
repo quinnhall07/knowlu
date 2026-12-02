@@ -18,7 +18,11 @@ import {
   subscribeConfirmation,
   trialReminder,
 } from "./handler.ts";
+import { type GuardStripe, GuardStripeError, MARK_KEY, type Outcome } from "./guard_stripe.ts";
 import { SubscriptionReadError } from "./subscription_read.ts";
+
+// deno-lint-ignore no-explicit-any
+type Json = any;
 
 const SECRET = "whsec_test_only_not_a_real_key";
 
@@ -69,6 +73,45 @@ function billing(catalog: ResolvedCatalog = catalogOf()) {
     catalog,
     accountEmail: () => Promise.resolve("a@example.invalid" as string | null),
     sendEmail: (_m: Mail): Promise<void> => Promise.reject(new Error("no mail on this path")),
+    ...guardDefaults(),
+  };
+}
+
+/**
+ * The guard's defaults for every test written before it (guard note §8): the stored customer is the one
+ * `confirmSub` carries, Stripe lists one live subscription of the account, and the row names it. So
+ * the guard finds nothing to do and G7 (f) never fires; an event whose subscription names no customer
+ * is "another customer" (plan 2.4 b) and reaches no Stripe call. Any guard call past the list fails the
+ * test. The listed id has Stripe's shape (the guard's list refuses any other), so it is not
+ * `confirmSub`'s id: no test before the guard reads it.
+ */
+function guardDefaults() {
+  const never = (): Promise<never> => Promise.reject(new Error("no guard call on this path"));
+  return {
+    accountCustomerId: () => Promise.resolve("cus_test_confirm" as string | null),
+    currentSubscriptionId: () => Promise.resolve("sub_listedbydefault" as string | null),
+    guard: {
+      listSubscriptions: () =>
+        Promise.resolve({
+          object: "list",
+          has_more: false,
+          data: [{
+            id: "sub_listedbydefault",
+            object: "subscription",
+            customer: "cus_test_confirm",
+            metadata: { account_id: "acc-1" },
+            status: "trialing",
+            created: T,
+            cancel_at_period_end: false,
+          }],
+        }),
+      paidInvoices: never,
+      invoicePayments: never,
+      readPayment: never,
+      refund: never,
+      mark: never,
+      cancel: never,
+    },
   };
 }
 
@@ -721,6 +764,7 @@ function trialDeps(over: Partial<Deps> = {}): { deps: Deps; seen: Seen } {
     catalog: catalogOf(),
     accountEmail: (id) => (seen.emailsAskedFor.push(id), Promise.resolve("a@example.invalid")),
     sendEmail: (m) => (seen.mails.push(m), Promise.resolve()),
+    ...guardDefaults(),
     ...over,
   };
   return { deps, seen };
@@ -1766,4 +1810,646 @@ Deno.test("the_promotion_sentence_is_one_constant_for_both_mails", async () => {
   const withCode = { ...trialEvent().data.object, discounts: ["di_test_1"] };
   assert(trialReminder(withCode, catalogOf(), "a@example.invalid").text.includes(`\n${PROMOTION}\n`));
   assert(subscribeConfirmation(withCode, catalogOf(), "a@example.invalid").text.includes(`\n${PROMOTION}\n`));
+});
+
+// ---------------------------------------------------------------------------------------------
+// The second-subscription guard, T2a (guard note G4, G7, G10): the webhook calls the guard after its
+// early exits, once the subscription is in hand, and the row follows the kept subscription.
+
+const STORED = "cus_test_confirm";
+
+/** A subscription of the account's as Stripe holds it: live, on the 4-week price, unless `over` says. */
+function stripeSub(id: string, created: number, over: Record<string, unknown> = {}): Json {
+  return {
+    id,
+    object: "subscription",
+    customer: STORED,
+    metadata: { account_id: "acc-1" },
+    status: "active",
+    created,
+    start_date: created,
+    cancel_at_period_end: false,
+    items: {
+      data: [{
+        current_period_end: T + 28 * DAY,
+        price: {
+          id: FOUR_WEEKLY_ID,
+          unit_amount: 1299,
+          currency: "usd",
+          recurring: { interval: "week", interval_count: 4 },
+        },
+      }],
+    },
+    ...over,
+  };
+}
+
+/** A `customer.subscription.<kind>` event carrying `copy` as its object. */
+function aboutSub(kind: string, copy: Json, created = T, id = "evt_guard_1") {
+  return { id, type: `customer.subscription.${kind}`, created, data: { object: structuredClone(copy) } };
+}
+
+/**
+ * An invented Stripe, in memory. `log` keeps every call in order, and the row writes join it (as
+ * `write <id>`), so a test can read what happened before what. `fail(name, ...)` queues what the next
+ * calls of that name throw instead ("list", "fetch", "fetch <id>", "refund", "mark", "cancel").
+ * The list leaves cancelled subscriptions out, as Stripe's default list does; `listAs` makes it lag.
+ */
+class FakeStripe implements GuardStripe {
+  log: string[] = [];
+  subs = new Map<string, Json>();
+  invoices = new Map<string, Json[]>();
+  paymentOfInvoice = new Map<string, string>();
+  payments = new Map<string, { amount: number; refunded: number }>();
+  listAs: Json | null = null;
+  onRead: (id: string) => void = () => {};
+  private failures = new Map<string, unknown[]>();
+
+  constructor(...subs: Json[]) {
+    for (const s of subs) this.subs.set(s.id, structuredClone(s));
+  }
+
+  paid(subId: string, invoiceId: string, paymentId: string, amount: number): this {
+    this.invoices.set(subId, [...(this.invoices.get(subId) ?? []), {
+      id: invoiceId,
+      object: "invoice",
+      status: "paid",
+      amount_paid: amount,
+      parent: { subscription_details: { subscription: subId } },
+    }]);
+    this.paymentOfInvoice.set(invoiceId, paymentId);
+    this.payments.set(paymentId, { amount, refunded: 0 });
+    return this;
+  }
+
+  fail(name: string, ...what: unknown[]): this {
+    this.failures.set(name, [...(this.failures.get(name) ?? []), ...what]);
+    return this;
+  }
+
+  private take(...names: string[]): Promise<void> {
+    for (const name of names) {
+      const queue = this.failures.get(name);
+      if (queue && queue.length > 0) return Promise.reject(queue.shift());
+    }
+    return Promise.resolve();
+  }
+
+  /** The webhook's `fetchSubscription`: `null` for an id Stripe does not hold. */
+  async read(id: string): Promise<Json | null> {
+    this.log.push(`fetch ${id}`);
+    await this.take(`fetch ${id}`, "fetch");
+    const s = this.subs.get(id);
+    this.onRead(id);
+    return s ? structuredClone(s) : null;
+  }
+
+  async listSubscriptions(customerId: string): Promise<unknown> {
+    this.log.push("list");
+    await this.take("list");
+    if (this.listAs) return structuredClone(this.listAs);
+    const data = [...this.subs.values()].filter((s) => s.customer === customerId && s.status !== "canceled");
+    return { object: "list", has_more: false, data: structuredClone(data) };
+  }
+
+  async paidInvoices(subscriptionId: string): Promise<unknown> {
+    this.log.push(`invoices ${subscriptionId}`);
+    await this.take("invoices");
+    return {
+      object: "list",
+      has_more: false,
+      data: structuredClone(this.invoices.get(subscriptionId) ?? []),
+    };
+  }
+
+  async invoicePayments(invoiceId: string): Promise<unknown> {
+    this.log.push(`invoice payments ${invoiceId}`);
+    await this.take("invoice payments");
+    const payment = { type: "payment_intent", payment_intent: this.paymentOfInvoice.get(invoiceId) };
+    return {
+      object: "list",
+      has_more: false,
+      data: [{ object: "invoice_payment", status: "paid", payment }],
+    };
+  }
+
+  async readPayment(paymentId: string): Promise<unknown> {
+    this.log.push(`payment ${paymentId}`);
+    await this.take("payment");
+    const p = this.payments.get(paymentId)!;
+    return {
+      id: paymentId,
+      object: "payment_intent",
+      latest_charge: { amount: p.amount, amount_refunded: p.refunded },
+    };
+  }
+
+  async refund(paymentId: string, amount: number, _key: string): Promise<void> {
+    this.log.push(`refund ${paymentId} ${amount}`);
+    await this.take("refund");
+    this.payments.get(paymentId)!.refunded += amount;
+  }
+
+  async mark(subscriptionId: string, outcome: Outcome): Promise<void> {
+    this.log.push(`mark ${subscriptionId} ${outcome}`);
+    await this.take("mark");
+    const s = this.subs.get(subscriptionId);
+    s.metadata = { ...s.metadata, [MARK_KEY]: outcome };
+  }
+
+  async cancel(subscriptionId: string): Promise<void> {
+    this.log.push(`cancel ${subscriptionId}`);
+    await this.take("cancel");
+    this.subs.get(subscriptionId).status = "canceled";
+  }
+}
+
+/** The account's row, as the webhook's reads and writes see it. */
+interface Row {
+  sub: string | null;
+  status: string | null;
+  at: string | null;
+}
+
+const at = (seconds: number) => new Date(seconds * 1000).toISOString();
+
+/** `trialDeps` over `stripe` and a live row: each write moves the row, and every read reads it. */
+function guardDeps(
+  stripe: FakeStripe,
+  row: Row = { sub: null, status: null, at: null },
+  over: Partial<Deps> = {},
+) {
+  const clock = { now: T };
+  const { deps, seen } = trialDeps({
+    nowSeconds: () => clock.now,
+    currentUpdatedAt: () => Promise.resolve(row.at),
+    currentSubscriptionId: () => Promise.resolve(row.sub),
+    accountCustomerId: () => Promise.resolve(STORED),
+    writeEntitlement: (accountId, w, updatedAt) => {
+      seen.written.push([accountId, w, updatedAt]);
+      stripe.log.push(`write ${w.stripe_subscription_id}`);
+      row.sub = w.stripe_subscription_id;
+      row.status = w.status;
+      row.at = updatedAt;
+      return Promise.resolve();
+    },
+    fetchSubscription: (id) => stripe.read(id),
+    guard: stripe,
+    ...over,
+  });
+  return { deps, seen, row, clock };
+}
+
+/** The row writes, as `[subscription id, status, stamp]`. */
+function writes(seen: Seen): [string | null, string, string][] {
+  return seen.written.map((w) => {
+    const [, row, stamp] = w as [string, { stripe_subscription_id: string | null; status: string }, string];
+    return [row.stripe_subscription_id, row.status, stamp];
+  });
+}
+
+/** Handles `event` with `console.error` captured. */
+async function run(event: unknown, deps: Deps): Promise<{ res: Response; logged: string[] }> {
+  const out: { res?: Response } = {};
+  const logged = await logsOf(async () => {
+    out.res = await handle(await signed(event), deps);
+  });
+  return { res: out.res!, logged };
+}
+
+/** No Stripe id, request path, address or error text in any line (G10). */
+function assertCleanLines(logged: string[]) {
+  for (const l of logged) {
+    assert(l.startsWith("stripe-webhook: "), l);
+    for (const never of ["sub_", "cus_", "pi_", "in_", "evt_", "/v1/", "@", "https"]) {
+      assert(!l.includes(never), `never "${never}": ${l}`);
+    }
+  }
+}
+
+const CANCELLED_LINE = (outcome: string) =>
+  `stripe-webhook: acc-1: a second subscription was cancelled (${outcome})`;
+const LEFT_LINE = (reason: string) =>
+  `stripe-webhook: acc-1: two live subscriptions were left as they are (${reason})`;
+const MARKED_B = { account_id: "acc-1", [MARK_KEY]: "refunded" };
+
+Deno.test("a_second_live_subscription_is_cancelled_and_the_row_names_the_first", async () => {
+  const cases: [string, Record<string, unknown>, number, Outcome][] = [
+    ["a paid duplicate", { status: "active" }, 1299, "refunded"],
+    ["a trial duplicate", { status: "trialing", trial_end: T + 14 * DAY }, 0, "nothing_charged"],
+  ];
+  for (const [name, over, charged, outcome] of cases) {
+    const a = stripeSub("sub_A", T - 100, over);
+    const b = stripeSub("sub_B", T - 50, over);
+    const stripe = new FakeStripe(a, b);
+    if (charged > 0) stripe.paid("sub_B", "in_B", "pi_B", charged);
+    const { deps, seen, row } = guardDeps(stripe);
+    const { res, logged } = await run(aboutSub("created", b), deps);
+    assertEquals(res.status, 200, name);
+    assertEquals(await res.json(), { ok: true }, name);
+    assertEquals(stripe.subs.get("sub_B").status, "canceled", `${name}: the later one is cancelled`);
+    assertEquals(stripe.subs.get("sub_B").metadata[MARK_KEY], outcome, `${name}: and marked`);
+    assertEquals(stripe.subs.get("sub_A").status, over.status, `${name}: the first is untouched`);
+    assertEquals(stripe.subs.get("sub_A").metadata[MARK_KEY], undefined, name);
+    assertEquals(
+      stripe.log.filter((l) => l.startsWith("refund")),
+      charged > 0 ? [`refund pi_B ${charged}`] : [],
+      `${name}: refunded once, or not at all`,
+    );
+    assertEquals(row.sub, "sub_A", `${name}: the row names the first`);
+    assertEquals(row.status, over.status, name);
+    assertEquals(writes(seen).at(-1)?.[0], "sub_A", name);
+    assertEquals(seen.recorded, ["evt_guard_1"], name);
+    assertEquals(logged, [CANCELLED_LINE(outcome)], name);
+    assertCleanLines(logged);
+  }
+});
+
+Deno.test("the_duplicates_cancel_never_marks_the_row_canceled", async () => {
+  // The guard has cancelled B; its marked `updated` (from the mark) and `deleted` events follow.
+  for (const lagging of [false, true]) {
+    const a = stripeSub("sub_A", T - 100);
+    const b = stripeSub("sub_B", T - 50, { status: "canceled", metadata: MARKED_B });
+    const stripe = new FakeStripe(a, b);
+    // A list that still shows B live, marked, as it was a moment before the cancel.
+    if (lagging) stripe.listAs = { object: "list", has_more: false, data: [a, { ...b, status: "active" }] };
+    const row: Row = { sub: "sub_A", status: "active", at: at(T) };
+    const { deps, seen } = guardDeps(stripe, row);
+    const events = [
+      aboutSub("updated", { ...b, status: "active" }, T + 10, "evt_guard_u"),
+      aboutSub("deleted", b, T + 20, "evt_guard_d"),
+    ];
+    for (const event of events) {
+      const { res } = await run(event, deps);
+      assertEquals(res.status, 200, `${event.type}, lagging ${lagging}`);
+    }
+    for (const [sub, status] of writes(seen)) {
+      assertEquals(sub, "sub_A", `lagging ${lagging}: never the duplicate`);
+      assertEquals(status, "active", `lagging ${lagging}: never canceled`);
+    }
+    if (!lagging) assertEquals(seen.written, [], "a marked event writes nothing");
+    assertEquals(row.sub, "sub_A");
+    assertEquals(row.status, "active");
+    assertEquals(stripe.log.filter((l) => /^(refund|mark|cancel)/.test(l)), [], "nothing more to do");
+  }
+});
+
+Deno.test("an_ended_subscription_does_not_overwrite_a_live_one", async () => {
+  // A resubscriber: O was cancelled, N is live and the row names it; O's late `deleted` arrives.
+  const o = stripeSub("sub_O", T - 1000, { status: "canceled" });
+  const n = stripeSub("sub_N", T - 100);
+  const stripe = new FakeStripe(o, n);
+  const row: Row = { sub: "sub_N", status: "active", at: at(T - 50) };
+  const { deps, seen } = guardDeps(stripe, row);
+  const { res, logged } = await run(aboutSub("deleted", o), deps);
+  assertEquals(res.status, 200);
+  assertEquals(await res.json(), { ok: true });
+  assertEquals(writes(seen), [["sub_N", "active", at(T)]], "written from N's own read");
+  assertEquals(stripe.log, ["list", "fetch sub_N", "write sub_N"], "the list first, then N's read");
+  assertEquals(row.status, "active");
+  assertEquals(logged, []);
+  assertEquals(seen.recorded, ["evt_guard_1"]);
+});
+
+Deno.test("the_row_prefers_a_live_subscription_the_cloud_works_for", async () => {
+  // Two counted, the earlier `past_due`: not the clear case, so nothing is cancelled; the row is
+  // written from the `active` one, on its own read.
+  const o = stripeSub("sub_O", T - 1000, { status: "canceled" });
+  const p = stripeSub("sub_P", T - 200, { status: "past_due" });
+  const q = stripeSub("sub_Q", T - 100);
+  {
+    const stripe = new FakeStripe(o, p, q);
+    const { deps, seen } = guardDeps(stripe);
+    const { res, logged } = await run(aboutSub("deleted", o), deps);
+    assertEquals(res.status, 200);
+    assertEquals(writes(seen), [["sub_Q", "active", at(T)]]);
+    assertEquals(logged, [LEFT_LINE("the first is not active or trialing on its own read")]);
+    assertEquals(stripe.log.filter((l) => /^(refund|mark|cancel)/.test(l)), []);
+  }
+  {
+    // The list still shows Q live; its own read shows it ended: the event's own copy, as today.
+    const stripe = new FakeStripe(o, p, { ...q, status: "canceled" });
+    stripe.listAs = { object: "list", has_more: false, data: [p, q] };
+    const { deps, seen } = guardDeps(stripe);
+    const { res } = await run(aboutSub("deleted", o), deps);
+    assertEquals(res.status, 200);
+    assertEquals(writes(seen), [["sub_O", "canceled", at(T)]], "the event's own copy");
+    assert(stripe.log.includes("fetch sub_Q"), stripe.log.join(", "));
+  }
+});
+
+Deno.test("the_guards_stamp_is_the_time_of_its_read_and_never_moves_backward", async () => {
+  const a = stripeSub("sub_A", T - 100);
+  const b = stripeSub("sub_B", T - 50);
+  {
+    // The kept one's read returns at T+7: the guard's write carries T+7, not the event's `created`.
+    const stripe = new FakeStripe(a, b);
+    const { deps, seen, clock } = guardDeps(stripe);
+    stripe.onRead = (id) => {
+      if (id === "sub_A") clock.now = T + 7;
+    };
+    const { res } = await run(aboutSub("created", b), deps);
+    assertEquals(res.status, 200);
+    assertEquals(writes(seen), [["sub_B", "active", at(T)], ["sub_A", "active", at(T + 7)]]);
+    // An event older than the guard's read is stale after it: A's own event at T+5 writes nothing.
+    const older = await run(aboutSub("updated", a, T + 5, "evt_guard_older"), deps);
+    assertEquals(await older.res.json(), { stale: "evt_guard_older" });
+    assertEquals(seen.written.length, 2, "nothing more written");
+  }
+  {
+    // The row's own stamp is later than the guard's clock: the write keeps the row's stamp.
+    const stripe = new FakeStripe(a, b);
+    const row: Row = { sub: "sub_B", status: "active", at: at(T + 100) };
+    const { deps, seen } = guardDeps(stripe, row);
+    const { res } = await run(aboutSub("created", b), deps);
+    assertEquals(await res.json(), { stale: "evt_guard_1" });
+    assertEquals(writes(seen), [["sub_A", "active", at(T + 100)]], "never earlier than the row");
+  }
+});
+
+Deno.test("a_late_copy_of_the_cancelled_duplicate_does_not_rewrite_the_row", async () => {
+  const a = stripeSub("sub_A", T - 100);
+  const b = stripeSub("sub_B", T - 50);
+  const stripe = new FakeStripe(a, b);
+  const { deps, seen, row, clock } = guardDeps(stripe);
+  stripe.onRead = (id) => {
+    if (id === "sub_A") clock.now = T + 7;
+  };
+  // A's late event triggers the guard, which cancels B and writes the row from A's read at T+7.
+  const first = await run(aboutSub("updated", a, T, "evt_guard_a"), deps);
+  assertEquals(first.res.status, 200);
+  assertEquals(stripe.subs.get("sub_B").status, "canceled");
+  assertEquals(row.sub, "sub_A");
+  const before = seen.written.length;
+  // B's `created` copy, made after A's event and before the guard's read, still live and unmarked.
+  const late = await run(aboutSub("created", b, T + 3, "evt_guard_b"), deps);
+  assertEquals(late.res.status, 200);
+  assertEquals(await late.res.json(), { stale: "evt_guard_b" });
+  assertEquals(seen.written.length, before, "it writes nothing");
+  assertEquals(row.sub, "sub_A");
+  assertEquals(row.status, "active");
+});
+
+Deno.test("a_row_left_on_a_cancelled_duplicate_is_moved_to_the_one_counted", async () => {
+  const a = stripeSub("sub_A", T - 100);
+  const b = stripeSub("sub_B", T - 50, { status: "canceled", metadata: MARKED_B });
+  {
+    // The race: a delivery about B wrote the row after the guard's write. A's stale event finds it.
+    const stripe = new FakeStripe(a, b);
+    const row: Row = { sub: "sub_B", status: "active", at: at(T + 50) };
+    const { deps, seen } = guardDeps(stripe, row);
+    const { res } = await run(aboutSub("updated", a, T, "evt_guard_a"), deps);
+    assertEquals(await res.json(), { stale: "evt_guard_a" });
+    assertEquals(writes(seen), [["sub_A", "active", at(T + 50)]], "from A's read, under the guard's stamp");
+    assert(stripe.log.includes("fetch sub_A"), stripe.log.join(", "));
+  }
+  {
+    // A row that already names A is not written, and A is not read.
+    const stripe = new FakeStripe(a, b);
+    const row: Row = { sub: "sub_A", status: "active", at: at(T + 50) };
+    const { deps, seen } = guardDeps(stripe, row);
+    await run(aboutSub("updated", a, T, "evt_guard_a"), deps);
+    assertEquals(seen.written, []);
+    assert(!stripe.log.includes("fetch sub_A"), stripe.log.join(", "));
+  }
+  {
+    // The one counted carries the mark on its own read: never written.
+    const marked = stripeSub("sub_X", T - 100, { metadata: { account_id: "acc-1", [MARK_KEY]: "held" } });
+    const stripe = new FakeStripe(marked, b);
+    const row: Row = { sub: "sub_B", status: "active", at: at(T + 50) };
+    const { deps, seen } = guardDeps(stripe, row);
+    await run(aboutSub("updated", marked, T, "evt_guard_x"), deps);
+    assertEquals(seen.written, []);
+    assertEquals(row.sub, "sub_B");
+  }
+});
+
+Deno.test("a_definite_mark_refusal_still_cancels_and_is_left_for_a_by_hand_notice", async () => {
+  const a = stripeSub("sub_A", T - 100);
+  const b = stripeSub("sub_B", T - 50);
+  const stripe = new FakeStripe(a, b).paid("sub_B", "in_B", "pi_B", 1299)
+    .fail("mark", new GuardStripeError(403, null));
+  const { deps, seen, row } = guardDeps(stripe);
+  const { res, logged } = await run(aboutSub("created", b), deps);
+  assertEquals(res.status, 200);
+  assertEquals(stripe.log.filter((l) => l.startsWith("refund")), ["refund pi_B 1299"]);
+  assertEquals(stripe.subs.get("sub_B").status, "canceled", "the cancel still goes");
+  assertEquals(stripe.subs.get("sub_B").metadata[MARK_KEY], undefined, "unmarked");
+  assertEquals(logged, [
+    "stripe-webhook: customer.subscription.created: the guard could not mark (403)",
+    CANCELLED_LINE("refunded"),
+  ]);
+  assertCleanLines(logged);
+  assertEquals(row.sub, "sub_A");
+  assertEquals(seen.recorded, ["evt_guard_1"]);
+  // B's unmarked `deleted` follows: it sends no notice and does not write over A's row.
+  const written = seen.written.length;
+  const after = await run(aboutSub("deleted", stripe.subs.get("sub_B"), T + 10, "evt_guard_d"), deps);
+  assertEquals(after.res.status, 200);
+  assertEquals(seen.mails, [], "no notice");
+  assertEquals(row.sub, "sub_A");
+  assertEquals(row.status, "active");
+  for (const [sub, status] of writes(seen).slice(written)) {
+    assertEquals([sub, status], ["sub_A", "active"]);
+  }
+});
+
+Deno.test("a_live_subscriptions_row_is_written_before_the_guard_list", async () => {
+  const failures = [
+    ["a 503", new GuardStripeError(503, null), "503"],
+    ["a 429", new GuardStripeError(429, "rate_limit"), "429"],
+    ["the network", new GuardStripeError("network", null), "network"],
+  ] as const;
+  for (const [name, failure, what] of failures) {
+    const a = stripeSub("sub_A", T - 100);
+    const b = stripeSub("sub_B", T - 50);
+    const stripe = new FakeStripe(a, b).fail("list", failure);
+    const { deps, seen } = guardDeps(stripe);
+    const { res, logged } = await run(aboutSub("created", b), deps);
+    assertEquals(res.status, 502, name);
+    assertEquals(writes(seen), [["sub_B", "active", at(T)]], `${name}: the event's row is written`);
+    assertEquals(stripe.log, ["write sub_B", "list"], `${name}: before the list`);
+    assertEquals(seen.recorded, [], `${name}: nothing recorded, so Stripe redelivers`);
+    assertEquals(stripe.subs.get("sub_B").status, "active", name);
+    assertEquals(
+      logged,
+      [`stripe-webhook: customer.subscription.created: the guard could not list (${what})`],
+      name,
+    );
+  }
+});
+
+Deno.test("a_definite_list_refusal_writes_the_row_logs_one_line_and_answers_200", async () => {
+  const cases: [string, (s: FakeStripe) => void, string][] = [
+    ["a 403", (s) => s.fail("list", new GuardStripeError(403, null)), "Stripe refused a read, 403"],
+    [
+      "a 404",
+      (s) => s.fail("list", new GuardStripeError(404, "resource_missing")),
+      "Stripe refused a read, 404",
+    ],
+    ["has_more", (s) => (s.listAs = { object: "list", has_more: true, data: [] }), "the list was not whole"],
+    [
+      "an item without a subscription id",
+      (
+        s,
+      ) => (s.listAs = {
+        object: "list",
+        has_more: false,
+        data: [{ id: "nope", status: "active", created: T }],
+      }),
+      "the list was not whole",
+    ],
+  ];
+  for (const [name, setUp, reason] of cases) {
+    const a = stripeSub("sub_A", T - 100);
+    const b = stripeSub("sub_B", T - 50);
+    const stripe = new FakeStripe(a, b);
+    setUp(stripe);
+    const { deps, seen } = guardDeps(stripe);
+    const { res, logged } = await run(aboutSub("created", b), deps);
+    assertEquals(res.status, 200, name);
+    assertEquals(await res.json(), { ok: true }, name);
+    assertEquals(writes(seen), [["sub_B", "active", at(T)]], name);
+    assertEquals(seen.recorded, ["evt_guard_1"], name);
+    assertEquals(logged, [LEFT_LINE(reason)], name);
+    assertEquals(stripe.subs.get("sub_B").status, "active", `${name}: nothing cancelled`);
+  }
+});
+
+Deno.test("an_ended_event_with_a_refused_list_writes_its_own_copy", async () => {
+  const o = stripeSub("sub_O", T - 1000, { status: "canceled" });
+  const n = stripeSub("sub_N", T - 100);
+  {
+    const stripe = new FakeStripe(o, n).fail("list", new GuardStripeError(403, null));
+    const { deps, seen } = guardDeps(stripe);
+    const { res, logged } = await run(aboutSub("deleted", o), deps);
+    assertEquals(res.status, 200);
+    assertEquals(writes(seen), [["sub_O", "canceled", at(T)]], "its own copy, as today");
+    assertEquals(logged, [LEFT_LINE("Stripe refused a read, 403")]);
+    assertEquals(seen.recorded, ["evt_guard_1"]);
+  }
+  {
+    // A transient failure: 502 and nothing written.
+    const stripe = new FakeStripe(o, n).fail("list", new GuardStripeError(500, null));
+    const { deps, seen } = guardDeps(stripe);
+    const { res, logged } = await run(aboutSub("deleted", o), deps);
+    assertEquals(res.status, 502);
+    assertEquals(seen.written, []);
+    assertEquals(seen.recorded, []);
+    assertEquals(logged, ["stripe-webhook: customer.subscription.deleted: the guard could not list (500)"]);
+  }
+});
+
+Deno.test("the_guard_runs_on_a_stale_event", async () => {
+  const a = stripeSub("sub_A", T - 100, { status: "trialing" });
+  const b = stripeSub("sub_B", T - 50, { status: "trialing" });
+  const stripe = new FakeStripe(a, b);
+  const row: Row = { sub: "sub_A", status: "trialing", at: at(T + 100) };
+  const { deps, seen } = guardDeps(stripe, row);
+  const { res, logged } = await run(aboutSub("updated", a, T), deps);
+  assertEquals(await res.json(), { stale: "evt_guard_1" });
+  assertEquals(stripe.subs.get("sub_B").status, "canceled");
+  assertEquals(stripe.subs.get("sub_B").metadata[MARK_KEY], "nothing_charged");
+  assertEquals(writes(seen), [["sub_A", "trialing", at(T + 100)]]);
+  assertEquals(logged, [CANCELLED_LINE("nothing_charged")]);
+});
+
+Deno.test("a_deleted_account_is_still_ignored_before_any_stripe_call", async () => {
+  const a = stripeSub("sub_A", T - 100);
+  const b = stripeSub("sub_B", T - 50);
+  const stripe = new FakeStripe(a, b);
+  const asked: string[] = [];
+  const { deps, seen } = guardDeps(stripe, undefined, {
+    accountExists: () => Promise.resolve(false),
+    accountCustomerId: (id) => (asked.push(id), Promise.resolve(STORED)),
+    currentSubscriptionId: (id) => (asked.push(id), Promise.resolve(null)),
+  });
+  const { res, logged } = await run(aboutSub("created", b), deps);
+  assertEquals(await res.json(), { ignored: "no such account" });
+  assertEquals(stripe.log, [], "no Stripe call");
+  assertEquals(asked, [], "no read of the account's customer or row");
+  assertEquals(seen.written, []);
+  assertEquals(logged, []);
+});
+
+Deno.test("an_event_on_another_customer_changes_no_subscription", async () => {
+  const cases: [string, Record<string, unknown>, string | null][] = [
+    ["another customer", { customer: "cus_other" }, STORED],
+    ["no customer on the subscription", { customer: undefined }, STORED],
+    ["no customer stored for the account", {}, null],
+  ];
+  for (const [name, over, stored] of cases) {
+    const a = stripeSub("sub_A", T - 100);
+    const b = stripeSub("sub_B", T - 50);
+    const stripe = new FakeStripe(a, b);
+    const { deps, seen } = guardDeps(stripe, undefined, { accountCustomerId: () => Promise.resolve(stored) });
+    const { res, logged } = await run(aboutSub("created", { ...b, ...over }), deps);
+    assertEquals(res.status, 200, name);
+    assertEquals(stripe.log, ["write sub_B"], `${name}: the event's own row, and no Stripe call`);
+    assertEquals(stripe.subs.get("sub_B").status, "active", name);
+    assertEquals(writes(seen).length, 1, name);
+    assertEquals(logged, [LEFT_LINE("a subscription on another customer")], name);
+  }
+});
+
+Deno.test("the_guards_refusals_are_lines_without_a_5xx", async () => {
+  const a = stripeSub("sub_A", T - 100);
+  const b = stripeSub("sub_B", T - 50);
+  {
+    // A definite refund refusal: read again, something remains, so `held`; the code is kept.
+    const stripe = new FakeStripe(a, b).paid("sub_B", "in_B", "pi_B", 1299)
+      .fail("refund", new GuardStripeError(400, "charge_disputed"));
+    const { deps } = guardDeps(stripe);
+    const { res, logged } = await run(aboutSub("created", b), deps);
+    assertEquals(res.status, 200);
+    assertEquals(logged, [
+      "stripe-webhook: customer.subscription.created: the guard could not refund (400, charge_disputed)",
+      CANCELLED_LINE("held"),
+    ]);
+    assertCleanLines(logged);
+  }
+  {
+    // A definite cancel refusal, the subscription still live on its read: left for a by-hand fix.
+    const stripe = new FakeStripe(a, b).fail("cancel", new GuardStripeError(400, "resource_missing"));
+    const { deps, row } = guardDeps(stripe);
+    const { res, logged } = await run(aboutSub("created", b), deps);
+    assertEquals(res.status, 200);
+    assertEquals(logged, [LEFT_LINE("the cancel was refused, 400")]);
+    assertCleanLines(logged);
+    assertEquals(row.sub, "sub_A", "the row still follows the kept one");
+  }
+  {
+    // A transient one at any step: 502, the step and status only, nothing recorded.
+    const stripe = new FakeStripe(a, b).fail("fetch sub_B", new SubscriptionReadError(503));
+    const { deps, seen } = guardDeps(stripe);
+    const { res, logged } = await run(aboutSub("created", b), deps);
+    assertEquals(res.status, 502);
+    assertEquals(seen.recorded, []);
+    assertEquals(logged, [
+      "stripe-webhook: customer.subscription.created: the guard could not re-read (503)",
+    ]);
+  }
+});
+
+Deno.test("index.ts reads the stored customer and the row's subscription by account id", async () => {
+  const text = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
+  const customer = text.match(/accountCustomerId: async \(accountId\) => \{[\s\S]*?\n {6}\},/);
+  assert(customer, "could not find accountCustomerId's body in index.ts");
+  assert(customer[0].includes('"accounts",'), customer[0]);
+  assert(
+    customer[0].includes("`id=eq.${encodeURIComponent(accountId)}&select=stripe_customer_id&limit=1`"),
+    customer[0],
+  );
+  const current = text.match(/currentSubscriptionId: async \(accountId\) => \{[\s\S]*?\n {6}\},/);
+  assert(current, "could not find currentSubscriptionId's body in index.ts");
+  assert(current[0].includes('"entitlements",'), current[0]);
+  assert(
+    current[0].includes("`account_id=eq.${encodeURIComponent(accountId)}&select=stripe_subscription_id`"),
+    current[0],
+  );
+  // The guard's calls are its own requests, with the key the function already reads.
+  assert(/guard: guardStripeFrom\(stripeKey, globalThis\.fetch\)/.test(text), "the guard's calls are wired");
+  // `accountEmail`'s pin still holds: the email read is not folded into the customer read.
+  const email = text.match(/accountEmail: async \(accountId\) => \{[\s\S]*?\n {6}\},/);
+  assert(email && email[0].includes("`id=eq.${encodeURIComponent(accountId)}&select=email&limit=1`"));
 });

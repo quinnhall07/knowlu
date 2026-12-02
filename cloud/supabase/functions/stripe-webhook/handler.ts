@@ -15,7 +15,19 @@
 import { EntitlementStatus } from "../_shared/entitlement.ts";
 import { fail, json, methodNotAllowed } from "../_shared/http.ts";
 import { verifyStripeSignature } from "../_shared/stripe.ts";
-import { readFailure } from "./subscription_read.ts";
+import { readFailure, SubscriptionReadError } from "./subscription_read.ts";
+import {
+  countedOf,
+  type Failure,
+  type GuardCalls,
+  GuardTransient,
+  isEnded,
+  type LeaveReason,
+  LEFT,
+  listSubscriptions,
+  runGuard,
+} from "./guard.ts";
+import { type GuardStripe, MARK_KEY } from "./guard_stripe.ts";
 import {
   lookupPrice,
   type PlanKey,
@@ -42,8 +54,19 @@ export interface Deps {
   nowSeconds: () => number;
   seenEvent: (eventId: string) => Promise<boolean>;
   recordEvent: (eventId: string, type: string, createdIso: string) => Promise<void>;
-  /** `entitlements.updated_at` for this account, or null. It carries the EVENT's `created`. */
+  /**
+   * `entitlements.updated_at` for this account, or null. An event's own write carries the EVENT's
+   * `created`; a guard write (guard note G7 d) carries the function's own clock, taken when the read
+   * it is written from returned, and never earlier than the row's stamp before it.
+   */
   currentUpdatedAt: (accountId: string) => Promise<string | null>;
+  /** `entitlements.stripe_subscription_id` for this account, or null (guard note G7 f). */
+  currentSubscriptionId: (accountId: string) => Promise<string | null>;
+  /** `accounts.stripe_customer_id` for this account, or null: whose subscriptions the guard lists (G4). */
+  accountCustomerId: (accountId: string) => Promise<string | null>;
+  /** The second-subscription guard's own Stripe calls (`guard_stripe.ts`); its re-reads are
+   * `fetchSubscription`. */
+  guard: GuardStripe;
   /**
    * `true` when `accounts.id` still has a row. `DELETE /account` can leave Stripe still sending
    * events for a customer we no longer know: `customer.subscription.updated` fires immediately from
@@ -347,8 +370,29 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
   const seenMs = seen === null ? NaN : Date.parse(seen);
   const createdMs = Date.parse(createdIso);
   const stale = Number.isFinite(seenMs) && Number.isFinite(createdMs) && seenMs >= createdMs;
-  if (!stale) {
-    await deps.writeEntitlement(accountId, entitlementFromSubscription(sub, deps.catalog), createdIso);
+  // Guard note G7: a subscription carrying the guard's mark never writes the row (a); an ended one
+  // writes only after the guard's list shows no live one to write instead (b); a live one is written
+  // first, exactly as before, so an honest subscriber's access never waits on the guard (e).
+  const marked = carriesMark(sub);
+  const ended = isEnded(sub?.status);
+  const writeOwn = () =>
+    deps.writeEntitlement(accountId, entitlementFromSubscription(sub, deps.catalog), createdIso);
+  let rowMs = Number.isFinite(seenMs) ? seenMs : -Infinity;
+  if (!stale && !marked && !ended) {
+    await writeOwn();
+    rowMs = Math.max(rowMs, createdMs);
+  }
+  try {
+    await guardAndRow(
+      { type, accountId, sub, rowMs, ownCopyDue: !stale && !marked && ended, writeOwn },
+      deps,
+    );
+  } catch (e) {
+    if (!(e instanceof GuardTransient)) throw e;
+    // G4: a failure that may clear. Nothing recorded, so Stripe redelivers; the step and the status
+    // (or "network") only.
+    console.error(`stripe-webhook: ${type}: the guard could not ${e.failure.step} (${e.failure.what})`);
+    return fail(502, "the account's subscriptions could not be checked");
   }
   const body = stale ? { stale: eventId } : { ok: true };
   if (type === CHECKOUT_COMPLETED) {
@@ -356,6 +400,159 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
   }
   await deps.recordEvent(eventId, type, createdIso);
   return json(200, body);
+}
+
+/** `true` when the subscription carries the guard's mark (guard note G6 step 2). */
+function carriesMark(sub: Json): boolean {
+  const mark = sub?.metadata?.[MARK_KEY];
+  return typeof mark === "string" && mark !== "";
+}
+
+interface GuardRun {
+  type: string;
+  accountId: string;
+  /** The event's subscription, as the event carries it or as just read. */
+  sub: Json;
+  /** The row's stamp in milliseconds after the event's own write, or `-Infinity` for no row. */
+  rowMs: number;
+  /** G7 (b): an ended, unmarked event that passed the stale check, whose own copy is not yet written. */
+  ownCopyDue: boolean;
+  writeOwn: () => Promise<void>;
+}
+
+/** A failure the handler logs as "left as they are": the reason, then the status when there is one. */
+function leftLine(accountId: string, reason: LeaveReason, failure: Failure | null): string {
+  const what = failure ? `, ${failure.what}` : "";
+  return `stripe-webhook: ${accountId}: two live subscriptions were left as they are (${reason}${what})`;
+}
+
+/**
+ * The second-subscription guard, on every event that can write the row (guard note G4), and the row
+ * rules that follow it (G7 b, c, d, f). Called after the event's own live write and before its mail. A
+ * transient failure throws a `GuardTransient` for the 502; a definite one, or a list that is not whole,
+ * leaves every subscription as it is, writes the event's own copy where (b) is due, and logs one line.
+ *
+ * Every row write here comes from a fresh read by id, never from a list or the event, and never from
+ * a subscription carrying the mark; it is stamped with the function's own clock as that read returned,
+ * never earlier than the row's stamp (G7 d), so every event made before the read is stale after it.
+ *
+ * The lines (G10) name the account id, the event type, a step, a status and Stripe's error code, never
+ * a Stripe id, a path or an address.
+ */
+async function guardAndRow(run: GuardRun, deps: Deps): Promise<void> {
+  const { type, accountId } = run;
+  const left = (reason: LeaveReason, failure: Failure | null = null) =>
+    console.error(leftLine(accountId, reason, failure));
+
+  // When each read by id returned, on the function's clock: the stamp of a write made from it.
+  const readAt = new Map<string, number>();
+  const fetchSubscription = async (id: string): Promise<Json | null> => {
+    const read = await deps.fetchSubscription(id);
+    readAt.set(id, deps.nowSeconds());
+    return read;
+  };
+  const calls: GuardCalls = {
+    listSubscriptions: (customerId) => deps.guard.listSubscriptions(customerId),
+    fetchSubscription,
+    paidInvoices: (id) => deps.guard.paidInvoices(id),
+    invoicePayments: (id) => deps.guard.invoicePayments(id),
+    readPayment: (id) => deps.guard.readPayment(id),
+    refund: (id, amount, key) => deps.guard.refund(id, amount, key),
+    mark: (id, outcome) => deps.guard.mark(id, outcome),
+    cancel: (id) => deps.guard.cancel(id),
+  };
+
+  /** G7 (d): a write from a fresh read, only while it reads live and carries no mark. */
+  const writeFrom = async (read: Json | null): Promise<boolean> => {
+    if (!read || typeof read.id !== "string" || isEnded(read.status) || carriesMark(read)) return false;
+    const stampMs = Math.max((readAt.get(read.id) ?? deps.nowSeconds()) * 1000, run.rowMs);
+    await deps.writeEntitlement(
+      accountId,
+      entitlementFromSubscription(read, deps.catalog),
+      new Date(stampMs).toISOString(),
+    );
+    return true;
+  };
+
+  /** A re-read for a row write: a definite refusal (a 404 included) is a line and `null`. */
+  const readAgain = async (id: string): Promise<Json | null> => {
+    let read: Json | null;
+    try {
+      read = await fetchSubscription(id);
+    } catch (e) {
+      const what = e instanceof SubscriptionReadError ? e.what : "network";
+      const failure: Failure = { step: "re-read", what, code: null };
+      if (typeof what === "number" && what >= 400 && what < 500 && what !== 429) {
+        left(LEFT.refusedRead, failure);
+        return null;
+      }
+      throw new GuardTransient(failure);
+    }
+    if (read === null) left(LEFT.refusedRead, { step: "re-read", what: 404, code: null });
+    return read;
+  };
+
+  // G4: whose subscriptions. None stored, or the event's subscription on another customer (an absent
+  // `customer` included, plan 2.4 b): nothing is done to any subscription.
+  const stored = await deps.accountCustomerId(accountId);
+  if (!stored || run.sub?.customer !== stored) {
+    left(LEFT.anotherCustomer);
+    if (run.ownCopyDue) await run.writeOwn();
+    return;
+  }
+
+  const list = await listSubscriptions(calls, stored);
+  if (!list.whole) {
+    left(list.reason, list.failure);
+    if (run.ownCopyDue) await run.writeOwn();
+    return;
+  }
+  const counted = countedOf(list.subscriptions, accountId);
+  const result = await runGuard(accountId, list.subscriptions, calls);
+
+  if (result.kind !== "nothing") {
+    for (const d of result.duplicates) {
+      if (d.refundRefused) {
+        const code = d.refundRefused.code ? `, ${d.refundRefused.code}` : "";
+        console.error(`stripe-webhook: ${type}: the guard could not refund (${d.refundRefused.what}${code})`);
+      }
+      if (d.markRefused) {
+        console.error(`stripe-webhook: ${type}: the guard could not mark (${d.markRefused.what})`);
+      }
+      if (d.cancelled) {
+        console.error(`stripe-webhook: ${accountId}: a second subscription was cancelled (${d.outcome})`);
+      } else if (d.cancelRefused) {
+        left(LEFT.cancelRefused, d.cancelRefused);
+      }
+    }
+    if (result.kind === "left") left(result.reason, result.failure);
+
+    // G7 (c): the kept one, confirmed on its own read, once the guard has acted on what it read.
+    const acted = result.kind === "done" || result.duplicates.some((d) => d.cancelled);
+    if (result.kept && acted) {
+      await writeFrom(result.kept);
+      return;
+    }
+    // A refused read changes nothing more: the event's own copy where it is due, as before (G4).
+    if (result.kind === "left" && result.failure) {
+      if (run.ownCopyDue) await run.writeOwn();
+      return;
+    }
+  }
+
+  // G7 (b): an ended event does not write over a live subscription. The earliest counted one the cloud
+  // works for, or else the earliest counted, is read again and written from that read if it reads live.
+  if (run.ownCopyDue) {
+    const target = counted.find((s) => s.status === "active" || s.status === "trialing") ?? counted[0];
+    if (!target || !(await writeFrom(await readAgain(target.id)))) await run.writeOwn();
+    return;
+  }
+
+  // G7 (f): one counted, and the row names another (a delivery that wrote after the guard): the row
+  // moves to the counted one, from its own read.
+  if (counted.length === 1 && (await deps.currentSubscriptionId(accountId)) !== counted[0].id) {
+    await writeFrom(await readAgain(counted[0].id));
+  }
 }
 
 /**
