@@ -213,7 +213,7 @@ struct Read {
     meta: Mapping,
 }
 
-fn field_text(meta: &Mapping, key: &str) -> Option<String> {
+pub(crate) fn field_text(meta: &Mapping, key: &str) -> Option<String> {
     get(meta, key).and_then(text)
 }
 
@@ -591,7 +591,7 @@ const BED_WORDS: [&str; 6] = [
 ];
 
 /// A compact code: capitals, separators removed (`CS 100`, `cs-100`, `CS100` → `CS100`).
-fn compact(code: &str) -> String {
+pub(crate) fn compact(code: &str) -> String {
     code.chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_uppercase())
@@ -604,7 +604,7 @@ fn compact(code: &str) -> String {
 /// whitespace separator, exactly three digits, an optional one-letter suffix, and a
 /// non-alphanumeric boundary. The fallback reading for an LMS name like `202640-BUI-100-101`
 /// (§3.4), read **anywhere** in the string rather than only at its start.
-fn d4_fallback(text: &str) -> Option<String> {
+pub(crate) fn d4_fallback(text: &str) -> Option<String> {
     let chars: Vec<char> = text.chars().collect();
     for start in 0..chars.len() {
         if start > 0 && chars[start - 1].is_ascii_uppercase() {
@@ -648,7 +648,7 @@ fn d4_fallback(text: &str) -> Option<String> {
 /// `FA26-CS-100-001` reads `CS 100`, not `FA26` — **unless** `exempt` already names that exact
 /// compact code (fix round 2): a real two-digit department code like `FA 10` is never skipped when
 /// the vault's own `code:` field says that is the code.
-fn to_code_exempt(text: &str, exempt: &BTreeSet<String>) -> Option<String> {
+pub(crate) fn to_code_exempt(text: &str, exempt: &BTreeSet<String>) -> Option<String> {
     let text = text.trim();
     if text.is_empty() {
         return None;
@@ -704,13 +704,30 @@ impl Table {
     }
 }
 
-/// The vault's compact-code → course-slug table (§3.4, C3, R7), read, never fetched, plus one
-/// warning per code two different courses claim. In order, first mapping wins: every
-/// `courses/*.md` note in file-name order (its `code`, `title` and `name` fields, then its own
-/// slug), then `config/ingest.yaml`'s `course_map` keys in file order.
-pub fn code_table(vault: &Path) -> (BTreeMap<String, String>, Vec<String>) {
-    let mut table = Table::default();
+/// One readable `courses/*.md` note's claim on the code table (v0.4.6 plan §3): its slug, its
+/// `status:` text (empty when absent) and the compact codes it claims, in claim order with
+/// repeats removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClassClaim {
+    pub(crate) slug: String,
+    pub(crate) status: String,
+    pub(crate) codes: Vec<String>,
+}
 
+/// Every readable `courses/*.md` note's claim, in file-name order: the compact codes `code_table`
+/// takes from its `code`, `title` and `name` fields, then from its slug, under one exempt set
+/// gathered from every note's own `code:` field first.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "term.rs (v0.4.6 C1) is its first caller; tests call it now")
+)]
+pub(crate) fn class_claims(vault: &Path) -> Vec<ClassClaim> {
+    claims_and_exempt(vault).0
+}
+
+/// [`class_claims`] together with the exempt set it read the codes under, which `code_table`
+/// also applies to `config/ingest.yaml`'s `course_map` keys.
+fn claims_and_exempt(vault: &Path) -> (Vec<ClassClaim>, BTreeSet<String>) {
     let mut courses: Vec<(String, Mapping)> = Vec::new();
     let dir = vault.join("courses");
     if let Ok(entries) = std::fs::read_dir(&dir) {
@@ -751,16 +768,39 @@ pub fn code_table(vault: &Path) -> (BTreeMap<String, String>, Vec<String>) {
         }
     }
 
-    for (slug, meta) in &courses {
-        for field in ["code", "title", "name"] {
-            if let Some(raw) = field_text(meta, field) {
+    let claims = courses
+        .into_iter()
+        .map(|(slug, meta)| {
+            let mut codes: Vec<String> = Vec::new();
+            let raws = ["code", "title", "name"]
+                .into_iter()
+                .filter_map(|field| field_text(&meta, field))
+                .chain(std::iter::once(slug.clone()));
+            for raw in raws {
                 if let Some(code) = to_code_exempt(&raw, &exempt) {
-                    table.claim(code, slug);
+                    if !codes.contains(&code) {
+                        codes.push(code);
+                    }
                 }
             }
-        }
-        if let Some(code) = to_code_exempt(slug, &exempt) {
-            table.claim(code, slug);
+            let status = field_text(&meta, "status").unwrap_or_default();
+            ClassClaim { slug, status, codes }
+        })
+        .collect();
+    (claims, exempt)
+}
+
+/// The vault's compact-code → course-slug table (§3.4, C3, R7), read, never fetched, plus one
+/// warning per code two different courses claim. In order, first mapping wins: every
+/// `courses/*.md` note in file-name order (its `code`, `title` and `name` fields, then its own
+/// slug, as [`class_claims`] reads them), then `config/ingest.yaml`'s `course_map` keys in file
+/// order.
+pub fn code_table(vault: &Path) -> (BTreeMap<String, String>, Vec<String>) {
+    let mut table = Table::default();
+    let (claims, exempt) = claims_and_exempt(vault);
+    for claim in claims {
+        for code in claim.codes {
+            table.claim(code, &claim.slug);
         }
     }
 
@@ -852,7 +892,7 @@ pub struct UncoveredCourse {
 /// Every active course note (`status:` absent or `active`, Plan ruling Q2-c), as `(slug, title)`
 /// in slug order. The slug is read as `code_table` reads it: the `slug:` field, else the file
 /// stem. The title is the `title:` field, else `name:`, else the slug.
-fn active_courses(vault: &Path) -> Vec<(String, String)> {
+pub(crate) fn active_courses(vault: &Path) -> Vec<(String, String)> {
     let dir = vault.join("courses");
     let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
     let mut out: Vec<(String, String)> = Vec::new();
@@ -2528,7 +2568,7 @@ pub fn signature(
 /// A course written as a slug or as a code, in one comparable form: the compact code (§3.4's
 /// normalisation, the classifier's own), mapped through the vault's code table to its slug when it
 /// names one, then compacted again (`CS 100`, `cs-100`, `CS100` → `CS100` for the slug `cs-100`).
-fn course_key(course: &str, codes: &Codes) -> String {
+pub(crate) fn course_key(course: &str, codes: &Codes) -> String {
     let code = compact(course);
     match codes.table.get(&code) {
         Some(slug) => compact(slug),
@@ -6347,6 +6387,37 @@ mod tests {
         assert_eq!(
             warnings,
             vec!["code CS100: claimed by both cs-100-a and cs-100-b; dropped"]
+        );
+    }
+
+    #[test]
+    fn class_claims_lists_every_class_note_in_file_order_with_status_and_codes() {
+        let v = vault("class-claims");
+        course_note(
+            &v,
+            "b-zz-210.md",
+            "title: \"ZZ 210\"\nslug: zz-210\ncode: \"ZZ 210\"\nstatus: archived\n",
+        );
+        course_note(
+            &v,
+            "a-qx-101.md",
+            "title: \"QX 101 - Invented Studies\"\nname: \"202699-QX-101-001\"\nslug: qx-101\n",
+        );
+        let claims = class_claims(&v);
+        assert_eq!(
+            claims,
+            vec![
+                ClassClaim {
+                    slug: "qx-101".to_string(),
+                    status: String::new(),
+                    codes: vec!["QX101".to_string()],
+                },
+                ClassClaim {
+                    slug: "zz-210".to_string(),
+                    status: "archived".to_string(),
+                    codes: vec!["ZZ210".to_string()],
+                },
+            ]
         );
     }
 

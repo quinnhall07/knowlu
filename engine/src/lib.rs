@@ -94,6 +94,11 @@ pub mod profile;
 // The commitment model (spec 2026-09-23): the notes in `commitments/`, read into plain data for
 // `weekcal` and the piece-2 overlap API. Pure but for `load`'s reads; never a model or the network.
 pub mod commitments;
+
+// A new semester (v0.4.6 spec 2026-12-01): when a class ends and its term cards (`term`), and a
+// class note and the course map across terms (`classes`).
+pub mod term;
+pub mod classes;
 pub mod registrar;
 
 // Grades from Blackboard (M1 spec 2026-09-29): the pure half — the capture bundle, course matching,
