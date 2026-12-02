@@ -1,8 +1,9 @@
 import { requireUser, VerifyToken } from "../_shared/auth.ts";
-import { fail, json, methodNotAllowed, readJson } from "../_shared/http.ts";
+import { fail, json, methodNotAllowed, readJsonObject } from "../_shared/http.ts";
 import { scrub, scrubJson } from "../_shared/scrub.ts";
 
 const MAX_BODY = 8192;
+const NO_SENTENCE = "an issue report needs a sentence about what went wrong";
 // Fix round 1, item 5: a version string, a git sha, a Windows build number, a profile id — none of
 // them need more than this to say what they are. Untyped, uncapped free text in these columns is
 // exactly the kind of stray fact the scrub function exists to keep out of the store; better to
@@ -31,16 +32,16 @@ function checkPayload(v: unknown): Record<string, unknown> {
 export async function handle(req: Request, deps: Deps): Promise<Response> {
   if (req.method !== "POST") return methodNotAllowed(["POST"]);
   const user = await requireUser(req, deps.verify);
-  const b = await readJson<{
+  const b = await readJsonObject<{
     body?: string;
     payload?: unknown;
     app_version?: unknown;
     engine_build?: unknown;
     os_build?: unknown;
     profile_id?: unknown;
-  }>(req, 1 << 18);
+  }>(req, 1 << 18, NO_SENTENCE);
   const text = String(b.body ?? "").trim();
-  if (!text) throw fail(400, "an issue report needs a sentence about what went wrong");
+  if (!text) throw fail(400, NO_SENTENCE);
   if (text.length > MAX_BODY) throw fail(400, `the report is longer than ${MAX_BODY} characters`);
 
   const id = await deps.save({

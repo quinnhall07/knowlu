@@ -58,6 +58,26 @@ export async function readJson<T>(req: Request, limit = 1 << 20): Promise<T> {
 }
 
 /**
+ * `readJson`, for a route whose body is one JSON object. `null`, an array or a scalar is valid JSON,
+ * so `readJson` hands it back, and a handler that then reads a field off `null` throws a bare
+ * TypeError that `asResponse` turns into a 500 (v0.4.2, found on staging 2026-12-01). **Throws a
+ * `Response`**: 400 for anything but an object, plus `readJson`'s own 413 and 400. A route whose
+ * bad-request sentence an array or a scalar already reached passes it as `message`, so those bodies
+ * keep the answer they had.
+ */
+export async function readJsonObject<T extends object = Record<string, unknown>>(
+  req: Request,
+  limit?: number,
+  message = "body must be a JSON object",
+): Promise<T> {
+  const body = await readJson<unknown>(req, limit);
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    throw fail(400, message);
+  }
+  return body as T;
+}
+
+/**
  * The one `catch` every `index.ts` uses. A thrown `Response` is the handler's own answer and goes
  * back verbatim; **anything else becomes a bare 500**, because a stray error's message can carry a
  * connection string, a key or a row of somebody's data and an edge function's body is public.

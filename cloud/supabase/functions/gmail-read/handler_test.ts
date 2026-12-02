@@ -618,6 +618,23 @@ Deno.test("an ack past the 500 cap is truncated, and the drop is logged rather t
   assertEquals(delivered, ack.slice(0, 500));
 });
 
+// v0.4.2: a JSON `null` body read `body.timezone` off null and answered 500. This route's body is
+// optional and a body it cannot read is read as `{}`, so `null` (or any JSON that is not an object)
+// is the ordinary read an empty body gets, never a 500.
+Deno.test("a body that is not a JSON object reads as an empty body, not a 500", async () => {
+  const expected = await (await readHandler(OK, fakes([TASK_ANSWER]).deps)(post({}))).json();
+  for (const body of ["null", "[]", '"gmail:m1"', "5"]) {
+    const { deps, queued } = fakes([TASK_ANSWER]);
+    const { value: response, lines } = await capturingErrors(() =>
+      readHandler(OK, deps)(new Request("http://127.0.0.1/gmail-read", { method: "POST", body }))
+    );
+    assertEquals(response.status, 200, body);
+    assertEquals(await response.json(), expected, body);
+    assertEquals(queued.length, 1, body);
+    assertEquals(lines, [], body);
+  }
+});
+
 Deno.test("a label carrying a double quote is escaped, not left to break the query", async () => {
   const { deps, asked } = fakes([TASK_ANSWER]);
   await readHandler(OK, { ...deps, excludedLabels: () => Promise.resolve(['Say "Hi"']) })(post());

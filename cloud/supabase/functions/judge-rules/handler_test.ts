@@ -53,3 +53,20 @@ Deno.test("a malformed decision is a 400", async () => {
     assertEquals(response.status, 400, body);
   }
 });
+
+// v0.4.2: a JSON `null` body read `body.id` off null and answered 500. A body that is not a JSON
+// object is a malformed decision like any other, and nothing is decided.
+Deno.test("a body that is not a JSON object is a 400, not a 500, and decides nothing", async () => {
+  let decided = 0;
+  const handler = rulesHandler(OK, deps({ decide: () => (decided++, Promise.resolve(true)) }));
+  for (const body of ["null", "[]", '"approved"', "41"]) {
+    const response = await handler(new Request("http://127.0.0.1/judge-rules", { method: "POST", body }));
+    assertEquals(response.status, 400, body);
+    assertEquals(
+      await response.json(),
+      { error: "expected { id: integer, decision: approved|rejected }" },
+      body,
+    );
+  }
+  assertEquals(decided, 0);
+});

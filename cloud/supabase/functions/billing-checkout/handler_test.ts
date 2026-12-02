@@ -235,6 +235,32 @@ Deno.test("an_unknown_plan_is_still_400", async () => {
   assertEquals(seen.calls, []);
 });
 
+// v0.4.2: a JSON `null` body read `body.plan` off null and answered 500. Any body that is not a JSON
+// object is a bad request, refused before any account read, customer, consent row or session, in the
+// unknown plan's words: an array or a scalar answered that sentence before the fix, and still does.
+Deno.test("a_body_that_is_not_a_json_object_is_400", async () => {
+  for (const body of [null, [], "four_weekly", 1299, true]) {
+    const { deps, seen } = fakes();
+    const res = await run(
+      new Request("http://127.0.0.1:1/", {
+        method: "POST",
+        headers: { authorization: "Bearer good" },
+        body: JSON.stringify(body),
+      }),
+      deps,
+    );
+    assert(res instanceof Response, `${JSON.stringify(body)}: ${res}`);
+    assertEquals(res.status, 400, JSON.stringify(body));
+    assertEquals(
+      await res.json(),
+      { error: "unknown plan; use yearly or four_weekly" },
+      JSON.stringify(body),
+    );
+    assertEquals(seen.calls, [], JSON.stringify(body));
+    assertEquals(seen.consents, [], JSON.stringify(body));
+  }
+});
+
 Deno.test("an_offer_with_a_missing_field_is_400", async () => {
   for (
     const [body, field] of [

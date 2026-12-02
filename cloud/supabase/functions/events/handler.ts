@@ -25,7 +25,8 @@ export function eventsHandler(
     if (req.method !== "POST") return Response.json({ error: "POST only" }, { status: 405 });
     try {
       await entitle(req);
-      const body = await req.json().catch(() => ({})) as { url?: unknown };
+      // `?? {}`: a JSON `null` body parses, and `body.url` on it answered 500 (v0.4.2).
+      const body = (await req.json().catch(() => ({})) ?? {}) as { url?: unknown };
       const url = typeof body.url === "string" ? body.url : "";
       if (!allowedUrl(url)) return Response.json({ error: "not a fetchable https URL" }, { status: 400 });
       try {

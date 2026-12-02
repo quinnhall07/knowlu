@@ -22,7 +22,8 @@ export function rulesHandler(entitle: Entitle, deps: RuleDeps): (req: Request) =
         return Response.json({ proposals: await deps.pending(account_id) });
       }
       if (req.method !== "POST") return Response.json({ error: "GET or POST" }, { status: 405 });
-      const body = await req.json().catch(() => ({})) as { id?: unknown; decision?: unknown };
+      // `?? {}`: a JSON `null` body parses, and `body.id` on it answered 500 (v0.4.2).
+      const body = (await req.json().catch(() => ({})) ?? {}) as { id?: unknown; decision?: unknown };
       const id = typeof body.id === "number" ? body.id : NaN;
       const decision = body.decision;
       if (!Number.isInteger(id) || (decision !== "approved" && decision !== "rejected")) {
