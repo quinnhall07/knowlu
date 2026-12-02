@@ -8,7 +8,7 @@
 //! `tasks/` and, for [`end_bound`] alone, the journal. Nothing reads
 //! `state/calendar-series.json`, the clock (every function takes `today`), the network or a model.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use jiff::civil::Date;
@@ -84,9 +84,15 @@ pub struct TermState {
     pub undated: Vec<ClassNote>,
 }
 
-/// Every readable class note, in slug order (then path order). Read file by file in the order and
-/// under the filters `commitments::class_claims` uses, so each note is paired with its own claim.
+/// Every readable class note, in slug order (then path order). Each note is paired with its own
+/// claim by file name (`commitments::class_claims_by_file`), never by position, so a note one read
+/// sees and the other does not costs only that note's claims.
 pub fn classes(vault: &Path) -> Vec<ClassNote> {
+    classes_with(vault, commitments::class_claims_by_file(vault))
+}
+
+/// [`classes`] over claims already read, keyed by file name.
+fn classes_with(vault: &Path, mut by_file: BTreeMap<String, commitments::ClassClaim>) -> Vec<ClassNote> {
     let dir = vault.join("courses");
     let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
     let mut names: Vec<String> = entries
@@ -96,7 +102,6 @@ pub fn classes(vault: &Path) -> Vec<ClassNote> {
         .filter(|name| name.ends_with(".md"))
         .collect();
     names.sort();
-    let mut claims = commitments::class_claims(vault).into_iter();
     let mut out = Vec::new();
     for name in names {
         let Ok(text) = pystr::read_text(&dir.join(&name)) else { continue };
@@ -114,7 +119,7 @@ pub fn classes(vault: &Path) -> Vec<ClassNote> {
             .map(|t| commitments::single_line(&t).trim().to_string())
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| slug.clone());
-        let claims = claims.next().filter(|c| c.slug == slug).map(|c| c.codes).unwrap_or_default();
+        let claims = by_file.remove(&name).filter(|c| c.slug == slug).map(|c| c.codes).unwrap_or_default();
         out.push(ClassNote {
             id: field("id").unwrap_or_default(),
             rel_path: format!("courses/{name}"),
@@ -374,6 +379,22 @@ mod tests {
     }
 
     #[test]
+    fn a_note_missing_from_the_claims_read_costs_only_its_own_claims() {
+        let v = vault("claims-by-file");
+        course(&v, "aa-100.md", "title: \"AA 100\"\nslug: aa-100\n");
+        course(&v, "qx-101.md", "title: \"QX 101\"\nslug: qx-101\n");
+        course(&v, "zz-210.md", "title: \"ZZ 210\"\nslug: zz-210\n");
+        // The claims read missed aa-100.md (a lock, or a note made between the two reads).
+        let mut by_file = commitments::class_claims_by_file(&v);
+        assert!(by_file.remove("aa-100.md").is_some());
+        let all = classes_with(&v, by_file);
+        assert_eq!(slugs(&all, |c| &c.slug), ["aa-100", "qx-101", "zz-210"]);
+        assert!(by_slug(&all, "aa-100").claims.is_empty());
+        assert_eq!(by_slug(&all, "qx-101").claims, ["QX101"]);
+        assert_eq!(by_slug(&all, "zz-210").claims, ["ZZ210"]);
+    }
+
+    #[test]
     fn the_end_date_is_the_later_of_ends_and_the_latest_until() {
         let v = vault("end-date");
         course(&v, "qx-101.md", "title: \"QX 101\"\nslug: qx-101\nends: 2026-12-18\n");
@@ -482,7 +503,7 @@ mod tests {
     fn archived_record(ts: &str, id: &str, field: &str, new: serde_json::Value) -> crate::ledger::Record {
         let value = serde_json::json!({
             "ts": ts, "op": "set", "id": id, "path": "courses/x.md", "field": field,
-            "old": "active", "new": new, "actor": "student", "via": "console",
+            "old": "active", "new": new, "actor": crate::journal::HUMAN_ACTOR, "via": "dashboard",
         });
         value.as_object().unwrap().clone()
     }

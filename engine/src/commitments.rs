@@ -745,15 +745,23 @@ pub(crate) struct ClassClaim {
 
 /// Every readable `courses/*.md` note's claim, in file-name order: the compact codes `code_table`
 /// takes from its `code`, `title` and `name` fields, then from its slug, under one exempt set
-/// gathered from every note's own `code:` field first.
+/// gathered from every note's own `code:` field first. Kept as plan §3 names it; a reader that
+/// pairs claims with notes it lists itself takes [`class_claims_by_file`] instead.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn class_claims(vault: &Path) -> Vec<ClassClaim> {
-    claims_and_exempt(vault).0
+    claims_and_exempt(vault).0.into_iter().map(|(_, claim)| claim).collect()
 }
 
-/// [`class_claims`] together with the exempt set it read the codes under, which `code_table`
-/// also applies to `config/ingest.yaml`'s `course_map` keys.
-fn claims_and_exempt(vault: &Path) -> (Vec<ClassClaim>, BTreeSet<String>) {
-    let mut courses: Vec<(String, Mapping)> = Vec::new();
+/// [`class_claims`] keyed by each note's file name (`qx-101.md`), so a reader that lists
+/// `courses/` itself pairs each note with its own claim by name, never by position.
+pub(crate) fn class_claims_by_file(vault: &Path) -> BTreeMap<String, ClassClaim> {
+    claims_and_exempt(vault).0.into_iter().collect()
+}
+
+/// [`class_claims`], each with its note's file name, together with the exempt set it read the
+/// codes under, which `code_table` also applies to `config/ingest.yaml`'s `course_map` keys.
+fn claims_and_exempt(vault: &Path) -> (Vec<(String, ClassClaim)>, BTreeSet<String>) {
+    let mut courses: Vec<(String, String, Mapping)> = Vec::new();
     let dir = vault.join("courses");
     if let Ok(entries) = std::fs::read_dir(&dir) {
         let mut names: Vec<String> = entries
@@ -774,7 +782,7 @@ fn claims_and_exempt(vault: &Path) -> (Vec<ClassClaim>, BTreeSet<String>) {
             let slug = field_text(&meta, "slug")
                 .filter(|s| !s.is_empty())
                 .unwrap_or(stem);
-            courses.push((slug, meta));
+            courses.push((name, slug, meta));
         }
     }
 
@@ -784,7 +792,7 @@ fn claims_and_exempt(vault: &Path) -> (Vec<ClassClaim>, BTreeSet<String>) {
     // set already names — gathered up front, before any claim, so a course's own `code:` field
     // exempts every field's reading of it, including its own.
     let mut exempt: BTreeSet<String> = BTreeSet::new();
-    for (_, meta) in &courses {
+    for (_, _, meta) in &courses {
         if let Some(raw) = field_text(meta, "code") {
             let c = compact(&raw);
             if !c.is_empty() {
@@ -795,7 +803,7 @@ fn claims_and_exempt(vault: &Path) -> (Vec<ClassClaim>, BTreeSet<String>) {
 
     let claims = courses
         .into_iter()
-        .map(|(slug, meta)| {
+        .map(|(name, slug, meta)| {
             let mut codes: Vec<String> = Vec::new();
             let raws = ["code", "title", "name"]
                 .into_iter()
@@ -809,7 +817,7 @@ fn claims_and_exempt(vault: &Path) -> (Vec<ClassClaim>, BTreeSet<String>) {
                 }
             }
             let status = field_text(&meta, "status").unwrap_or_default();
-            ClassClaim { slug, status, codes }
+            (name, ClassClaim { slug, status, codes })
         })
         .collect();
     (claims, exempt)
@@ -826,7 +834,7 @@ pub fn code_table(vault: &Path) -> (BTreeMap<String, String>, Vec<String>) {
     let mut table = Table::default();
     let (claims, exempt) = claims_and_exempt(vault);
     let mut rank: BTreeMap<String, bool> = BTreeMap::new();
-    for claim in claims {
+    for (_, claim) in claims {
         let current = status_is_current(&claim.status);
         rank.entry(claim.slug.clone()).or_insert(current);
         for code in claim.codes {
