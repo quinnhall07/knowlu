@@ -13,6 +13,7 @@ use crate::mailreconcile::{Authenticity, CardStatus, ClaimField, ClaimKind, Clai
 
 mod cards;
 mod hostile;
+mod links;
 mod notes;
 mod sets;
 mod view;
