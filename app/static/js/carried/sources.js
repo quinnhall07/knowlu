@@ -6,7 +6,10 @@
      Google         google_status, google_connect, google_disconnect; for a signed-in student only, read when Settings
                     mounts (the frame's account_status answer reaches account()), never at launch (P4, M5)
      School email   mail_setup_progress's sentence, Show progress, Connect school email, From your email; then one row
-                    per mailbox of mail_status, and the saved-sign-in switch
+                    per mailbox of mail_status, with when its last message came (last_received_at), and the
+                    saved-sign-in switch
+     a plain row per source_reads entry (v0.4.3 F-17): zyBooks, VHL, each calendar feed and the school's feed that the
+                    vault's config names, each with when it was last read; asked when Settings mounts, never on the poll
      a line per S.issues_panel.sources entry (a source that needs the student), from the read model, with Since and
                     when it was opened (its since), in local 12-hour time
    Every control that starts a source or a setup carries data-start and the update-owed lock (KnowluKit.owed() inside
@@ -36,6 +39,7 @@
       "</ul>" +
       '<ul class="st-rows em-boxes" id="set-email-boxes"></ul>' +
       '<ul class="st-rows"><li class="st-row" id="set-email-keeprow" hidden>' + keepHtml() + "</li></ul>" +
+      '<ul class="st-rows" id="set-src-reads"></ul>' +
       '<ul class="st-rows" id="set-src-issues"></ul>' +
       "</section>";
   }
@@ -274,6 +278,14 @@
   function emStartHtml(label, act, id) {
     return KnowluKit.owedHtml('<button class="obtn" type="button" data-em-act="' + h(act) + '" data-em-id="' + h(id) + '" data-start' + KnowluKit.owed() + ">" + h(label) + "</button>");
   }
+  /* v0.4.3 (note D4, F-17): "Last message 9:02 AM" today, else "Last message Thu Aug 27, 9:02 AM", in local time, from
+     the service's last_received_at (an instant), read by fmt.js alone; "" when there is none or fmt.js cannot read it */
+  function lastMessageText(x) {
+    var p = KnowluFmt.parse(x);
+    if (!p) { return ""; }
+    var d = p.d;
+    return "Last message " + (KnowluFmt.day(d) === "Today" ? "" : KnowluFmt.date(d) + ", ") + KnowluFmt.clock(d);
+  }
   function emCopyHtml(key, address) {
     return '<p class="st-hint em-addr"><code>' + h(address) + '</code><button class="tbtn" type="button" data-em-copy="' + h(key) + '">Copy</button></p>';
   }
@@ -290,7 +302,9 @@
     var addrHtml = m.address ? emCopyHtml("m:" + id, m.address) : "";
     var confirmHtml = (ask ? '<p class="st-hint em-confirm">' + h(EM_TURN_OFF_CONFIRM) + "</p>" : "");
     var offHtml = (ask ? emBtnHtml("Yes, turn off email", "off2", id, " st-danger") + emBtnHtml("Cancel", "cancel", id) : emBtnHtml("Turn off email", "off1", id));
-    return '<li class="st-row em-box"><div class="st-l"><p class="st-n">' + h(EM_PROVIDER[m.provider] || "Email") + '</p><p class="st-hint">' + h(line) + "</p>" + addrHtml + amberHtml + confirmHtml + "</div>" +
+    var last = lastMessageText(m.last_received_at);
+    var lastHtml = (last ? '<p class="st-hint">' + h(last) + "</p>" : "");
+    return '<li class="st-row em-box"><div class="st-l"><p class="st-n">' + h(EM_PROVIDER[m.provider] || "Email") + '</p><p class="st-hint">' + h(line) + "</p>" + lastHtml + addrHtml + amberHtml + confirmHtml + "</div>" +
       '<div class="st-c">' + resumeHtml + rotateHtml + offHtml + "</div></li>";
   }
   function emNoteHtml(n, i) {
@@ -384,6 +398,46 @@
   }
   /* ---- end mail settings ---- */
 
+  /* ---- source reads (v0.4.3 note D4, F-17): one plain row for each source the vault's config names and the rows above
+     do not show (zyBooks and VHL when enabled, each calendar feed with an address, the school's feed), from
+     source_reads, asked once when Settings opens and never on the poll. A row is the source's name and when it was
+     last read, nothing else: no control and no connected state (those are v0.4.4's). Each row is keyed by its source's
+     id, a site's run step name (zybooks, vhl), which v0.4.4's site row reuses, so a site never has two rows. ---- */
+  var READS = null;  /* source_reads' answer while Settings shows */
+  function readLabel(r) {
+    if (r.kind === "coursework") { return r.id === "zybooks" ? "zyBooks" : r.id === "vhl" ? "VHL" : String(r.id); }
+    if (r.kind === "lms") { return "School feed"; }
+    if (r.id === "google") { return "Google Calendar"; }
+    if (r.id === "personal") { return "Personal calendar"; }
+    return r.id === "calendar" ? "Calendar" : "Calendar (" + r.id + ")";
+  }
+  function readLogo(r) {
+    if (r.kind === "coursework" && (r.id === "zybooks" || r.id === "vhl")) { return "logos/" + r.id + ".svg"; }
+    return r.kind === "calendar" && r.id === "google" ? "logos/gcal.svg" : "";
+  }
+  function readRowHtml(r) {
+    var logo = readLogo(r);
+    var logoHtml = (logo ? '<span class="st-logo"><img src="' + h(logo) + '" alt=""></span>' : '<span class="st-logo" aria-hidden="true"></span>');
+    var when = KnowluFmt.read(r.last_read) || "Not read in the last 14 days";
+    return '<li class="st-row st-src" data-src="' + h(r.id) + '" data-src-kind="' + h(r.kind) + '">' + logoHtml + '<div class="st-l"><p class="st-n">' + h(readLabel(r)) + '</p><p class="st-hint">' + h(when) + "</p></div></li>";
+  }
+  function drawReads() {
+    var el = byId("set-src-reads");
+    if (!el) { return; }
+    var r = READS;
+    var rowsHtml = r && r.ok && Array.isArray(r.sources) ? r.sources.map(readRowHtml).join("") : "";
+    var failHtml = r && !r.ok ? '<li class="st-row"><div class="st-l"><p class="st-hint st-bad">Knowlu could not check when your other sources were last read.</p></div></li>' : "";
+    el.innerHTML = rowsHtml + failHtml;
+  }
+  function loadReads() {
+    return KnowluData.call("source_reads", {}).then(function (r) {
+      if (!HOST) { return; }
+      READS = r || null;
+      drawReads();
+    });
+  }
+  /* ---- end source reads ---- */
+
   /* ---- source issues: an open heads-up for a source in trouble (S.issues_panel.sources), its title, the note's
      first line and since when (its since, the note's opened_at), read from the read model ---- */
   /* "Since 9:02 AM" today, else "Since Thu Aug 27, 5 AM", in local time: since is a UTC stamp (journal::now_ts), a
@@ -422,6 +476,7 @@
     if (!byId("set-google").hidden) { drawGoogle(); }
     drawEmail();
     drawBoxes();
+    drawReads();
     drawIssues();
   }
   function onClick(e) {
@@ -437,16 +492,19 @@
     GR.note = "";
     SETM.confirming = null; SETM.notes = []; SETM.busy = false; SETM.progress = null;
     SETM.s = api && typeof api.mail === "function" ? api.mail() : null;
+    READS = null;
     host.innerHTML = sectionHtml();
     host.addEventListener("click", onClick);
     drawAll();
     loadGrades();
     loadEmail();
+    loadReads();
   }
   function unmount() {
     SET.googleSeq += 1;
     SET.googlePolling = false; SET.googleWaitedOut = false; SET.confirming = false; SET.leaving = false;
     SETM.confirming = null;
+    READS = null;
     if (HOST) { HOST.removeEventListener("click", onClick); }
     HOST = null;
     API = null;

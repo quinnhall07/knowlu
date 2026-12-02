@@ -12,7 +12,11 @@
    account(a), mail(s) and context(c) run when Settings' own reads answer; unmount() runs when Settings is left. api has
    account(), mail(), context() (the last answers, or null) and redraw(). With no module registered a host stays empty.
 
-   Reads on mount (M6): get_settings, settings_context, account_status, grades_status, mail_status and profile. Settings
+   This computer also carries Export (v0.4.3 F-25: pick_folder, then export_vault) and Plan updates (v0.4.3 F-23:
+   update_times, set_update_times); the update times live in config/, which never syncs, so they are this computer's.
+
+   Reads on mount (M6): get_settings, settings_context, account_status, grades_status, mail_status, profile and
+   update_times. Settings
    never asks Google or the week itself (P4): their sections do, when the frame mounts them. #settings/<section> scrolls
    to the section named by data-section once the router has reset #center's scroll.
 
@@ -120,8 +124,12 @@
       '<div class="st-c"><button class="obtn" type="button" id="set-vault-open">Open folder</button><button class="obtn" type="button" id="set-vault-copy">Copy</button><button class="obtn" type="button" id="set-switch">Switch profile…</button></div></li>' +
       '<li class="st-row" id="set-backup"><div class="st-l"><p class="st-n">Backup folder</p><p class="st-hint st-path" id="set-bdir"></p></div>' +
       '<div class="st-c"><button class="obtn" type="button" id="set-bdir-pick">Choose…</button><button class="obtn" type="button" id="set-backup-now">Back up now</button></div></li>' +
+      '<li class="st-row" id="set-export"><div class="st-l"><p class="st-n">Export your notes</p><p class="st-hint" id="set-export-note" role="status"></p></div>' +
+      '<div class="st-c"><button class="obtn" type="button" id="set-export-go">Export…</button></div></li>' +
       '<li class="st-row" id="set-autostart"><div class="st-l"><p class="st-n" id="set-autostart-l">Start with Windows</p></div>' +
       '<div class="st-c"><button class="switch" type="button" role="switch" id="set-autostart-in" aria-checked="false" aria-labelledby="set-autostart-l"></button></div></li>' +
+      '<li class="st-row" id="set-times"><div class="st-l"><p class="st-n" id="set-times-l">Plan updates</p><p class="st-hint" id="set-times-note" role="status"></p></div>' +
+      '<div class="st-c" id="set-times-in" role="group" aria-labelledby="set-times-l"><button class="tbtn" type="button" id="set-times-save">Save</button></div></li>' +
       "</ul>" +
       '<ul class="st-rows st-slot" data-slot="updates"></ul>' +
       '<ul class="st-rows">' +
@@ -437,6 +445,78 @@
     });
   }
 
+  /* ---- This computer: Plan updates (v0.4.3 F-23, its plan's step 5). The row shows the times config/runners.yaml
+     holds, as update_times reads them, even ones a save would refuse: one time field each, at least three. Save sends
+     the whole list, the filled fields in order; set_update_times checks it and writes, or refuses by name having
+     written nothing, and the refusal is said under the row in its words. The page decides nothing about what a save
+     accepts. Each time is said by fmt.js, in local 12-hour time. ---- */
+  var TIME_NAMES = ["First update", "Second update", "Third update"];
+  /* "HH:MM" said as "8 AM"; a time fmt.js cannot read is shown as the file holds it */
+  function timeText(t) {
+    var p = KnowluFmt.parse("2000-01-01T" + t);
+    return p ? KnowluFmt.clock(p.d) : String(t);
+  }
+  function timesSentence(times) {
+    var said = (times || []).map(timeText);
+    if (!said.length) { return "No update times are set on this computer."; }
+    var last = said.pop();
+    return "Knowlu updates at " + (said.length ? said.join(", ") + " and " : "") + last + ".";
+  }
+  function timesInputsHtml(times) {
+    var n = Math.max(3, times.length), fieldsHtml = "";
+    for (var i = 0; i < n; i++) {
+      fieldsHtml += '<input class="field wk-t" type="time" data-time aria-label="' + h(TIME_NAMES[i] || "Update " + (i + 1)) + '" value="' + h(times[i] || "") + '">';
+    }
+    return fieldsHtml;
+  }
+  function fillTimes(times) {
+    var host = byId("set-times-in");
+    if (!host) { return; }
+    Array.prototype.slice.call(host.querySelectorAll("input[data-time]")).forEach(function (el) { el.parentNode.removeChild(el); });
+    var fieldsHtml = timesInputsHtml(times);
+    byId("set-times-save").insertAdjacentHTML("beforebegin", fieldsHtml);
+  }
+  function loadTimes() {
+    var seq = SEQ;
+    return KnowluData.call("update_times", {}).then(function (r) {
+      if (!live(seq)) { return; }
+      if (!r || !r.ok) { say(byId("set-times-note"), KnowluKit.refusal(r), true); return; }
+      fillTimes(r.times || []);
+      say(byId("set-times-note"), timesSentence(r.times));
+    });
+  }
+  function saveTimes() {
+    var seq = SEQ, btn = byId("set-times-save");
+    var times = Array.prototype.slice.call(byId("set-times-in").querySelectorAll("input[data-time]")).map(function (el) { return el.value; }).filter(function (v) { return v; });
+    say(byId("set-times-note"), "");
+    btn.disabled = true;
+    KnowluData.call("set_update_times", { times: times }).then(function (r) {
+      if (!live(seq)) { return; }
+      btn.disabled = false;
+      if (!r || !r.ok) { say(byId("set-times-note"), KnowluKit.refusal(r), true); return; }
+      fillTimes(r.times || []);
+      say(byId("set-times-note"), "Saved. " + timesSentence(r.times));
+    });
+  }
+
+  /* ---- This computer: Export (v0.4.3 F-25, note D7). The console's own folder picker, as Backup folder's Choose; then
+     export_vault writes one zip of the notes there and answers its path. A cancelled picker does nothing. ---- */
+  function exportVault() {
+    var seq = SEQ, btn = byId("set-export-go");
+    say(byId("set-export-note"), "");
+    KnowluData.call("pick_folder", { title: "Choose a folder to export to" }).then(function (p) {
+      if (!p || !p.path) { return; }
+      if (!live(seq)) { return; }
+      btn.disabled = true;
+      return KnowluData.call("export_vault", { dest: p.path }).then(function (r) {
+        if (!live(seq)) { return; }
+        btn.disabled = false;
+        if (r && r.ok) { say(byId("set-export-note"), "Exported to " + r.path); return; }
+        say(byId("set-export-note"), KnowluKit.refusal(r), true);
+      });
+    });
+  }
+
   /* ---- Delete my data: two presses, because the second deletes a folder of somebody's work and their account with
      it. Free while the privacy update is owed: stopping never waits for consent. ---- */
   function mailDeleteSentence() {
@@ -506,6 +586,8 @@
       });
       return;
     }
+    if (t.closest("#set-export-go")) { exportVault(); return; }
+    if (t.closest("#set-times-save")) { saveTimes(); return; }
     if (t.closest("#set-autostart-in")) {
       var sw = byId("set-autostart-in");
       var on = sw.getAttribute("aria-checked") !== "true";
@@ -579,6 +661,7 @@
     KnowluData.call("mail_status", {}).then(function (s) { if (live(seq)) { drawMail(s); } });
     loadPrefs();
     loadInterests();
+    loadTimes();
     if (ctx && ctx.arg) {
       var want = ctx.arg;
       requestAnimationFrame(function () { if (live(seq)) { goSection(want); } });
