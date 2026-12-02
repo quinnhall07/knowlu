@@ -822,8 +822,10 @@ fn site_yml_restores_the_release_files_first() {
         "the installer is copied to the stable Knowlu-setup.exe, as release.ps1 does: {s}"
     );
     assert!(s.contains("installer") && s.contains("exit 1"), "a missing installer stops the run: {s}");
-    // Whole: latest.json is there, and the installer it names is the one restored.
+    // Whole: latest.json is there, and the installer it names is the one restored. Whole's branches
+    // exit too, so the installer count's branch is pinned by itself.
     for cond in [
+        r#"if [ "${#installers[@]}" -ne 1 ]; then"#,
         r#"if [ ! -s site/releases/latest.json ]; then"#,
         r#"if [ "$(jq -r '.platforms["windows-x86_64"].url' site/releases/latest.json)" != "https://knowlu.com/releases/$(basename "${installers[0]}")" ]; then"#,
     ] {
@@ -845,6 +847,8 @@ fn site_yml_refuses_a_changed_privacy_page() {
     let cond = "if ! git diff --quiet \"$TAG\" HEAD -- site/privacy.html; then";
     assert!(s.lines().any(|l| l.trim() == cond), "the refusal is on a difference, exactly `{cond}`: {s}");
     assert!(s.contains("exit 1"), "a changed page stops the run: {s}");
+    // The step's other branch has its own `exit 1`, so the privacy.html branch's is pinned by itself.
+    assert_branch_exits(s, cond);
     // The pilot statement is refused the same way, in the same step (C25, the pilot-privacy amendment).
     assert_branch_exits(s, "if ! git diff --quiet \"$TAG\" HEAD -- site/pilot-privacy.html; then");
     assert_unconditional(s);
@@ -919,6 +923,14 @@ fn the_release_environment_is_release_ymls_alone() {
         let text = workflow(&name);
         let code: Vec<&str> = text.lines().filter(|l| !l.trim_start().starts_with('#')).collect();
         let code = code.join("\n");
+        // The mapping form (`environment:` then `name: release`, or `{ name: release }`) names it too,
+        // so no other file declares an environment at all; a later one that needs one widens this.
+        if name != "release.yml" && name != "site.yml" {
+            assert!(
+                !code.lines().any(|l| l.trim_start().starts_with("environment:")),
+                "{name} declares an environment: only release.yml and site.yml do, so `release` cannot come in by its mapping form"
+            );
+        }
         if name != "release.yml" {
             for s in ["environment: release", "id-token"] {
                 assert!(!code.contains(s), "{name} holds `{s}`: only release.yml may");
@@ -1034,17 +1046,23 @@ fn site_yml_reads_back_what_it_published() {
         assert!(d < back, "the read-back runs after the deploy");
     }
     let same = r#"if [ "$code" = "200" ] && cmp -s "$live" "site/releases/$f"; then"#;
+    let all_three = r#"if [ "$matched" = "3" ]; then"#;
     let order = [
         SITE_VERSIONED,
         SITE_VERSIONED_SET,
         "for attempt in 1 2 3 4 5 6; do",
+        "matched=0",
         SITE_THREE_FILES,
         r#"code=$(curl -sS -o "$live" -w '%{http_code}' "https://knowlu.com/releases/$f") || code=000"#,
         same,
+        "matched=$((matched + 1))",
+        all_three,
         "exit 0",
     ];
     let at: Vec<usize> = order.iter().map(|l| site_line(s, l)).collect();
     assert!(at.windows(2).all(|w| w[0] < w[1]), "the lines come in this order: {order:?}: {s}");
+    assert!(!site_branch(s, same).iter().any(|l| l.contains("exit")), "a matching file is counted; it never ends the try alone: {s}");
+    assert!(site_branch(s, all_three).iter().any(|l| l.trim() == "exit 0"), "only all three files matching passes: {s}");
     assert!(s.lines().any(|l| l.trim() == "sleep 10"), "the tries are about ten seconds apart: {s}");
     assert_eq!(s.matches("|| exit 1").count(), 1, "a failed read is a miss and is tried again; only the name guard exits on failure: {s}");
     let last = s.lines().map(str::trim).filter(|l| !l.is_empty()).last();
