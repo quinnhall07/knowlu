@@ -8,8 +8,9 @@ description: >-
   - branch and PR state;
   - product and market questions.
   Use before planner writes a spec. Do not use for design decisions (planner), code review
-  (reviewer), merges (integrator) or anything that edits.
-model: claude-opus-5-5
+  (reviewer), merges (integrator) or anything that edits. When a money, legal, privacy or
+  contract-list decision will rest on the findings, dispatch it with model:'opus'.
+model: claude-sonnet-5-5
 effort: high
 tools: Read, Grep, Glob, Bash, WebSearch, WebFetch
 ---
