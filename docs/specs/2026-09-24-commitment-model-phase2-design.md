@@ -70,6 +70,11 @@ nothing before Finish (except credentials); and Quinn's rulings in memory:
     note outside `commitments/`, and refuses any value outside the parent spec's §2.2 lists.
 
   *Cost if wrong:* none known.
+
+  *Changed 2026-12-02 (v0.4.8).* Asked whether a student may change a class's days, times and room
+  in its Details and keep their version, Quinn answered, 2026-12-02: "Yes (Recommended)". So the
+  console may set a confirmed commitment's `meets` and `where`, as well as `kind` and `level`
+  (`docs/specs/2026-12-02-calendar-own-things-design.md`, D1; its plan's D-3).
 - **D6. The panel is a new console view, *Schedule*, headed "Your week".** The nav already has
   *This week* (tasks due this week), so a second "week" link would be ambiguous. The view id is
   `schedule`. It is a page view, not a read-model view: it polls the read model as `today`, and
