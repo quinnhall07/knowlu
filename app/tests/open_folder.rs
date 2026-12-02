@@ -108,6 +108,45 @@ fn a_relative_vault_reaches_the_opener_absolute() {
     assert_eq!(seen[0], std::path::absolute(&rel).unwrap());
 }
 
+/// The tray's *Open vault folder* (`tray::open_vault_folder_from_tray`): an existing folder reaches
+/// the opener once and nothing is logged. The opener here is a recorder, so no test spawns a process.
+#[test]
+fn the_tray_opens_an_existing_vault_folder_and_logs_nothing() {
+    let root = scratch("tray-opens");
+    let vault = root.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    let logs = root.join("logs");
+    let seen = RefCell::new(Vec::new());
+    knowlu::tray::open_vault_folder_from_tray(&vault, &logs, |p: &Path| seen.borrow_mut().push(p.to_path_buf()));
+    assert_eq!(*seen.borrow(), vec![vault], "the opener is asked for the vault folder, once");
+    assert!(!logs.exists(), "an opened folder writes no log");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A vault folder that is gone, or a path that is a file, never reaches the tray's opener. The tray
+/// has no row to show a sentence in, so the refusal is one file in the profile's logs folder,
+/// `open-folder-<stamp>.txt`, holding the refusal sentence and nothing else (no path, no id).
+#[test]
+fn the_tray_refuses_a_missing_vault_folder_and_logs_only_the_sentence() {
+    let root = scratch("tray-gone");
+    let file = root.join("not-a-folder.txt");
+    std::fs::write(&file, "no\n").unwrap();
+    for (i, vault) in [root.join("vault-gone"), file].into_iter().enumerate() {
+        let logs = root.join(format!("logs-{i}"));
+        let seen = RefCell::new(Vec::new());
+        knowlu::tray::open_vault_folder_from_tray(&vault, &logs, |p: &Path| seen.borrow_mut().push(p.to_path_buf()));
+        assert!(seen.borrow().is_empty(), "{} must never reach the opener", vault.display());
+        let entries: Vec<PathBuf> = std::fs::read_dir(&logs).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(entries.len(), 1, "one log file: {entries:?}");
+        let name = entries[0].file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("open-folder-") && name.ends_with(".txt"), "named open-folder-<stamp>.txt: {name}");
+        assert!(!name.contains(':'), "a Windows file name holds no colon: {name}");
+        let body = std::fs::read_to_string(&entries[0]).unwrap();
+        assert_eq!(body, format!("{}\n", knowlu::open_folder::FOLDER_MISSING), "the refusal sentence and nothing else");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Source pins: the folder opens through `ShellExecuteW`, never through `explorer.exe`, a child
 /// process or a shell string; the command takes nothing from the page but the managed state; and it
 /// does not reach into `account.rs`, which is on the contract list.

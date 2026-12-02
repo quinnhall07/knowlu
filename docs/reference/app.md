@@ -31,7 +31,10 @@ Moved verbatim out of `CLAUDE.md` on 2026-09-29 so the file every session loads 
   when `ShellExecuteW` returns 32 or less. It opens by `ShellExecuteW` alone (no `explorer.exe`, no
   child process, no shell string), on a thread of its own with COM initialised as a single-threaded
   apartment, as that function's documentation asks, and shares nothing with `account.rs`'s browser
-  opener; the tray's *Open vault folder* still spawns `explorer.exe` with the path. It writes nothing.
+  opener; the tray's *Open vault folder* still spawns `explorer.exe` with the path, but only after the
+  same `existing_folder` check (`tray::open_vault_folder_from_tray`); on a refusal it opens nothing
+  and writes one file, `logs/open-folder-<stamp>.txt` in the profile's app data, holding the
+  refusal sentence alone. Settings' Open folder writes nothing.
 - **The UA registrar (commitment model phase 3; spec `docs/specs/2026-09-26-commitment-model-phase3-design.md`).**
   Three console commands in `app/src/registrar.rs`, none in the wizard's list. `open_registrar_window`
   opens `lms_link`'s incognito, capability-less sign-in window on the school's registrar

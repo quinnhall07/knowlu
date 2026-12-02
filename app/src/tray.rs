@@ -119,10 +119,13 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             }
             "vault-folder" => {
                 // Spec §4.1: the vault is visible, and the tray points at it. `explorer.exe` with a
-                // path is the whole of it — no shell verb, no `cmd`, and no console window.
+                // path is the whole of it — no shell verb, no `cmd`, and no console window. Only an
+                // existing folder reaches it: on a missing one Explorer would open its default view.
                 let cs = app.state::<ConsoleState>();
                 use knowlu_engine::childproc::NoConsole;
-                let _ = std::process::Command::new("explorer.exe").no_console().arg(cs.vault.as_os_str()).spawn();
+                open_vault_folder_from_tray(&cs.vault, &cs.data_dir.join("logs"), |dir| {
+                    let _ = std::process::Command::new("explorer.exe").no_console().arg(dir.as_os_str()).spawn();
+                });
             }
             "report" => {
                 if let Some(w) = app.get_webview_window("main") {
@@ -142,6 +145,22 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         })
         .build(app)?;
     Ok(())
+}
+
+/// The tray's *Open vault folder*, without a tray: `vault` reaches `opener` only when it is an
+/// existing folder (`open_folder::existing_folder`, the check Settings' *Open folder* makes). The
+/// tray's other arms are silent on failure and it has no row to show a sentence in, so a refusal is
+/// written the way the quit arm writes its line: one file, `logs/open-folder-<stamp>.txt`, holding
+/// the refusal sentence and nothing else — no path, no id.
+pub fn open_vault_folder_from_tray(vault: &std::path::Path, logs: &std::path::Path, opener: impl FnOnce(&std::path::Path)) {
+    match crate::open_folder::existing_folder(vault) {
+        Ok(()) => opener(vault),
+        Err(refusal) => {
+            let _ = std::fs::create_dir_all(logs);
+            let stamp = knowlu_engine::journal::now_ts(None).replace(':', "");
+            let _ = std::fs::write(logs.join(format!("open-folder-{stamp}.txt")), format!("{refusal}\n"));
+        }
+    }
 }
 
 pub fn set_state(app: &AppHandle, s: TrayState) {
