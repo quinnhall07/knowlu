@@ -12,6 +12,7 @@
 //! be the app inventing history.
 use std::path::{Path, PathBuf};
 use knowlu_engine::journal::Journal;
+use knowlu_engine::sites::{self, MapEntry, Site};
 use knowlu_engine::write::{self, WriteContext};
 use knowlu_engine::yamlemit::{safe_dump_block, Node};
 
@@ -495,12 +496,12 @@ fn yaml_scalar(field: &str, value: &str) -> Result<String, String> {
 /// the friend pasted, so any mangling here would be a feed that 404s for a reason nothing explains.
 pub fn ingest_yaml(p: &VaultPlan) -> Result<String, String> {
     // m8: a plan carrying confirmed mappings with the source's own flag off would drop them in
-    // silence below (they are only emitted inside the `if p.zybooks`/`if p.vhl` arms) — unreachable
+    // silence below (they are only emitted for a row `plan_sites` selects by that flag) — unreachable
     // through today's wizard, since the flag comes off the same login panel that fills the
     // mappings, but an early, loud refusal keeps it unreachable on purpose rather than by accident.
     // `zybooks_ignore` is deliberately NOT part of this guard: `create_vault_in` seeds it with
     // `HowToUseZyBooks2` unconditionally (I2), so it is routinely non-empty even with zyBooks off,
-    // and nothing is lost when it is — the whole `if p.zybooks` arm that would write it is skipped.
+    // and nothing is lost when it is — the zyBooks block that would write it is not written at all.
     if !p.zybooks && !p.zybooks_courses.is_empty() {
         return Err("zybooks_courses is set but zybooks is not enabled — a plan bug, not a student's".to_string());
     }
@@ -555,63 +556,54 @@ pub fn ingest_yaml(p: &VaultPlan) -> Result<String, String> {
             s.push_str(entry);
         }
     }
-    if p.zybooks || p.vhl {
+    // v0.4.4 D1.2 and D1.3: each block is the site table's one block writer, `sites::config_block`,
+    // the same function Add a source writes through, so a site added later is byte for byte the block
+    // it would have had here. The row's defaults are what `parse_assignments` reads (without them every
+    // zyBooks item is uncategorised and takes the default effort).
+    let rows = plan_sites(p);
+    if !rows.is_empty() {
         s.push_str("\n# Passwords are NOT here. They live in Windows Credential Manager under the\n");
         s.push_str("# credential_target names below.\ncoursework:\n");
-        if p.zybooks {
-            let target = yaml_scalar("zybooks credential target", &crate::credentials::target_for(&p.profile_id, "zybooks"))?;
-            s.push_str(&format!("  zybooks:\n    enabled: true\n    credential_target: {target}\n"));
-            // Review round 1, I2: every code the student declined to map, plus zyBooks' own
-            // `HowToUseZyBooks2` (zero assignments, never coursework) — `create_vault_in` is the one
-            // that seeds both; this just writes whatever `p.zybooks_ignore` holds. Out of `ignore:`,
-            // an unmapped book is one WARN per healthy run forever (`route_zybook`'s own doc).
-            if p.zybooks_ignore.is_empty() {
-                s.push_str("    ignore: []\n");
-            } else {
-                s.push_str("    ignore:\n");
-                for code in &p.zybooks_ignore {
-                    s.push_str(&format!("      - {}\n", yaml_scalar("zybook ignore", code)?));
-                }
-            }
-            // What `parse_assignments` reads. Without these three blocks every item is uncategorised
-            // and takes the default effort, which is the second half of the first-slot failure.
-            s.push_str("    categories:\n      HW: hw\n      Lab: lab\n      Project: project\n");
-            s.push_str("    effort:\n      minutes_per_section: 6\n      floors:\n        hw: 0.25\n        lab: 0.5\n        project: 1.0\n");
-            s.push_str("    importance:\n      hw: 2\n      lab: 2\n      project: 2\n");
-            if p.zybooks_courses.is_empty() {
-                s.push_str("    courses: {}\n");
-            } else {
-                s.push_str("    courses:\n");
-                for b in &p.zybooks_courses {
-                    s.push_str(&format!(
-                        "      {}:\n        course: {}\n        label: {}\n",
-                        yaml_scalar("zybook code", &b.code)?,
-                        yaml_scalar("zybook course", &b.course)?,
-                        yaml_scalar("zybook label", &b.label)?
-                    ));
-                }
-            }
-        }
-        if p.vhl {
-            let target = yaml_scalar("vhl credential target", &crate::credentials::target_for(&p.profile_id, "vhl"))?;
-            s.push_str(&format!("  vhl:\n    enabled: true\n    credential_target: {target}\n"));
-            s.push_str("    importance: 3\n");
-            if p.vhl_sections.is_empty() {
-                s.push_str("    sections: {}\n");
-            } else {
-                s.push_str("    sections:\n");
-                for v in &p.vhl_sections {
-                    s.push_str(&format!(
-                        "      {}:\n        course: {}\n        label: {}\n",
-                        yaml_scalar("vhl section", &v.section)?,
-                        yaml_scalar("vhl course", &v.course)?,
-                        yaml_scalar("vhl label", &v.label)?
-                    ));
-                }
-            }
+        for site in rows {
+            let target = crate::credentials::target_for(&p.profile_id, site.id);
+            let (ignore, mappings) = block_inputs(p, site);
+            s.push_str(&sites::config_block(site, 2, &target, &ignore, &mappings)?);
         }
     }
     Ok(s)
+}
+
+/// v0.4.4 D1.5, the one adapter: the wizard keeps its plan's two flags (setup is not rebuilt before
+/// v0.5.0), and this turns them into site-table rows, in table order. A flag picking a site by name
+/// is one of the places spec Q5 approves as an exception, because the two readers are a closed set.
+pub fn plan_sites(p: &VaultPlan) -> Vec<&'static Site> {
+    sites::SITES
+        .iter()
+        .filter(|site| match site.id {
+            "zybooks" => p.zybooks,
+            "vhl" => p.vhl,
+            _ => false,
+        })
+        .collect()
+}
+
+/// What the plan holds for one row's block: its ignore codes and its mappings. Review round 1, I2:
+/// every zyBook code the student declined to map, plus zyBooks' own `HowToUseZyBooks2` (zero
+/// assignments, never coursework); `create_vault_in` seeds both, and this passes on whatever
+/// `p.zybooks_ignore` holds. Out of `ignore:`, an unmapped book is one WARN per healthy run forever
+/// (`route_zybook`'s own doc). VHL's block has no `ignore:` line, so it gets none.
+fn block_inputs<'a>(p: &'a VaultPlan, site: &Site) -> (Vec<&'a str>, Vec<MapEntry<'a>>) {
+    match site.id {
+        "zybooks" => (
+            p.zybooks_ignore.iter().map(String::as_str).collect(),
+            p.zybooks_courses.iter().map(|b| MapEntry { key: &b.code, course: &b.course, label: &b.label }).collect(),
+        ),
+        "vhl" => (
+            Vec::new(),
+            p.vhl_sections.iter().map(|v| MapEntry { key: &v.section, course: &v.course, label: &v.label }).collect(),
+        ),
+        _ => (Vec::new(), Vec::new()),
+    }
 }
 
 /// Task 11 review, I1 (`R-C3'-exec-40`): the account save `lms_link::finish` attempts at paste or

@@ -1,5 +1,5 @@
 use knowlu::commands::state_inner;
-use knowlu::scaffold::{campus_yaml, create_vault, ingest_yaml, runners_yaml, VaultPlan, CAMPUSES};
+use knowlu::scaffold::{campus_yaml, create_vault, ingest_yaml, plan_sites, runners_yaml, VaultPlan, CAMPUSES};
 use knowlu::state::ConsoleState;
 use std::path::{Path, PathBuf};
 
@@ -1074,6 +1074,31 @@ fn ingest_yaml_refuses_a_control_character_in_a_course_or_a_label_by_field_name(
     p.vhl = true;
     p.vhl_sections = vec![knowlu::scaffold::SectionMapping { label: "SP 101\u{1}Tarea".into(), ..pin_section() }];
     assert_eq!(ingest_yaml(&p).unwrap_err(), "vhl label: control character U+0001 is not allowed");
+}
+
+/// v0.4.4 T6, spec D1.5: the wizard keeps its two flags, and one adapter turns them into site-table
+/// rows. Each combination gives its rows in table order, and every row the wizard can give is a row
+/// with a login.
+#[test]
+fn each_flag_combination_gives_its_rows_in_table_order() {
+    let ids = |zybooks: bool, vhl: bool| -> Vec<&'static str> {
+        let mut p = pin_plan();
+        (p.zybooks, p.vhl) = (zybooks, vhl);
+        plan_sites(&p).iter().map(|row| row.id).collect()
+    };
+    assert_eq!(ids(false, false), Vec::<&str>::new());
+    assert_eq!(ids(true, false), ["zybooks"]);
+    assert_eq!(ids(false, true), ["vhl"]);
+    assert_eq!(ids(true, true), ["zybooks", "vhl"]);
+
+    let table: Vec<&str> = knowlu_engine::sites::SITES.iter().map(|row| row.id).filter(|id| ids(true, true).contains(id)).collect();
+    assert_eq!(ids(true, true), table, "the adapter gives rows in the table's order");
+
+    let mut both = pin_plan();
+    (both.zybooks, both.vhl) = (true, true);
+    for row in plan_sites(&both) {
+        assert!(row.login.is_some(), "{}: every site the wizard offers is a table row with a login", row.id);
+    }
 }
 
 // ---- T14: the mail columns of `Curated` (email spec §4.1, D7) -------------------------------------
