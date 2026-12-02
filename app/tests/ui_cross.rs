@@ -333,13 +333,16 @@ fn line_at(code: &str, at: usize) -> (&str, usize) {
 }
 
 /// True when the `.link` read at `at` in `line` only tests the link: `!x.link`, `Boolean(x.link)`,
-/// `x.link ? … : …`, or a term of an `if (…)` condition.
+/// `x.link ? … : …`, or a whole term of an `if (…)` condition. A term starts right after `if (`, `&&` or `||`,
+/// so a read passed to a call inside the condition (`if (f(x.link))`) is a value, not a check.
 fn link_read_is_a_check(line: &str, at: usize) -> bool {
     let object = line[..at].trim_end_matches(|c: char| c.is_ascii_alphanumeric() || "_$.[]".contains(c)).len();
     let pre = line[..object].trim_end();
     let post = line[at + ".link".len()..].trim_start();
     let ternary = post.starts_with('?') && !post.starts_with("?.") && !post.starts_with("??");
-    let in_if = line[..object].contains("if (") && (post.starts_with(')') || post.starts_with("&&") || post.starts_with("||"));
+    let in_if = line[..object].contains("if (")
+        && (pre.ends_with("if (") || pre.ends_with("&&") || pre.ends_with("||"))
+        && (post.starts_with(')') || post.starts_with("&&") || post.starts_with("||"));
     pre.ends_with('!') || pre.ends_with("Boolean(") || ternary || in_if
 }
 
@@ -392,6 +395,7 @@ fn a_tasks_link_is_read_only_as_a_check() {
         ("if (!ctx.entry && QUEUE[POS] && QUEUE[POS].link) { openPage(QUEUE[POS]); }", true),
         ("var u = row.link;", false),
         ("openPage(row.link);", false),
+        ("if (openIt(row.link)) { }", false),
         ("KnowluData.call(\"open_task_link\", { id: row.link });", false),
         ("t.textContent = n.link || \"\";", false),
     ] {

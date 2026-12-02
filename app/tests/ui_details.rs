@@ -42,13 +42,17 @@ fn before_read(code: &str, at: usize) -> &str {
     code[line_start..at].trim_end_matches(|c: char| c.is_ascii_alphanumeric() || "_$.[]".contains(c))
 }
 
-/// True when the `.<field>` read at `at` only tests it: `!x.f`, `x.f ? … : …`, or a term of an `if (…)` condition.
+/// True when the `.<field>` read at `at` only tests it: `!x.f`, `x.f ? … : …`, or a whole term of an `if (…)`
+/// condition (one that starts right after `if (`, `&&` or `||`; `if (f(x.f))` passes the value on).
 fn read_is_a_check(code: &str, at: usize, field: &str) -> bool {
     let pre = before_read(code, at);
     let line_end = at + code[at..].find('\n').unwrap_or(code.len() - at);
     let post = code[at + 1 + field.len()..line_end].trim_start();
     let ternary = post.starts_with('?') && !post.starts_with("?.") && !post.starts_with("??");
-    let in_if = pre.contains("if (") && (post.starts_with(')') || post.starts_with("&&") || post.starts_with("||"));
+    let term = pre.trim_end();
+    let in_if = pre.contains("if (")
+        && (term.ends_with("if (") || term.ends_with("&&") || term.ends_with("||"))
+        && (post.starts_with(')') || post.starts_with("&&") || post.starts_with("||"));
     pre.trim_end().ends_with('!') || ternary || in_if
 }
 

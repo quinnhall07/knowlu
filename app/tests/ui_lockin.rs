@@ -139,7 +139,8 @@ fn reads_of(code: &str, field: &str) -> Vec<usize> {
         .collect()
 }
 
-/// True when `body` tests `.<field>` before offset `upto`: `!x.f`, `x.f ? … : …`, or a term of an `if (…)` condition.
+/// True when `body` tests `.<field>` before offset `upto`: `!x.f`, `x.f ? … : …`, or a whole term of an `if (…)`
+/// condition (one that starts right after `if (`, `&&` or `||`; `if (f(x.f))` passes the value on).
 fn checked_before(body: &str, field: &str, upto: usize) -> bool {
     reads_of(body, field).into_iter().filter(|&r| r < upto).any(|at| {
         let line_start = body[..at].rfind('\n').map_or(0, |i| i + 1);
@@ -147,7 +148,10 @@ fn checked_before(body: &str, field: &str, upto: usize) -> bool {
         let line_end = at + body[at..].find('\n').unwrap_or(body.len() - at);
         let post = body[at + 1 + field.len()..line_end].trim_start();
         let ternary = post.starts_with('?') && !post.starts_with("?.") && !post.starts_with("??");
-        let in_if = pre.contains("if (") && (post.starts_with(')') || post.starts_with("&&") || post.starts_with("||"));
+        let term = pre.trim_end();
+        let in_if = pre.contains("if (")
+            && (term.ends_with("if (") || term.ends_with("&&") || term.ends_with("||"))
+            && (post.starts_with(')') || post.starts_with("&&") || post.starts_with("||"));
         pre.trim_end().ends_with('!') || ternary || in_if
     })
 }
