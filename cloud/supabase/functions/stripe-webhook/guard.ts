@@ -310,7 +310,9 @@ async function settle(calls: GuardCalls, subscriptionId: string): Promise<Duplic
     cancelled: false,
     cancelRefused: null,
   };
-  // Every read before any refund of this duplicate, so a refused one stops it untouched.
+  // Every invoice read before any refund; each payment's remainder is read just before its own refund
+  // (G6), so a refused payment read after an earlier refund stops the run with that refund kept, for
+  // the by-hand fix.
   const { charged, ids } = await paymentsOf(calls, subscriptionId);
   let held = false;
   for (const id of ids) {
