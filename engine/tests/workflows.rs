@@ -639,6 +639,37 @@ fn assert_unconditional(step: &str) {
     assert!(!step.contains("continue-on-error"), "a guard step is never softened: {step}");
 }
 
+/// The index, among the step's lines, of the one line that is exactly `line` once trimmed.
+fn site_line(step: &str, line: &str) -> usize {
+    let hits: Vec<usize> = step.lines().enumerate().filter(|(_, l)| l.trim() == line).map(|(i, _)| i).collect();
+    assert_eq!(hits.len(), 1, "site.yml: the step holds the line `{line}` exactly once, found {hits:?}: {step}");
+    hits[0]
+}
+
+/// The lines of the branch opened by the trimmed line `cond`, up to its `elif`, `else` or `fi`.
+fn site_branch<'a>(step: &'a str, cond: &str) -> Vec<&'a str> {
+    let at = site_line(step, cond);
+    step.lines()
+        .skip(at + 1)
+        .take_while(|l| {
+            let t = l.trim();
+            t != "fi" && t != "else" && !t.starts_with("elif ")
+        })
+        .collect()
+}
+
+/// The branch opened by `cond` exits 1 itself, as `site_yml_runs_from_main_only` checks the ref branch.
+fn assert_branch_exits(step: &str, cond: &str) {
+    let branch = site_branch(step, cond);
+    assert!(branch.iter().any(|l| l.trim() == "exit 1"), "the branch of `{cond}` itself exits 1: {branch:?}");
+}
+
+/// The lines that name the versioned installer and the three files the updater reads (R2-1, P5),
+/// shared by the same-as-live check and the read-back.
+const SITE_VERSIONED: &str = r#"versioned=$(basename "$(jq -r '.platforms["windows-x86_64"].url' site/releases/latest.json)")"#;
+const SITE_VERSIONED_SET: &str = r#"[ -n "$versioned" ] || exit 1"#;
+const SITE_THREE_FILES: &str = r#"for f in latest.json Knowlu-setup.exe "$versioned"; do"#;
+
 #[test]
 fn site_yml_is_started_by_hand_only() {
     let code = site();
@@ -683,8 +714,13 @@ fn site_yml_reads_one_tag() {
     assert_eq!(view.len(), 1, "the latest Release is read once: {view:?}");
     assert!(view[0].contains("gh release view --json tagName"), "with no tag argument, which names the latest Release: {}", view[0]);
     assert_eq!(view[0].trim(), "tag=$(gh release view --json tagName --jq .tagName)", "the exact line, so no tag argument can be added");
-    for other in ["git describe", "releases/latest", "--latest", "gh api"] {
+    for other in ["git describe", "--latest", "gh api"] {
         assert!(!code.contains(other), "site.yml names the latest a second way: `{other}`");
+    }
+    // `releases/latest.json` is the updater's own file; any other `releases/latest` is a second way.
+    for (i, _) in code.match_indices("releases/latest") {
+        let at = &code[i..];
+        assert!(at.starts_with("releases/latest.json"), "site.yml names the latest a second way: `{}`", at.lines().next().unwrap_or(at));
     }
     let tag = site_step(&steps, "gh release view");
     assert!(steps[tag].contains("id: tag") && steps[tag].contains(">> \"$GITHUB_OUTPUT\""), "the tag step publishes `tag`: {}", steps[tag]);
@@ -744,11 +780,11 @@ fn site_yml_permissions_are_exactly_read_only() {
         ["    permissions: { contents: read, actions: read }"],
         "one permissions line, the job's: contents to read the Release, actions to see release.yml's runs"
     );
-    assert!(!code.contains("id-token"), "no id-token: the release environment is the signing credential's OIDC subject");
+    assert!(!code.contains("id-token"), "no id-token: the `release` environment is the signing credential's subject, and this job never mints a token");
 }
 
 #[test]
-fn site_yml_has_a_concurrency_group_and_the_release_environment() {
+fn site_yml_has_a_concurrency_group_and_its_own_environment() {
     let code = site();
     let (head, jobs) = code.split_once("\njobs:\n").expect("site.yml has a `jobs:` block");
     let job_keys: Vec<&str> = jobs.lines().filter(|l| regex::Regex::new(r"^  [a-z-]+:\s*$").unwrap().is_match(l)).collect();
@@ -765,8 +801,9 @@ fn site_yml_has_a_concurrency_group_and_the_release_environment() {
     for name in all_workflows().into_iter().filter(|n| n != "site.yml") {
         assert!(!workflow(&name).contains(&format!("group: {group}")), "{name} shares site.yml's concurrency group {group}");
     }
-    assert_eq!(code.matches("environment: release").count(), 1, "the one job declares the release environment, once");
-    assert!(jobs.lines().any(|l| l == "    environment: release"), "environment: release is job-level, as release.yml's publish job has it");
+    let envs: Vec<&str> = code.lines().filter(|l| l.contains("environment:")).collect();
+    assert_eq!(envs, ["    environment: site"], "one environment line, the job's own `site`: main only, behind a required reviewer");
+    assert!(!code.contains("environment: release"), "never the release environment: it is the signing credential's subject");
 }
 
 #[test]
@@ -785,6 +822,15 @@ fn site_yml_restores_the_release_files_first() {
         "the installer is copied to the stable Knowlu-setup.exe, as release.ps1 does: {s}"
     );
     assert!(s.contains("installer") && s.contains("exit 1"), "a missing installer stops the run: {s}");
+    // Whole: latest.json is there, and the installer it names is the one restored. Whole's branches
+    // exit too, so the installer count's branch is pinned by itself.
+    for cond in [
+        r#"if [ "${#installers[@]}" -ne 1 ]; then"#,
+        r#"if [ ! -s site/releases/latest.json ]; then"#,
+        r#"if [ "$(jq -r '.platforms["windows-x86_64"].url' site/releases/latest.json)" != "https://knowlu.com/releases/$(basename "${installers[0]}")" ]; then"#,
+    ] {
+        assert_branch_exits(s, cond);
+    }
     assert_unconditional(s);
     for d in site_deploys(&steps) {
         assert!(restore < d, "the restore runs before the deploy");
@@ -801,6 +847,10 @@ fn site_yml_refuses_a_changed_privacy_page() {
     let cond = "if ! git diff --quiet \"$TAG\" HEAD -- site/privacy.html; then";
     assert!(s.lines().any(|l| l.trim() == cond), "the refusal is on a difference, exactly `{cond}`: {s}");
     assert!(s.contains("exit 1"), "a changed page stops the run: {s}");
+    // The step's other branch has its own `exit 1`, so the privacy.html branch's is pinned by itself.
+    assert_branch_exits(s, cond);
+    // The pilot statement is refused the same way, in the same step (C25, the pilot-privacy amendment).
+    assert_branch_exits(s, "if ! git diff --quiet \"$TAG\" HEAD -- site/pilot-privacy.html; then");
     assert_unconditional(s);
     for d in site_deploys(&steps) {
         assert!(privacy < d, "the comparison runs before the deploy");
@@ -826,6 +876,9 @@ fn site_yml_deploys_as_the_release_does() {
     let deploys = site_deploys(&steps);
     assert_eq!(deploys.len(), 2, "two deploys, one per deploy_branch choice, each with a literal command");
     assert_eq!(code.matches("pages deploy").count(), 2, "no Pages deploy outside the two guarded wrangler-action steps");
+    for other in ["pages publish", "pages-action"] {
+        assert!(!code.contains(other), "no Pages deploy a second way: `{other}`");
+    }
     for (d, branch) in deploys.iter().zip(["main", "preview"]) {
         let s = &steps[*d];
         let uses = refs(s);
@@ -859,4 +912,160 @@ fn site_yml_never_runs_self_hosted() {
     let code = site();
     let runs: Vec<&str> = code.lines().filter(|l| l.trim_start().starts_with("runs-on:")).map(str::trim).collect();
     assert_eq!(runs, ["runs-on: ubuntu-24.04"], "one GitHub-hosted runner, named literally");
+}
+
+/// The `release` environment is the signing credential's OIDC subject, so only release.yml names it
+/// or asks for an `id-token`; `site` is site.yml's own. Whole-line comments are set aside, as `site()`
+/// sets them aside, because a comment may say what a file never does.
+#[test]
+fn the_release_environment_is_release_ymls_alone() {
+    for name in all_workflows() {
+        let text = workflow(&name);
+        let code: Vec<&str> = text.lines().filter(|l| !l.trim_start().starts_with('#')).collect();
+        let code = code.join("\n");
+        // The mapping form (`environment:` then `name: release`, or `{ name: release }`) names it too,
+        // so no other file declares an environment at all; a later one that needs one widens this.
+        if name != "release.yml" && name != "site.yml" {
+            assert!(
+                !code.lines().any(|l| l.trim_start().starts_with("environment:")),
+                "{name} declares an environment: only release.yml and site.yml do, so `release` cannot come in by its mapping form"
+            );
+        }
+        if name != "release.yml" {
+            for s in ["environment: release", "id-token"] {
+                assert!(!code.contains(s), "{name} holds `{s}`: only release.yml may");
+            }
+        }
+        if name != "site.yml" {
+            assert!(!code.contains("environment: site"), "{name} holds `environment: site`: only site.yml may");
+        }
+    }
+}
+
+/// GitHub hands a repository secret to any job whose file names it, in any environment, so the
+/// file is what keeps the updater's key and the signing path's names out of the site job.
+#[test]
+fn site_yml_names_two_secrets_and_no_variable() {
+    let code = site();
+    let re = regex::Regex::new(r"secrets\.([A-Za-z0-9_]+)").unwrap();
+    let mut names: Vec<&str> = re.captures_iter(&code).map(|c| c.get(1).unwrap().as_str()).collect();
+    let references = names.len();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names, ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"], "site.yml reads the two Cloudflare secrets and no other");
+    let lower = code.to_lowercase();
+    assert_eq!(lower.matches("secrets").count(), references, "the word `secrets` appears only in those references: no toJSON(secrets), no inherit");
+    for v in ["vars.", "vars["] {
+        assert!(!lower.contains(v), "site.yml reads no variable: `{v}`");
+    }
+    for s in [
+        "AZURE_CLIENT_ID",
+        "AZURE_TENANT_ID",
+        "AZURE_SUBSCRIPTION_ID",
+        "TAURI_SIGNING_PRIVATE_KEY",
+        "TS_ENDPOINT",
+        "TS_ACCOUNT",
+        "TS_PROFILE",
+        "RELEASE_AUTHENTICODE",
+    ] {
+        assert!(!code.contains(s), "site.yml names nothing on the signing path: `{s}`");
+    }
+}
+
+/// D3's same as live: for each file the updater reads, knowlu.com's copy against the one about to
+/// be published. Same bytes go on; not there (404, or the homepage Pages serves for a missing path)
+/// is restored; anything else stops the run, for a person to look at.
+#[test]
+fn site_yml_refuses_to_change_the_updaters_files() {
+    let code = site();
+    let steps = site_steps(&code);
+    let live = site_step(&steps, "name: same as live");
+    let s = &steps[live];
+    assert_unconditional(s);
+    let restore = site_step(&steps, "gh release download");
+    assert!(restore < live, "the check reads the restored files, so it runs after the restore");
+    for d in site_deploys(&steps) {
+        assert!(live < d, "the check runs before the deploy");
+    }
+    let missing = r#"if [ "$code" = "404" ] || { [ "$code" = "200" ] && is_html "$live"; }; then"#;
+    let same = r#"elif [ "$code" = "200" ] && cmp -s "$live" "site/releases/$f"; then"#;
+    let order = [
+        SITE_VERSIONED,
+        SITE_VERSIONED_SET,
+        SITE_THREE_FILES,
+        r#"code=$(curl -sS -o "$live" -w '%{http_code}' "https://knowlu.com/releases/$f") || exit 1"#,
+        missing,
+        same,
+        "else",
+    ];
+    let at: Vec<usize> = order.iter().map(|l| site_line(s, l)).collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "the lines come in this order: {order:?}: {s}");
+    for cond in [missing, same] {
+        let branch = site_branch(s, cond);
+        assert!(branch.iter().any(|l| l.contains("echo")), "the branch of `{cond}` logs the file: {branch:?}");
+        assert!(!branch.iter().any(|l| l.contains("exit")), "the branch of `{cond}` goes on: {branch:?}");
+    }
+    assert_branch_exits(s, "else");
+    assert!(s.lines().any(|l| l.trim_start().starts_with("is_html()")), "is_html is defined in the step: {s}");
+    for start in ["<!doctype html", "<html"] {
+        assert!(s.contains(start), "is_html knows `{start}`: {s}");
+    }
+}
+
+/// D8c: the run publishes main's tip, never an older commit of main.
+#[test]
+fn site_yml_publishes_mains_tip() {
+    let code = site();
+    let steps = site_steps(&code);
+    let tip = site_step(&steps, "name: mains tip");
+    let s = &steps[tip];
+    assert_unconditional(s);
+    assert!(!s.contains("refs/heads/main") && !s.contains("${{"), "the check reads git and the runner's own GITHUB_SHA: {s}");
+    let checkout = site_step(&steps, "actions/checkout@");
+    let restore = site_step(&steps, "gh release download");
+    assert!(checkout < tip && tip < restore, "the check runs after the checkout and before the restore");
+    for d in site_deploys(&steps) {
+        assert!(tip < d, "the check runs before the deploy");
+    }
+    assert_branch_exits(s, r#"if [ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]; then"#);
+}
+
+/// D8e: after the live deploy, knowlu.com serves the three files the run published, byte for byte,
+/// within about a minute, or the run fails.
+#[test]
+fn site_yml_reads_back_what_it_published() {
+    let code = site();
+    let steps = site_steps(&code);
+    let back = site_step(&steps, "name: read back");
+    assert_eq!(back, steps.len() - 1, "the read-back is the file's last step");
+    let s = &steps[back];
+    assert!(!s.contains("continue-on-error"), "the read-back is never softened: {s}");
+    let ifs: Vec<&str> = s.lines().map(str::trim).filter(|l| l.starts_with("if:")).collect();
+    assert_eq!(ifs, ["if: inputs.deploy_branch == 'main'"], "the read-back runs after the main deploy, as that deploy does");
+    for d in site_deploys(&steps) {
+        assert!(d < back, "the read-back runs after the deploy");
+    }
+    let same = r#"if [ "$code" = "200" ] && cmp -s "$live" "site/releases/$f"; then"#;
+    let all_three = r#"if [ "$matched" = "3" ]; then"#;
+    let order = [
+        SITE_VERSIONED,
+        SITE_VERSIONED_SET,
+        "for attempt in 1 2 3 4 5 6; do",
+        "matched=0",
+        SITE_THREE_FILES,
+        r#"code=$(curl -sS -o "$live" -w '%{http_code}' "https://knowlu.com/releases/$f") || code=000"#,
+        same,
+        "matched=$((matched + 1))",
+        all_three,
+        "exit 0",
+    ];
+    let at: Vec<usize> = order.iter().map(|l| site_line(s, l)).collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "the lines come in this order: {order:?}: {s}");
+    assert!(!site_branch(s, same).iter().any(|l| l.contains("exit")), "a matching file is counted; it never ends the try alone: {s}");
+    assert!(site_branch(s, same).iter().any(|l| l.trim() == "matched=$((matched + 1))"), "a file is counted only when it matches: {s}");
+    assert!(site_branch(s, all_three).iter().any(|l| l.trim() == "exit 0"), "only all three files matching passes: {s}");
+    assert!(s.lines().any(|l| l.trim() == "sleep 10"), "the tries are about ten seconds apart: {s}");
+    assert_eq!(s.matches("|| exit 1").count(), 1, "a failed read is a miss and is tried again; only the name guard exits on failure: {s}");
+    let last = s.lines().map(str::trim).filter(|l| !l.is_empty()).last();
+    assert_eq!(last, Some("exit 1"), "no try matched: the step's last line fails the run: {s}");
 }
