@@ -200,12 +200,14 @@ Order, per project:
     refund. A marked subscription gets no confirmation and no trial reminder. A checkout confirmation is not
     sent for a subscription another delivery already marked or cancelled: when the guard's whole list no
     longer shows the checkout's subscription as live, the webhook reads it again first. A subscription that
-    carries the mark is never counted as live for that check. (A list that still shows it live under lag
+    carries the mark is never counted as live for that check, and if that read is refused or finds nothing,
+    a mark the list showed still means no confirmation. (A list that still shows it live under lag
     sends the confirmation.)
   - *Failures.* A failure that may clear (the network, a 5xx, a 429, Stripe's "key in use" on a refund)
     answers 502 with nothing recorded, so Stripe redelivers; every step is safe to repeat. A definite refusal
-    of a read leaves every subscription as it is. A subscription on a customer other than the stored one
-    (or no stored customer) is never touched.
+    of a read stops the guard there: what it already did stays (a refund already made, or an earlier
+    duplicate's refund, mark and cancel), and nothing further is changed. Read Stripe back before refunding
+    by hand. A subscription on a customer other than the stored one (or no stored customer) is never touched.
   - *Log lines to watch* (each names the account id or the event type, a step, a status and Stripe's error
     code, never a Stripe id or an address): `stripe-webhook: <account id>: two live subscriptions were left
     as they are (<reason>[, <status>])`, with the reason one of: the first is not active or trialing on its
@@ -261,7 +263,8 @@ Order, per project:
        in the clear state on its own read, a subscription sits on a customer the account does not store, the
        list was not whole, Stripe refused a read, or a cancel was refused. The second means the duplicate was
        cancelled and its outcome line says what happened to the money, but no notice went. Quinn writes to
-       the student with the notice's words.
+       the student with the notice's words. After a "left as they are" line, a refund may already have been
+       made on the duplicate; read its charges first.
     4. *A student who wanted the other plan.* Refund and cancel the kept one by hand, then the student
        subscribes again. For a few seconds after the cancel, the checkout's list may still show the old one
        live and refuse the new checkout; pressing again works.
