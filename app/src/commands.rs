@@ -329,6 +329,14 @@ pub fn export_vault_inner(cs: &ConsoleState, dest: &str) -> Result<Value, String
     Ok(envelope(knowlu_engine::backup::export(&cs.vault, dest, now_in(cs).date()).map(|p| json!(p.to_string_lossy())), "path"))
 }
 
+/// v0.4.3 (F-20, note D5): `surface::closed_tasks` on the console's clock, under `cs.lock` as
+/// `note_inner` does; it writes nothing. Tasks, Done asks for it from "Show earlier", never on the poll.
+pub fn closed_tasks_inner(cs: &ConsoleState) -> Result<Value, String> {
+    let _g = cs.lock.lock().map_err(|_| "console lock poisoned".to_string())?;
+    let closed = knowlu_engine::surface::closed_tasks(&cs.vault, &now_in(cs));
+    Ok(envelope(serde_json::to_value(closed).map_err(|e| e.to_string()), "closed"))
+}
+
 pub fn set_interests_inner(cs: &ConsoleState, view: &str, strong: Vec<String>, mild: Vec<String>, never: Vec<String>, clubs: Vec<String>) -> Result<Value, String> {
     mutate(cs, view, |journal| {
         let lists = knowlu_engine::events::Interests { strong, mild, never, clubs };
@@ -596,6 +604,7 @@ pub fn state_envelope(cs: &ConsoleState, sch: &Scheduler, view: &str) -> Value {
 #[tauri::command] pub fn update_times(cs: State<'_, ConsoleState>) -> Value { update_times_inner(&cs).unwrap_or_else(|e| json!({ "ok": false, "error": e, "times": Value::Null })) }
 #[tauri::command(async)] pub fn set_update_times(cs: State<'_, ConsoleState>, times: Vec<String>) -> Value { set_update_times_inner(&cs, times).unwrap_or_else(|e| json!({ "ok": false, "error": e, "times": Value::Null })) }
 #[tauri::command(async)] pub fn export_vault(cs: State<'_, ConsoleState>, dest: String) -> Value { export_vault_inner(&cs, &dest).unwrap_or_else(|e| json!({ "ok": false, "error": e, "path": Value::Null })) }
+#[tauri::command] pub fn closed_tasks(cs: State<'_, ConsoleState>) -> Value { closed_tasks_inner(&cs).unwrap_or_else(|e| json!({ "ok": false, "error": e, "closed": Value::Null })) }
 #[tauri::command(async)] pub fn set_preferences(cs: State<'_, ConsoleState>, sch: State<'_, Scheduler>, view: String, expected: String, text: String) -> Value { let mut env = set_preferences_inner(&cs, &view, &expected, &text).unwrap_or_else(|e| json!({ "ok": false, "error": e, "state": Value::Null })); let _ = attach_scheduler(&mut env, &sch); env }
 #[tauri::command(async)] pub fn set_interests(cs: State<'_, ConsoleState>, sch: State<'_, Scheduler>, view: String, strong: Vec<String>, mild: Vec<String>, never: Vec<String>, clubs: Vec<String>) -> Value { let mut env = set_interests_inner(&cs, &view, strong, mild, never, clubs).unwrap_or_else(|e| json!({ "ok": false, "error": e, "state": Value::Null })); let _ = attach_scheduler(&mut env, &sch); env }
 #[tauri::command(async)] pub fn sync(cs: State<'_, ConsoleState>, sch: State<'_, Scheduler>, view: String) -> Value { let mut env = sync_inner(&cs, &view).unwrap_or_else(|e| json!({ "ok": false, "error": e, "state": Value::Null })); let _ = attach_scheduler(&mut env, &sch); env }

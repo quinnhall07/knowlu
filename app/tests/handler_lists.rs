@@ -175,6 +175,12 @@ fn the_console_list_names_export_vault_and_the_wizard_list_does_not() {
     console_only("commands::export_vault");
 }
 
+/// v0.4.3 (F-20): Tasks, Done's "Show earlier". The wizard has no vault and no journal.
+#[test]
+fn the_console_list_names_closed_tasks_and_the_wizard_list_does_not() {
+    console_only("commands::closed_tasks");
+}
+
 #[test]
 fn the_parser_reads_a_list_by_its_names() {
     let text = "x.invoke_handler(tauri::generate_handler![a::one, b::two,\n c::three])\n\

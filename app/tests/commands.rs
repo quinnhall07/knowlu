@@ -7,6 +7,7 @@ use knowlu::commands::{
     dropped_events_inner, profile_inner, resolve_issue_inner, set_body_inner, set_fields_inner, set_interests_inner,
     set_preferences_inner, set_settings_inner, state_inner, sync_inner, ui_event_inner, remove_lane_date_inner,
     source_reads_inner, update_times_inner, set_update_times_inner, export_vault_inner,
+    closed_tasks_inner,
 };
 use knowlu::scheduler::{lock, LiveSlot, RunSummary, Scheduler};
 
@@ -1312,4 +1313,29 @@ fn export_vault_writes_one_zip_into_the_chosen_folder_and_refuses_no_folder() {
     }
     assert_eq!(tree_bytes(&v), before, "nothing was written in the vault");
     let _ = std::fs::remove_dir_all(&dest);
+}
+
+/// v0.4.3 T12 (note D5, F-20): `closed_tasks` serves `surface::closed_tasks` as `{ok, closed}` on the
+/// console's clock: `State`'s row shape, reaching back past `State`'s week, and it writes nothing.
+#[test]
+fn closed_tasks_lists_a_close_older_than_the_week_in_states_row_shape_and_writes_nothing() {
+    let (v, cs) = open_scratch("closed-tasks");
+    let id = first_id(&cs);
+    let mut f = serde_json::Map::new(); f.insert("status".into(), json!("done"));
+    assert_eq!(set_fields_inner(&cs, "today", &id, f).unwrap()["ok"], true);
+    let row = |rows: &serde_json::Value| rows.as_array().unwrap().iter().find(|c| c["id"] == json!(id)).cloned();
+
+    let week = state_inner(&cs, "today").unwrap()["state"]["closed_this_week"].clone();
+    let before = tree_bytes(&v);
+    let env = closed_tasks_inner(&cs).unwrap();
+    assert_eq!((env["ok"].clone(), env["error"].clone()), (json!(true), json!(null)), "{env}");
+    assert_eq!(row(&env["closed"]), row(&week), "the same row as State's week: {env}");
+    assert!(row(&env["closed"]).is_some(), "{env}");
+
+    // Thirty days on, the close has left State's week and is still in the term.
+    let later = { use jiff::ToSpan; jiff::Zoned::now().date().checked_add(30.days()).unwrap() };
+    cs.set_test_today(Some(later));
+    assert_eq!(row(&state_inner(&cs, "today").unwrap()["state"]["closed_this_week"]), None);
+    assert!(row(&closed_tasks_inner(&cs).unwrap()["closed"]).is_some(), "a close thirty days back is listed");
+    assert_eq!(tree_bytes(&v), before, "nothing was written");
 }
