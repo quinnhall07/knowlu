@@ -463,7 +463,24 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
   const body = stale ? { stale: eventId } : { ok: true };
   if (type === CHECKOUT_COMPLETED) {
     // G8: a subscription carrying the mark, or one this run settled, gets no confirmation.
-    const duplicate = marked || (typeof sub?.id === "string" && guarded.settled.has(sub.id));
+    let duplicate = marked || (typeof sub?.id === "string" && guarded.settled.has(sub.id));
+    // Review M1: another delivery's guard can mark and cancel this subscription between this run's read
+    // and its list. A whole list that no longer shows it live means a read again before any send: the
+    // mark or an ended status is a duplicate. Under list lag it still reads live, and its confirmation
+    // still goes (review M9's known limit).
+    if (!duplicate && guarded.live && typeof sub?.id === "string" && !guarded.live.has(sub.id)) {
+      let again: Json | null = null;
+      try {
+        again = await deps.fetchSubscription(sub.id);
+      } catch (e) {
+        const what = e instanceof SubscriptionReadError ? e.what : "network";
+        console.error(`stripe-webhook: ${type}: the guard could not re-read (${what})`);
+        if (typeof what !== "number" || !(what >= 400 && what < 500 && what !== 429)) {
+          return fail(502, "the account's subscriptions could not be checked");
+        }
+      }
+      duplicate = again !== null && (carriesMark(again) || isEnded(again?.status));
+    }
     return await confirmSubscription(
       event?.data?.object,
       sub,
@@ -504,11 +521,13 @@ interface GuardRun {
  * What a guard run leaves for the event's mail (G8). `kept` is the kept one as the guard's list shows
  * it, for the notice's Kept line: the earliest counted one without the mark, or `null` when the list
  * did not run, was refused or not whole, or shows none of the account's live. `settled` holds the
- * duplicates this run marked or cancelled, which get no confirmation.
+ * duplicates this run marked or cancelled, which get no confirmation. `live` holds the ids a whole list
+ * showed not ended, or `null` when the list did not run, was refused or not whole (review M1).
  */
 interface GuardSeen {
   kept: Json | null;
   settled: Set<string>;
+  live: Set<string> | null;
 }
 
 /** A failure the handler logs as "left as they are": the reason, then the status when there is one. */
@@ -532,7 +551,7 @@ function leftLine(accountId: string, reason: LeaveReason, failure: Failure | nul
  */
 async function guardAndRow(run: GuardRun, deps: Deps): Promise<GuardSeen> {
   const { type, accountId } = run;
-  const unlisted: GuardSeen = { kept: null, settled: new Set() };
+  const unlisted: GuardSeen = { kept: null, settled: new Set(), live: null };
   const left = (reason: LeaveReason, failure: Failure | null = null) =>
     console.error(leftLine(accountId, reason, failure));
 
@@ -603,6 +622,7 @@ async function guardAndRow(run: GuardRun, deps: Deps): Promise<GuardSeen> {
   const seen: GuardSeen = {
     kept: counted.find((s) => !carriesMark(s.subscription))?.subscription ?? null,
     settled: new Set(),
+    live: new Set(list.subscriptions.filter((s) => !isEnded(s.status)).map((s) => s.id)),
   };
   const result = await runGuard(accountId, list.subscriptions, calls);
 

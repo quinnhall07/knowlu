@@ -2616,6 +2616,63 @@ Deno.test("no_confirmation_and_no_reminder_for_a_duplicate", async () => {
   }
 });
 
+Deno.test("a_duplicate_cancelled_by_a_concurrent_run_gets_no_confirmation", async () => {
+  // Review M1: run Y, on B's checkout, reads B unmarked and live; run X, on another delivery, then
+  // refunds, marks and cancels B, before Y lists. Y's whole list no longer shows B live, so Y reads B
+  // again before any send: the mark (or an ended status) means no confirmation.
+  const setUp = (afterX: (stripe: FakeStripe) => void = () => {}) => {
+    const a = stripeSub("sub_A", T - 100);
+    const b = stripeSub("sub_B", T - 50);
+    const stripe = new FakeStripe(a, b).paid("sub_B", "in_B", "pi_B", 1299);
+    const list = stripe.listSubscriptions.bind(stripe);
+    stripe.listSubscriptions = (customerId: string) => {
+      // X's run, between Y's read of B and Y's list.
+      stripe.payments.get("pi_B")!.refunded = 1299;
+      const s = stripe.subs.get("sub_B");
+      s.metadata = { ...s.metadata, [MARK_KEY]: "refunded" };
+      s.status = "canceled";
+      afterX(stripe);
+      return list(customerId);
+    };
+    return stripe;
+  };
+  {
+    const stripe = setUp();
+    const { deps, seen, row } = loggedDeps(stripe);
+    const { res, logged } = await run(checkoutEvent({ subscription: "sub_B" }), deps);
+    assertEquals(res.status, 200);
+    assertEquals(await res.json(), { ok: true, confirmed: false });
+    assertEquals(seen.mails, [], "no confirmation for the duplicate another run cancelled");
+    assertEquals(seen.recorded, ["evt_checkout_1"]);
+    assertEquals(stripe.log.filter((l) => l === "fetch sub_B").length, 2, `B is read again: ${stripe.log}`);
+    assert(!stripe.log.some((l) => /^(refund|mark|cancel) /.test(l)), "this run moves no money");
+    assertEquals(row.sub, "sub_A", "the row follows the kept one (G7 f)");
+    assertEquals(logged, []);
+  }
+  {
+    // A transient failure of that read answers 502 before any send, and nothing is recorded.
+    const stripe = setUp((s) => s.fail("fetch sub_B", new SubscriptionReadError(503)));
+    const { deps, seen } = loggedDeps(stripe);
+    const { res, logged } = await run(checkoutEvent({ subscription: "sub_B" }), deps);
+    assertEquals(res.status, 502);
+    assert(!stripe.log.includes("send"), stripe.log.join(", "));
+    assertEquals(seen.recorded, []);
+    assertEquals(logged, ["stripe-webhook: checkout.session.completed: the guard could not re-read (503)"]);
+  }
+  {
+    // Not a race: the list lags and leaves B out while B still reads live and unmarked. B's own
+    // confirmation still goes (the known limit of review M9, kept).
+    const a = stripeSub("sub_A", T - 100);
+    const b = stripeSub("sub_B", T - 50);
+    const stripe = new FakeStripe(a, b);
+    stripe.listAs = { object: "list", has_more: false, data: [a] };
+    const { deps, seen } = loggedDeps(stripe);
+    const { res } = await run(checkoutEvent({ subscription: "sub_B" }), deps);
+    assertEquals(await res.json(), { ok: true, confirmed: true });
+    assertEquals(seen.mails.length, 1);
+  }
+});
+
 Deno.test("the_notice_is_sent_once_on_the_marked_cancel", async () => {
   const a = stripeSub("sub_A", T - 100);
   const b = markedSub("sub_B", T - 50, "nothing_charged");
