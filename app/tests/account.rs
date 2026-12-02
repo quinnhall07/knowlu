@@ -1087,6 +1087,206 @@ fn delete_local_data_never_climbs_out_of_the_backups_root() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// ---- v0.4.4 D11: Delete my data deletes every homework-site login the vault uses (plan T8) ----
+//
+// A restored or moved vault's `config/ingest.yaml` names another profile's login targets, and after
+// v0.4.4 Sign in again saves there. So the wipe deletes, besides each derived target, every target the
+// config names that passes D3.3's guard (`credentials::is_own_login_target`), and never one it refuses.
+// Every test here touches the real Credential Manager, so each holds `CREDMAN_LOCK`, and every target it
+// writes is a generated name in its `Cleanup` guard, written and removed by the test itself.
+
+/// `config/ingest.yaml` holding a `coursework:` block per `(id, target)`, each written by the site
+/// table's own block writer (D1.3), so the file reads as setup would have written it for that target.
+#[cfg(windows)]
+fn write_coursework_config(vault: &std::path::Path, blocks: &[(&str, &str)]) {
+    use knowlu_engine::sites::{config_block, site, CONFIG_COMMENT};
+    let mut text = format!("{CONFIG_COMMENT}coursework:\n");
+    for (id, target) in blocks {
+        text.push_str(&config_block(site(id).expect("a site-table row"), 2, target, &[], &[]).expect("a config block"));
+    }
+    std::fs::create_dir_all(vault.join("config")).unwrap();
+    std::fs::write(vault.join("config").join("ingest.yaml"), text).unwrap();
+}
+
+/// D11's case. A vault restored from a backup is a new folder, so a new profile id, while its config
+/// still names the logins of the profile the backup was made under. Delete my data removes both: this
+/// profile's derived logins and the ones the config names. A login the config does not name, of a third
+/// profile on this computer, stays.
+#[cfg(windows)]
+#[test]
+fn deleting_my_data_also_removes_the_logins_a_restored_vaults_config_names() {
+    let _credman_guard = CREDMAN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    use knowlu::credentials::{exists, target_for, write};
+    let root = std::env::temp_dir().join(format!("knowlu-delete-restored-{}-{}", std::process::id(), line!()));
+    let _ = std::fs::remove_dir_all(&root);
+    let vault = root.join("Restored");
+    let data_dir = root.join("data");
+    std::fs::create_dir_all(vault.join("tasks")).unwrap();
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let id_for = |name: &str| knowlu::profiles::id_for(&root.join(name));
+    let (mine, backed_up, third) = (knowlu::profiles::id_for(&vault), id_for("Backed up"), id_for("Third"));
+    let named = [target_for(&backed_up, "zybooks"), target_for(&backed_up, "vhl")];
+    write_coursework_config(&vault, &[("zybooks", named[0].as_str()), ("vhl", named[1].as_str())]);
+
+    let session = format!("knowlu/test-delete-restored-{}-{}/session", std::process::id(), line!());
+    let derived = [target_for(&mine, "zybooks"), target_for(&mine, "vhl")];
+    let unnamed = target_for(&third, "zybooks");
+    let every: Vec<String> = [session.clone(), unnamed.clone()].into_iter().chain(derived.clone()).chain(named.clone()).collect();
+    let _cleanup = Cleanup(every.clone());
+    for target in &every {
+        write(target, "student@example.invalid", "not-a-real-login").expect("a scratch login");
+    }
+
+    knowlu::account::delete_local_data(&vault, &data_dir, None, &mine, None, &session);
+
+    assert!(!vault.exists(), "the vault is gone");
+    assert!(!exists(&session), "the session is gone");
+    for target in &derived {
+        assert!(!exists(target), "this profile's derived login {target} is gone");
+    }
+    for target in &named {
+        assert!(!exists(target), "the login the restored config names, {target}, is gone");
+    }
+    assert!(exists(&unnamed), "a login the config does not name was deleted");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// D3.3's guard, on Delete my data's config-named deletes: a config can be hand-edited to name any entry
+/// in Credential Manager, and Delete my data never deletes one Knowlu did not write. Each refused target
+/// is one this test writes under a generated name; it is still there afterwards, and the derived logins
+/// went as usual.
+///
+/// The guard's fourth refusal, the vault's own session target, is not a case here: Delete my data
+/// deletes that entry anyway, as the session, in its step before the logins, which T8 leaves as it was.
+/// So no store can show the guard keeping it. The rule itself is pinned in `tests/credential_guard.rs`.
+#[cfg(windows)]
+#[test]
+fn deleting_my_data_keeps_every_config_named_target_the_guard_refuses() {
+    let _credman_guard = CREDMAN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    use knowlu::credentials::{exists, target_for, write};
+    let (pid, line) = (std::process::id(), line!());
+    let root = std::env::temp_dir().join(format!("knowlu-delete-guard-{pid}-{line}"));
+    let _ = std::fs::remove_dir_all(&root);
+    let other = knowlu::profiles::id_for(&root.join("Another profile"));
+    let session = format!("knowlu/test-delete-guard-{pid}-{line}/session");
+    let cases = [
+        ("zybooks", format!("test-another-app-{pid}-{line}/{other}/zybooks"), "a target outside knowlu/"),
+        ("vhl", format!("knowlu/test-not-a-profile-{pid}-{line}/vhl"), "a middle part that is not a profile id"),
+        ("zybooks", target_for(&other, "vhl"), "a last part that is not its block's id"),
+    ];
+    for (i, (block, kept, why)) in cases.iter().enumerate() {
+        let vault = root.join(format!("case-{i}"));
+        let data_dir = root.join(format!("case-{i}-data"));
+        std::fs::create_dir_all(&data_dir).unwrap();
+        write_coursework_config(&vault, &[(*block, kept.as_str())]);
+        let mine = knowlu::profiles::id_for(&vault);
+        let derived = [target_for(&mine, "zybooks"), target_for(&mine, "vhl")];
+        let every: Vec<String> = [session.clone(), kept.clone()].into_iter().chain(derived.clone()).collect();
+        let _cleanup = Cleanup(every.clone());
+        for target in &every {
+            write(target, "student@example.invalid", "not-a-real-login").expect("a scratch login");
+        }
+
+        knowlu::account::delete_local_data(&vault, &data_dir, None, &mine, None, &session);
+
+        assert!(exists(kept), "{why}: the guard must keep {kept}, a target Knowlu did not write");
+        for target in &derived {
+            assert!(!exists(target), "{why}: this profile's derived login {target} still goes");
+        }
+        assert!(!exists(&session), "{why}: the session step is unchanged");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Still best effort: a config that cannot be read (YAML that does not parse, or bytes that are not
+/// UTF-8) names nothing, so only the derived logins go, and nothing panics. Another profile's login,
+/// written into the unreadable text, is not deleted.
+#[cfg(windows)]
+#[test]
+fn deleting_my_data_with_an_unreadable_config_still_removes_the_derived_logins() {
+    let _credman_guard = CREDMAN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    use knowlu::credentials::{exists, target_for, write};
+    let root = std::env::temp_dir().join(format!("knowlu-delete-unreadable-{}-{}", std::process::id(), line!()));
+    let _ = std::fs::remove_dir_all(&root);
+    let theirs = target_for(&knowlu::profiles::id_for(&root.join("Another profile")), "zybooks");
+    let named = format!("coursework:\n  zybooks:\n    credential_target: '{theirs}'\n");
+    let unreadable: [(&str, Vec<u8>); 2] = [
+        ("YAML that does not parse", format!("{named}  vhl: [\n").into_bytes()),
+        ("bytes that are not UTF-8", [named.as_bytes(), &b"# \xff\xfe\n"[..]].concat()),
+    ];
+    for (i, (what, bytes)) in unreadable.iter().enumerate() {
+        let vault = root.join(format!("case-{i}"));
+        let data_dir = root.join(format!("case-{i}-data"));
+        std::fs::create_dir_all(vault.join("config")).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::write(vault.join("config").join("ingest.yaml"), bytes).unwrap();
+        let mine = knowlu::profiles::id_for(&vault);
+        let derived = [target_for(&mine, "zybooks"), target_for(&mine, "vhl")];
+        let every: Vec<String> = [theirs.clone()].into_iter().chain(derived.clone()).collect();
+        let _cleanup = Cleanup(every.clone());
+        for target in &every {
+            write(target, "student@example.invalid", "not-a-real-login").expect("a scratch login");
+        }
+
+        knowlu::account::delete_local_data(&vault, &data_dir, None, &mine, None, "");
+
+        assert!(!vault.exists(), "{what}: the vault is gone");
+        for target in &derived {
+            assert!(!exists(target), "{what}: this profile's derived login {target} still goes");
+        }
+        assert!(exists(&theirs), "{what}: an unreadable config names nothing, so {theirs} stays");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// D11: the live wipe reads the config's logins while the vault is still there, and hands them to the
+/// wipe. `LiveDelete` needs the app's handle, so no test drives it; this pins its one method, in the
+/// source-text style this file uses for the live half of the mail steps.
+#[test]
+fn the_live_wipe_reads_the_configs_logins_and_hands_them_to_the_wipe() {
+    let src = std::fs::read_to_string("src/account.rs").expect("src/account.rs");
+    let at = src.find("impl DeleteSteps for LiveDelete").expect("LiveDelete's DeleteSteps");
+    let steps = &src[at..at + src[at..].find("\n}\n").expect("the end of the impl")];
+    let wipe = steps.split("fn delete_local_data(&mut self)").nth(1).expect("LiveDelete's delete_local_data");
+    let read = wipe.find("config_login_targets(&self.cs.vault)");
+    let call = wipe.find("delete_local_data_with_config_logins(");
+    assert!(read.is_some() && read < call, "the live wipe reads the config's logins, then wipes with them: {wipe}");
+}
+
+/// D11 item 2 (D7): `account.rs` reads a session through the credential interface and never names the
+/// engine's Windows reader, which exists only on Windows. So the file compiles on any system, and off
+/// Windows a session read answers the stub's named error.
+#[test]
+fn account_rs_reads_the_session_through_the_credential_interface() {
+    let src = std::fs::read_to_string("src/account.rs").expect("src/account.rs");
+    let named: Vec<&str> = src.lines().filter(|l| !l.trim_start().starts_with("//") && l.contains("wincred")).collect();
+    assert!(named.is_empty(), "account.rs's code names wincred: {named:?}");
+    let fns = top_level_fns(&src);
+    let load = fns.iter().find(|(n, _)| n == "load_session").map(|(_, b)| b.as_str()).expect("account.rs has load_session");
+    assert!(load.contains("knowlu_engine::credstore::system().read(target)"), "load_session reads through the interface: {load}");
+}
+
+/// D11 item 3 (D8.3): opening a URL is gated by system. On Windows it is today's code, `ShellExecuteW`
+/// and then `rundll32.exe`; anywhere else it is `open <url>`. The web-address check runs first on every
+/// system, and every `windows::` path in the file is inside the Windows half. No test opens anything:
+/// this reads the source, as the `explorer.exe` pin above does.
+#[test]
+fn opening_a_url_is_gated_by_system() {
+    let src = std::fs::read_to_string("src/account.rs").expect("src/account.rs");
+    let fns = top_level_fns(&src);
+    let open = fns.iter().find(|(n, _)| n == "open_in_browser").map(|(_, b)| b.as_str()).expect("account.rs has open_in_browser");
+    let (check, hand) = (open.find("only a web address can be opened"), open.find("open_web_address(url)"));
+    assert!(check.is_some() && check < hand, "the web-address check comes before either opener: {open}");
+    assert!(src.contains("#[cfg(windows)]\nfn open_web_address(url: &str)"), "the Windows opener is gated");
+    assert!(src.contains("#[cfg(not(windows))]\nfn open_web_address(url: &str)"), "the other systems' opener is gated");
+    let openers: Vec<&str> = fns.iter().filter(|(n, _)| n == "open_web_address").map(|(_, b)| b.as_str()).collect();
+    let [windows, other] = openers[..] else { panic!("two open_web_address, one per system: {openers:?}") };
+    assert!(windows.contains("ShellExecuteW(") && windows.contains("Command::new(\"rundll32.exe\")"), "{windows}");
+    assert!(other.contains("Command::new(\"open\")") && !other.contains("windows::"), "{other}");
+    let code = |s: &str| s.lines().filter(|l| !l.trim_start().starts_with("//")).map(|l| l.matches("windows::").count()).sum::<usize>();
+    assert_eq!(code(&src), code(windows), "every windows:: path in account.rs is inside the Windows opener");
+}
+
 /// **R-C1-57 (I4): the two halves really are one operation.** `attach_in`'s doc says a `cloud.yaml`
 /// naming a credential target that holds nothing is the state it exists to prevent — so when the
 /// session cannot be moved, the file it just wrote goes with it. Without that, `needs_account` is
