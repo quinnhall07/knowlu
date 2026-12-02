@@ -201,6 +201,11 @@ impl QuietReason {
     }
 }
 
+/// The exact `error` text every function answers, as a 503, when it could not reach the auth
+/// service to check the session (`_shared/db.ts`'s `AUTH_UNAVAILABLE`, H-11). Matched exactly, as
+/// [`GMAIL_NOT_CONFIGURED_DETAIL`] is, so any other 503 stays a per-item "the service refused".
+const AUTH_UNAVAILABLE_DETAIL: &str = "the session could not be checked; try again";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloudError {
     Transport(String),
@@ -222,6 +227,9 @@ impl CloudError {
             CloudError::Status { code: 402, .. } => "no entitlement",
             CloudError::Status { code: 403, .. } => "not allowed",
             CloudError::Status { code: 429, .. } => "rate limited",
+            CloudError::Status { code: 503, detail } if detail == AUTH_UNAVAILABLE_DETAIL => {
+                "the session could not be checked"
+            }
             CloudError::Status { .. } => "the service refused",
             CloudError::Body(_) => "an unreadable reply",
             CloudError::Quiet(reason) => reason.label(),
@@ -229,10 +237,16 @@ impl CloudError {
     }
 
     /// Does this answer every remaining item the same way? A session, an entitlement or a
-    /// permission problem does; a 429, a 5xx and a dropped connection do not. `Quiet` is Gmail's
-    /// own situation, never the account's session or entitlement, so it is not fatal either.
+    /// permission problem does, and so does the 503 whose body says the auth service could not
+    /// check the session (every call meets the same check); a 429, any other 5xx and a dropped
+    /// connection do not. `Quiet` is Gmail's own situation, never the account's session or
+    /// entitlement, so it is not fatal either.
     pub fn fatal(&self) -> bool {
-        matches!(self, CloudError::Status { code: 401 | 402 | 403, .. })
+        match self {
+            CloudError::Status { code: 401 | 402 | 403, .. } => true,
+            CloudError::Status { code: 503, detail } => detail == AUTH_UNAVAILABLE_DETAIL,
+            _ => false,
+        }
     }
 }
 
@@ -420,7 +434,8 @@ impl<'a> CloudModel<'a> {
         self
     }
 
-    /// Set once a call comes back 401, 402 or 403 (global: those answer every path alike), once any
+    /// Set once a call comes back 401, 402, 403 or the auth service's 503 (global: those answer
+    /// every path alike; [`CloudError::fatal`]), once any
     /// reply says `unavailable: "out of credit"` (L7, also global), or once
     /// a path on [`BATCH_PATHS`] answers `capped`. `enrich` prints it as one summary line instead
     /// of fifty identical per-item lines. A capped `/judge-event` alone leaves it `None`: the event
@@ -455,8 +470,8 @@ impl<'a> CloudModel<'a> {
     ///     make no request at all, and `enrich` prints ONE summary line naming the cap instead of
     ///     fifty `model failed` lines. `judge` still exits 0 — a spent cap is a normal outcome.
     ///     **Per path** (L3 Q-A): the task, event and email caps are separate on the server, so a
-    ///     capped `/judge-task` leaves `/judge-event` free to ask. Only a 401, 402 or 403 stops
-    ///     every path.
+    ///     capped `/judge-task` leaves `/judge-event` free to ask. Only a 401, 402, 403 or the auth
+    ///     service's 503 ([`CloudError::fatal`]) stops every path.
     ///   * `outcome: "low confidence"` with a `cause` — `below floor`, `incomplete`, `refused`,
     ///     `truncated`, `model failed`. The cause is the word, as before.
     ///   * anything else — `outcome` itself is the fallback, because a reply that names an outcome
@@ -1018,9 +1033,10 @@ pub fn resolve_mail(client: &CloudClient, batch: &ResolveBatch) -> Result<Vec<Re
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProbeOutcome {
     /// The arm may run: a 2xx, and every answer that is neither fatal nor transport — a 404 from a
-    /// deployment without `judge-rules`, a 429, a 5xx, an unreadable body.
+    /// deployment without `judge-rules`, a 429, any other 5xx, an unreadable body.
     Clear,
-    /// 401, 402 or 403, which answer every item the same way. `model.fatal()` is set to this label.
+    /// 401, 402, 403 or the auth service's 503 ([`CloudError::fatal`]), which answer every item the
+    /// same way. `model.fatal()` is set to this label.
     Fatal(&'static str),
     /// No HTTP answer at all (`CloudError::Transport`, already scrubbed of the bearer). Sets
     /// nothing on `model.fatal()`.
@@ -1030,8 +1046,9 @@ pub enum ProbeOutcome {
 impl CloudModel<'_> {
     /// Ask once, before the batch, whether this account can be judged at all.
     ///
-    /// `Some(reason)` for the three answers that will not change item by item — no session, no
-    /// entitlement, not allowed — and `None` for everything else, including "no network". The
+    /// `Some(reason)` for the answers that will not change item by item — no session, no
+    /// entitlement, not allowed, the session could not be checked — and `None` for everything
+    /// else, including "no network". The
     /// probe is `GET /judge-rules`, which every account may call, costs no model tokens and
     /// charges no cap. This answer, and its effect on `fatal()`, are unchanged by Q1 (a′):
     /// [`CloudModel::probe_outcome`] is the same call with the transport case reported on its own,
@@ -1049,7 +1066,7 @@ impl CloudModel<'_> {
 
     /// [`CloudModel::probe`], with a transport failure reported as [`ProbeOutcome::Transport`]
     /// rather than folded into "carry on" (Q1 (a′)). A fatal status sets `fatal()` exactly as
-    /// `probe()` always has; a transport failure, a 429 or a 5xx sets nothing.
+    /// `probe()` always has; a transport failure, a 429 or any other 5xx sets nothing.
     pub fn probe_outcome(&self) -> ProbeOutcome {
         match self.client.get("/judge-rules") {
             Ok(_) => ProbeOutcome::Clear,
@@ -1271,13 +1288,18 @@ mod tests {
     /// actually left the device. Non-blocking and polled against a deadline, so a regression that
     /// sends fewer requests fails the test and never hangs it.
     fn counting_loopback(replies: Vec<String>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        counting_loopback_codes(replies.into_iter().map(|body| (200, body)).collect())
+    }
+
+    /// [`counting_loopback`] with each reply's status code scripted too.
+    fn counting_loopback_codes(replies: Vec<(u16, String)>) -> (String, std::thread::JoinHandle<Vec<String>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         listener.set_nonblocking(true).expect("nonblocking");
         let port = listener.local_addr().expect("addr").port();
         let handle = std::thread::spawn(move || {
             use std::io::{BufRead, BufReader, Read, Write};
             let mut seen = Vec::new();
-            for body in replies {
+            for (code, body) in replies {
                 let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
                 let mut accepted = None;
                 while std::time::Instant::now() < deadline {
@@ -1312,7 +1334,7 @@ mod tests {
                 let _ = reader.read_exact(&mut buf);
                 seen.push(first);
                 let reply = format!(
-                    "HTTP/1.1 200 X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = stream.write_all(reply.as_bytes());
@@ -1360,6 +1382,132 @@ mod tests {
         assert_eq!(requests.len(), 1, "only the task's request left the device: {requests:?}");
         assert!(requests[0].contains("/judge-task"), "{requests:?}");
         assert!(answer.is_err(), "an Err, never an unsure verdict, so the uid stays pending: {answer:?}");
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // H-11 follow-up: the auth service's own 503 answers every item alike, so it is run-fatal.
+    // -----------------------------------------------------------------------------------------
+
+    /// `_shared/db.ts`'s `AUTH_UNAVAILABLE`, as `fail(503, …)` writes it.
+    const AUTH_OUTAGE_BODY: &str = r#"{"error":"the session could not be checked; try again"}"#;
+
+    /// Only the exact sentence on a 503 is fatal. Any other 503 (another body, none, the sentence
+    /// on another status, or the sentence nearly) keeps today's reading: retry the next item.
+    #[test]
+    fn only_the_auth_services_503_is_run_fatal() {
+        let outage = CloudError::Status { code: 503, detail: AUTH_UNAVAILABLE_DETAIL.to_string() };
+        assert!(outage.fatal());
+        assert_eq!(outage.label(), "the session could not be checked");
+        for other in [
+            CloudError::Status { code: 503, detail: String::new() },
+            CloudError::Status { code: 503, detail: "upstream overloaded".to_string() },
+            CloudError::Status { code: 503, detail: "the session could not be checked".to_string() },
+            CloudError::Status { code: 503, detail: "The session could not be checked; try again".to_string() },
+            CloudError::Status { code: 503, detail: GMAIL_NOT_CONFIGURED_DETAIL.to_string() },
+            CloudError::Status { code: 500, detail: AUTH_UNAVAILABLE_DETAIL.to_string() },
+        ] {
+            assert!(!other.fatal(), "{other:?}");
+            assert_eq!(other.label(), "the service refused", "{other:?}");
+        }
+    }
+
+    /// The engine's copy of the sentence is the cloud's, byte for byte: a reworded `AUTH_UNAVAILABLE`
+    /// would turn the outage back into one request per item with every other suite still green.
+    #[test]
+    fn the_auth_outage_sentence_is_the_clouds() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cloud/supabase/functions/_shared/db.ts");
+        let source = std::fs::read_to_string(&path).expect("the shared db source is in the repository");
+        let line = source
+            .lines()
+            .find(|l| l.trim_start().starts_with("export const AUTH_UNAVAILABLE ="))
+            .expect("db.ts exports no AUTH_UNAVAILABLE");
+        assert_eq!(
+            line.trim(),
+            format!("export const AUTH_UNAVAILABLE = \"{AUTH_UNAVAILABLE_DETAIL}\";"),
+            "the auth outage sentence drifted from db.ts"
+        );
+    }
+
+    /// The probe meets the outage: one request, `fatal()` names it, and a later task call on the
+    /// same model sends nothing. The loopback holds a spare verdict so a regression is answered and
+    /// counted, never refused.
+    #[test]
+    fn an_auth_outage_on_the_probe_sets_fatal_and_sends_nothing_more() {
+        use judge::Model;
+        let verdict = crate::ledger::dumps_value(&json!({ "verdict": { "course": "cs-100" }, "tier": 3 }));
+        let (base, handle) = counting_loopback_codes(vec![(503, AUTH_OUTAGE_BODY.to_string()), (200, verdict)]);
+        let client = client_at(base);
+        let model = CloudModel::new(&client);
+        assert_eq!(model.probe(), Some("the session could not be checked"));
+        assert_eq!(model.fatal(), Some("the session could not be checked"));
+        let item = judge::Item {
+            id: "task_1111111111".into(), rel_path: "tasks/hw.md".into(), title: "Homework 3".into(),
+            body: String::new(), source_uid: "blackboard:_1_1".into(), created_by: "blackboard".into(),
+            course: None, due: None, effort_hours: 1.0, effort_source: "inferred".into(),
+        };
+        let heuristics = judge::Heuristics {
+            course_map: Vec::new(), slice_hours: 1.0, weights: Default::default(), preferences: String::new(),
+        };
+        assert!(model.judge(&item, &heuristics, &judge::Verdict::default()).is_err());
+        let requests = handle.join().expect("the listener thread did not panic");
+        assert_eq!(requests.len(), 1, "the probe and nothing else: {requests:?}");
+    }
+
+    /// Partway through a batch: the first task call meets the outage and the second sends nothing.
+    #[test]
+    fn an_auth_outage_on_an_item_stops_the_rest_of_the_batch() {
+        use judge::Model;
+        let verdict = crate::ledger::dumps_value(&json!({ "verdict": { "course": "cs-100" }, "tier": 3 }));
+        let (base, handle) = counting_loopback_codes(vec![(503, AUTH_OUTAGE_BODY.to_string()), (200, verdict)]);
+        let client = client_at(base);
+        let model = CloudModel::new(&client);
+        let item = judge::Item {
+            id: "task_1111111111".into(), rel_path: "tasks/hw.md".into(), title: "Homework 3".into(),
+            body: String::new(), source_uid: "blackboard:_1_1".into(), created_by: "blackboard".into(),
+            course: None, due: None, effort_hours: 1.0, effort_source: "inferred".into(),
+        };
+        let heuristics = judge::Heuristics {
+            course_map: Vec::new(), slice_hours: 1.0, weights: Default::default(), preferences: String::new(),
+        };
+        assert!(model.judge(&item, &heuristics, &judge::Verdict::default()).is_err());
+        assert!(model.judge(&item, &heuristics, &judge::Verdict::default()).is_err());
+        let requests = handle.join().expect("the listener thread did not panic");
+        assert_eq!(requests.len(), 1, "only the first item's request left the device: {requests:?}");
+        assert_eq!(model.fatal(), Some("the session could not be checked"));
+    }
+
+    /// The whole judge arm: the probe meets the outage, the slot sends nothing else, the named line
+    /// says the session could not be checked, and the step still exits 0. The loopback holds the
+    /// replies a running arm would ask for, so a regression is counted, never refused.
+    #[test]
+    fn an_auth_outage_on_the_probe_ends_the_judge_arm_after_one_request() {
+        let v = std::env::temp_dir().join(format!("qo-cloudmodel-auth-outage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&v);
+        std::fs::create_dir_all(v.join("tasks")).expect("a scratch vault");
+        let no_scope = crate::ledger::dumps_value(&json!({
+            "items": [], "read": 0, "quiet": true, "reason": "no_gmail_scope", "more": false,
+        }));
+        let (base, handle) = counting_loopback_codes(vec![
+            (503, AUTH_OUTAGE_BODY.to_string()),
+            (200, no_scope),
+            (200, r#"{"messages":[],"mailboxes":[],"more":false}"#.to_string()),
+            (200, crate::ledger::dumps_value(&json!({ "proposals": [] }))),
+        ]);
+        let client = client_at(base);
+        let opts = crate::enrich::Options {
+            via: "local-runner", run_id: None, log_dir: None, limit: 10, budget: crate::enrich::BATCH_BUDGET,
+        };
+        let (code, lines) = crate::enrich::run_lines_with(&v, &opts, Some(&client));
+        let requests = handle.join().expect("the listener thread did not panic");
+        let _ = std::fs::remove_dir_all(&v);
+        assert_eq!(code, 0, "judge always exits 0: {lines:?}");
+        assert_eq!(requests.len(), 1, "the probe and nothing else: {requests:?}");
+        assert!(requests[0].starts_with("GET /functions/v1/judge-rules"), "{requests:?}");
+        assert_eq!(
+            lines[0], "judge: the service answered the session could not be checked; nothing was sent",
+            "{lines:?}"
+        );
+        assert!(!lines.iter().any(|l| l.contains("jwt-not-a-secret")), "the token never prints: {lines:?}");
     }
 
     // -----------------------------------------------------------------------------------------
