@@ -24,8 +24,9 @@
 //!    `{:?}`-printing it is a compile error rather than a leak into `runner-log.md`. The string
 //!    content is identical; only the container differs.
 //! 2. Python raises `LookupError` for both "not on Windows" and "no such credential". The first
-//!    arm is unreachable here — the whole module is `cfg(windows)` (see below) — so [`CredError`]
-//!    carries only the second, with a byte-identical message.
+//!    arm is unreachable here — the whole module is `cfg(windows)` (see below) — so the read
+//!    answers only the second, with a byte-identical message. "Not on Windows" is
+//!    [`CredError::NoStore`], which only `credstore`'s off-Windows stub answers.
 //! 3. A blob that is not valid UTF-16LE raises `UnicodeDecodeError` in Python (a *different*
 //!    exception type, uncaught by anything narrower than `except Exception`). Here it is
 //!    [`CredError::Blob`]. Both are fatal to the caller; neither is retried. Decoding stays
@@ -39,90 +40,27 @@
 //! away cleanly so the Linux cloud build never needs `advapi32`, and if the declaration in
 //! `lib.rs` ever loses its `cfg`, the inner gate keeps the Linux build green instead of turning
 //! one platform-specific file into a portability blocker.
+//!
+//! # Where the types live, and the other three calls (v0.4.4 T4a)
+//!
+//! [`Secret`], [`Credential`] and [`CredError`] moved to `credstore.rs`, which every system
+//! compiles, and are re-exported here so every path in use resolves as before. `credstore`'s
+//! Windows store calls this file. The app's write, exists and delete bodies moved here from
+//! `app/src/credentials.rs`, messages byte for byte, so the engine and the app share one
+//! implementation: [`write_credential`], [`credential_exists`] and [`delete_credential`].
 
 #![cfg(windows)]
 
 use std::ffi::c_void;
-use std::fmt;
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::GetLastError;
 use windows::Win32::Security::Credentials::{
-    CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC,
+    CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE,
+    CRED_TYPE_GENERIC,
 };
 
-/// A password, wrapped so it cannot be printed by accident.
-///
-/// There is no `Display`, and `Debug` redacts. The only way to reach the characters is
-/// [`Secret::expose`], which greps as a single obvious call site in any future diff.
-///
-/// This stops *accidental* logging. It does not scrub memory — the value goes on to an HTTP
-/// request body regardless, and Python holds it in an ordinary `str` for the same lifetime.
-#[derive(Clone)]
-pub struct Secret(String);
-
-impl Secret {
-    pub fn new(value: String) -> Self {
-        Secret(value)
-    }
-
-    /// The plaintext. Call this only where the secret is being *used* (an auth POST body), never
-    /// where it is being formatted.
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
-}
-
-/// Redacted by hand. Deriving `Debug` here would put the production zyBooks and VHL passwords
-/// into any `dbg!`, `unwrap()` panic message or `{:?}` log line that touched a [`Credential`].
-impl fmt::Debug for Secret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Secret(<redacted>)")
-    }
-}
-
-/// Python's `(username, password)` tuple.
-pub struct Credential {
-    /// Python: `cred.UserName or ""` — a null `UserName` becomes the empty string, never an error.
-    pub username: String,
-    pub password: Secret,
-}
-
-/// Manual, for the same reason as [`Secret`]'s. The username is shown: it is an account email,
-/// which the plan's own verification step printed, and hiding it would make a failed login
-/// undiagnosable.
-impl fmt::Debug for Credential {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Credential")
-            .field("username", &self.username)
-            .field("password", &self.password)
-            .finish()
-    }
-}
-
-/// Nothing in here ever holds credential material — that invariant is what makes `Debug` safe to
-/// derive on this type.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CredError {
-    /// Python: `LookupError(f"no credential {target!r} in Credential Manager (error {code})")`.
-    /// `code` is `GetLastError()` — 1168 (`ERROR_NOT_FOUND`) for the ordinary missing-credential
-    /// case, which is what the caller sees when the credential has not been written yet.
-    NotFound { target: String, code: u32 },
-    /// The blob was not valid UTF-16LE. Carries a fixed reason string, never any blob bytes.
-    Blob(&'static str),
-}
-
-impl fmt::Display for CredError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            // `{target!r}` in Python: single quotes around the target name.
-            CredError::NotFound { target, code } => {
-                write!(f, "no credential '{target}' in Credential Manager (error {code})")
-            }
-            CredError::Blob(why) => write!(f, "credential blob is not valid UTF-16LE ({why})"),
-        }
-    }
-}
+pub use crate::credstore::{CredError, Credential, Secret};
 
 /// Frees the buffer `CredReadW` allocated, on every exit path including an unwind.
 ///
@@ -199,7 +137,7 @@ unsafe fn fields_of(cred: &CREDENTIALW) -> Result<Credential, CredError> {
         unsafe { std::slice::from_raw_parts(cred.CredentialBlob, size) }
     };
 
-    Ok(Credential { username, password: Secret(decode_blob(bytes)?) })
+    Ok(Credential { username, password: Secret::new(decode_blob(bytes)?) })
 }
 
 /// Python's `blob.decode("utf-16-le")`, strict.
@@ -219,6 +157,60 @@ fn decode_blob(bytes: &[u8]) -> Result<String, CredError> {
     let units: Vec<u16> =
         bytes.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
     String::from_utf16(&units).map_err(|_| CredError::Blob("unpaired surrogate"))
+}
+
+/// NUL-terminated UTF-16, as every `Cred*W` call takes its target and user.
+fn nul_terminated(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Creates or replaces the generic credential at `target`. The blob is UTF-16LE and
+/// `CredentialBlobSize` is a count of **bytes** — the trap `blob_size_is_bytes_not_code_units`
+/// pins from the reading side; getting it wrong here fails silently on the vendor login three
+/// layers away. Moved from `app/src/credentials.rs` (v0.4.4 T4a); the message is that file's.
+pub fn write_credential(target: &str, user: &str, secret: &str) -> Result<(), CredError> {
+    let mut t = nul_terminated(target);
+    let mut u = nul_terminated(user);
+    let blob: Vec<u16> = secret.encode_utf16().collect();
+    let mut bytes: Vec<u8> = blob.iter().flat_map(|c| c.to_le_bytes()).collect();
+    let cred = CREDENTIALW {
+        Type: CRED_TYPE_GENERIC,
+        TargetName: windows::core::PWSTR(t.as_mut_ptr()),
+        CredentialBlobSize: bytes.len() as u32,
+        CredentialBlob: bytes.as_mut_ptr(),
+        Persist: CRED_PERSIST_LOCAL_MACHINE,
+        UserName: windows::core::PWSTR(u.as_mut_ptr()),
+        ..Default::default()
+    };
+    // SAFETY: every pointer in `cred` is to a local that outlives the call; the API copies.
+    unsafe { CredWriteW(&cred, 0) }
+        .map_err(|e| CredError::Write { target: target.to_string(), code: e.code().0 })
+}
+
+/// True when a credential with this target exists. Never returns or logs its contents. Moved
+/// from `app/src/credentials.rs` (v0.4.4 T4a).
+pub fn credential_exists(target: &str) -> bool {
+    let t = nul_terminated(target);
+    let mut ptr: *mut CREDENTIALW = std::ptr::null_mut();
+    // SAFETY: `t` is NUL-terminated and outlives the call; `ptr` is a valid out-parameter and is
+    // freed immediately, without ever being read.
+    unsafe {
+        if CredReadW(PCWSTR(t.as_ptr()), CRED_TYPE_GENERIC, Some(0), &mut ptr).is_err() || ptr.is_null() {
+            return false;
+        }
+        CredFree(ptr as *const c_void);
+    }
+    true
+}
+
+/// Removes the credential. A target that is not there is an error, not a silent success — a
+/// "cleared" login the user can still authenticate with is the worst possible outcome. Moved from
+/// `app/src/credentials.rs` (v0.4.4 T4a); the message is that file's.
+pub fn delete_credential(target: &str) -> Result<(), CredError> {
+    let t = nul_terminated(target);
+    // SAFETY: `t` is NUL-terminated and outlives the call.
+    unsafe { CredDeleteW(PCWSTR(t.as_ptr()), CRED_TYPE_GENERIC, None) }
+        .map_err(|e| CredError::Delete { target: target.to_string(), code: e.code().0 })
 }
 
 #[cfg(test)]
