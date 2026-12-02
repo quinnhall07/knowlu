@@ -370,8 +370,9 @@ pub fn runner_settings(path: &Path, name: &str) -> RunnerSettings {
 // F-23: the update times (v0.4.3 note D6; docs/plans/2026-12-01-v043-f23-update-times-plan.md)
 // ---------------------------------------------------------------------------------------------
 
-/// `state/schedule-changed.json`: per runner, when its times were last saved (`at`) and the list
-/// the file held before (`was`). Generated; [`expected_status`] reads it.
+/// `state/schedule-changed.json`: per runner, when its times were last saved (`at`) and the times
+/// on the list without a break since before any save in the last 24 hours (`was`). Generated;
+/// [`expected_status`] reads it.
 pub const SCHEDULE_CHANGED: &str = "schedule-changed.json";
 
 /// Every slot is a cloud judgment and a sign-in to each school site (D6, Question 3).
