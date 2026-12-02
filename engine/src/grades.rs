@@ -58,11 +58,13 @@ pub struct BundleCourse {
     pub error: Option<String>,
 }
 
-/// A vault course note, reduced to what matching needs: its slug and its `code:`.
+/// A vault course note, reduced to what matching needs: its slug, its `code:` and whether it is
+/// current (`status:` absent or `active`, as `term::ClassNote::is_current` reads it).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CourseRef {
     pub slug: String,
     pub code: String,
+    pub current: bool,
 }
 
 /// `kind:` of a grade note (spec §6).
@@ -174,13 +176,19 @@ impl Status {
 
 /// A bundle course's vault course: `membership.courseId`, else `course.courseId`, else
 /// `course.id`, each against the notes' `code:`; no match is `None`, never a guess (spec §6).
+/// Of two notes carrying one `code:`, the current one wins (v0.4.6 D8: a school that reuses a
+/// course id across terms).
 pub fn match_course<'a>(course: &BundleCourse, notes: &'a [CourseRef]) -> Option<&'a CourseRef> {
     let m = &course.membership;
     [&m["courseId"], &m["course"]["courseId"], &m["course"]["id"]]
         .into_iter()
         .filter_map(Value::as_str)
         .filter(|key| !key.is_empty())
-        .find_map(|key| notes.iter().find(|n| n.code == key))
+        .find_map(|key| {
+            let mut same = notes.iter().filter(|n| n.code == key);
+            let first = same.clone().next()?;
+            Some(same.find(|n| n.current).unwrap_or(first))
+        })
 }
 
 /// One column and the student's row for it (`None` when Blackboard has no row: an unattempted
@@ -401,6 +409,11 @@ fn meta_text(meta: &serde_yaml_ng::Mapping, key: &str) -> Option<String> {
     crate::yaml::get(meta, key).and_then(crate::yaml::text).filter(|s| !s.is_empty())
 }
 
+/// A current class note: `status:` absent, empty or `active` (`term::ClassNote::is_current`).
+fn is_current(meta: &serde_yaml_ng::Mapping) -> bool {
+    matches!(meta_text(meta, "status").as_deref().map(str::trim), None | Some("" | "active"))
+}
+
 /// The vault's course notes that carry a `code:`: slug from `slug:`, else the file stem.
 fn course_refs(vault: &Path) -> Vec<CourseRef> {
     notes_in(&vault.join("courses"))
@@ -409,7 +422,7 @@ fn course_refs(vault: &Path) -> Vec<CourseRef> {
             let meta = crate::ids::read_meta(&path)?;
             let code = meta_text(&meta, "code")?;
             let stem = path.file_stem()?.to_string_lossy().to_string();
-            Some(CourseRef { slug: meta_text(&meta, "slug").unwrap_or(stem), code })
+            Some(CourseRef { slug: meta_text(&meta, "slug").unwrap_or(stem), code, current: is_current(&meta) })
         })
         .collect()
 }
@@ -717,6 +730,9 @@ pub struct CourseGrade {
     pub pending: usize,
     pub fetched_at: Option<String>,
     pub entries: Vec<GradeEntry>,
+    /// The class is no longer current (v0.4.6 D8): its standing reads as final. Omitted when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ended: bool,
 }
 
 /// When the last capture ran, from `state/grades.json`; a missing or unreadable file is `None`.
@@ -768,20 +784,20 @@ pub fn course_grades(vault: &Path) -> Vec<CourseGrade> {
         return Vec::new();
     }
     let fetched = fetched_at(vault);
-    let mut courses: Vec<(String, String)> = notes_in(&vault.join("courses"))
+    let mut courses: Vec<(String, String, bool)> = notes_in(&vault.join("courses"))
         .into_iter()
         .filter_map(|path| {
             let meta = crate::ids::read_meta(&path)?;
             let stem = path.file_stem()?.to_string_lossy().to_string();
             let slug = meta_text(&meta, "slug").unwrap_or(stem);
             let title = meta_text(&meta, "title").unwrap_or_else(|| slug.clone());
-            Some((slug, title))
+            Some((slug, title, !is_current(&meta)))
         })
         .collect();
     courses.sort_by(|a, b| (a.1.to_lowercase(), &a.1, &a.0).cmp(&(b.1.to_lowercase(), &b.1, &b.0)));
     courses
         .into_iter()
-        .filter_map(|(slug, title)| {
+        .filter_map(|(slug, title, ended)| {
             let pairs = by_course.remove(&slug)?;
             if pairs.iter().all(|(n, _)| n.status == Status::Removed) {
                 return None;
@@ -809,6 +825,7 @@ pub fn course_grades(vault: &Path) -> Vec<CourseGrade> {
                 pending: standing.pending,
                 fetched_at: fetched.clone(),
                 entries: shown,
+                ended,
             })
         })
         .collect()
@@ -842,9 +859,9 @@ mod tests {
 
     fn crefs() -> Vec<CourseRef> {
         vec![
-            CourseRef { slug: "syn-110".into(), code: "_900110_1".into() },
-            CourseRef { slug: "syn-330".into(), code: "SYN-330-002-FA2026".into() },
-            CourseRef { slug: "other".into(), code: "_1_1".into() },
+            CourseRef { slug: "syn-110".into(), code: "_900110_1".into(), current: true },
+            CourseRef { slug: "syn-330".into(), code: "SYN-330-002-FA2026".into(), current: true },
+            CourseRef { slug: "other".into(), code: "_1_1".into(), current: true },
         ]
     }
 
@@ -907,7 +924,7 @@ mod tests {
 
     #[test]
     fn match_course_never_matches_an_empty_code() {
-        let notes = vec![CourseRef { slug: "blank".into(), code: String::new() }];
+        let notes = vec![CourseRef { slug: "blank".into(), code: String::new(), current: true }];
         let c = BundleCourse { membership: json!({"courseId": ""}), columns: vec![], grades: vec![], categories: None, error: None };
         assert_eq!(match_course(&c, &notes), None);
     }
@@ -1267,6 +1284,112 @@ mod tests {
         assert_eq!(Kind::parse("overall"), Some(Kind::Overall));
         assert_eq!(Kind::parse(Kind::Item.as_str()), Some(Kind::Item));
         assert_eq!(Kind::parse("x"), None);
+    }
+
+    // ---- test group 11 (v0.4.6 D8): the current class wins; `ended` ----
+
+    struct Scratch(std::path::PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A made-up vault in the Chicago zone with `courses/` and `grades/`; `courses` is
+    /// `(file, frontmatter)`.
+    fn scratch(name: &str, courses: &[(&str, &str)]) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("knowlu-grades-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for folder in ["courses", "grades", "config"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        std::fs::write(dir.join("config").join("ingest.yaml"), "timezone: America/Chicago\n").unwrap();
+        for (file, front) in courses {
+            std::fs::write(dir.join("courses").join(file), format!("---\n{front}---\n\nInvented for a test.\n")).unwrap();
+        }
+        Scratch(dir)
+    }
+
+    fn one_course_bundle(code: &str) -> Bundle {
+        let course = BundleCourse {
+            membership: json!({"courseId": code}),
+            columns: vec![json!({"id": "_71_1", "name": "Invented quiz", "score": {"possible": 10.0}})],
+            grades: vec![json!({"columnId": "_71_1", "score": 8.0})],
+            categories: None,
+            error: None,
+        };
+        Bundle {
+            schema: 1,
+            lms: "blackboard".into(),
+            host: "lms.example.test".into(),
+            fetched_at: "2027-01-20T15:00:00Z".into(),
+            user_id: "_1_1".into(),
+            courses: vec![course],
+        }
+    }
+
+    #[test]
+    fn when_two_class_notes_share_a_code_the_current_one_takes_the_grades() {
+        // The ended class sorts first by file name in one vault and last in the other.
+        for (name, old_file, new_file) in [("old-first", "a-old.md", "b-new.md"), ("new-first", "z-old.md", "b-new.md")] {
+            let v = scratch(
+                name,
+                &[
+                    (old_file, "title: \"QX 101 - Invented\"\nslug: qx-101\ncode: \"_7101_1\"\nstatus: archived\n"),
+                    (new_file, "title: \"QX 101 - Invented\"\nslug: qx-101-2027-01\ncode: \"_7101_1\"\nstatus: active\nterm: 2027-01\n"),
+                ],
+            );
+            let ctx = WriteContext::new(ACTOR, "local-runner");
+            let mut journal = Journal::new(&v.0);
+            let report = apply(&v.0, &one_course_bundle("_7101_1"), &ctx, &mut journal);
+            assert_eq!((report.matched, report.changed), (1, 1), "{name}: {report:?}");
+            assert!(v.0.join(note_path("qx-101-2027-01", "_71_1")).exists(), "{name}: the current class takes it");
+            assert!(!v.0.join(note_path("qx-101", "_71_1")).exists(), "{name}: the ended class takes nothing");
+        }
+    }
+
+    #[test]
+    fn match_course_prefers_the_current_note_of_two_with_one_code() {
+        let r = |slug: &str, current: bool| CourseRef { slug: slug.into(), code: "_7101_1".into(), current };
+        let c = BundleCourse { membership: json!({"courseId": "_7101_1"}), columns: vec![], grades: vec![], categories: None, error: None };
+        for notes in [vec![r("qx-101", false), r("qx-101-2027-01", true)], vec![r("qx-101-2027-01", true), r("qx-101", false)]] {
+            assert_eq!(match_course(&c, &notes).map(|n| n.slug.as_str()), Some("qx-101-2027-01"));
+        }
+        let two_ended = [r("qx-101", false), r("qx-101-2026-08", false)];
+        assert_eq!(match_course(&c, &two_ended).map(|n| n.slug.as_str()), Some("qx-101"), "else the first, as today");
+    }
+
+    #[test]
+    fn a_code_only_an_ended_class_carries_still_matches_it() {
+        let v = scratch("ended-only", &[("qx-101.md", "title: \"QX 101\"\nslug: qx-101\ncode: \"_7101_1\"\nstatus: archived\n")]);
+        let ctx = WriteContext::new(ACTOR, "local-runner");
+        let mut journal = Journal::new(&v.0);
+        let report = apply(&v.0, &one_course_bundle("_7101_1"), &ctx, &mut journal);
+        assert_eq!(report.matched, 1, "a grade the school changes late still lands");
+        assert!(v.0.join(note_path("qx-101", "_71_1")).exists());
+    }
+
+    #[test]
+    fn an_ended_class_reads_ended_and_ended_is_omitted_when_false() {
+        let v = scratch(
+            "ended-flag",
+            &[
+                ("qx-101.md", "title: \"QX 101 - Invented\"\nslug: qx-101\ncode: \"_7101_1\"\nstatus: archived\n"),
+                ("zz-210.md", "title: \"ZZ 210 - Invented\"\nslug: zz-210\ncode: \"_7210_1\"\nstatus: active\n"),
+                ("yy-300.md", "title: \"YY 300 - Invented\"\nslug: yy-300\ncode: \"_7300_1\"\n"),
+            ],
+        );
+        for (file, course) in [("a", "qx-101"), ("b", "zz-210"), ("c", "yy-300")] {
+            let text = format!("---\nid: grade_000000000{file}\ntype: grade\ncourse: {course}\nsource: blackboard\nkind: item\nstatus: graded\nscore: 8\npossible: 10\n---\n");
+            std::fs::write(v.0.join("grades").join(format!("{file}.md")), text).unwrap();
+        }
+        let grades = course_grades(&v.0);
+        let json: Vec<Value> = grades.iter().map(|g| serde_json::to_value(g).unwrap()).collect();
+        let ended = |slug: &str| json.iter().find(|g| g["course"] == slug).map(|g| g.get("ended").cloned());
+        assert_eq!(ended("qx-101"), Some(Some(json!(true))));
+        assert_eq!(ended("zz-210"), Some(None), "omitted when false");
+        assert_eq!(ended("yy-300"), Some(None), "no status reads as current");
     }
 
     #[test]
