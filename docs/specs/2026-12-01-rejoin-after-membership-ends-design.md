@@ -1,5 +1,7 @@
 # The way back after a membership ends: design note
 
+**Status, 2026-12-02:** Quinn answered §8's four questions; each answer is the line under its question, and Quinn's money-back ruling of that day replaces question 3. The plan is `docs/plans/2026-12-02-rejoin-after-membership-ends-plan.md`, which says which lines here assumed the old answer 3 and what it does instead.
+
 **Status, 2026-12-01:** round 1 `docs/reports/2026-12-01-rejoin-review.md`; re-review
 `docs/reports/2026-12-01-rejoin-re-review.md`, verdict PASS; open items applied as worded after the re-review; not
 reviewed again.
@@ -591,6 +593,7 @@ Four decisions, each with one recommendation and its reason. The numbers are the
    - *Reason:* the roadmap's queue exists because B2 and C1 edit the same file (`:1202-1204`), and this item edits
      nothing in `account.rs`: it calls the opener as it is, for a web address the opener's comment already names,
      and neither B2 nor C1 changes the opener (R6; U4, settled).
+   - Quinn, 2026-12-02: no queue. Calling `account.rs`'s browser opener unchanged does not put this item behind B2 and C1.
 2. **Should this section ship only after the guard's G2 and G7 are in production?** If it ships first, a student
    who restarts the app during the two-minute wait, or whose new subscription an old one's late event marks ended,
    can be shown the plans while a payment is still landing. Today's checkout would then let a second page through,
@@ -599,6 +602,7 @@ Four decisions, each with one recommendation and its reason. The numbers are the
    - *Reason:* R8's wait does not survive an app restart and the by-hand repair for a row left `canceled` over a
      live subscription has never been run, while the order costs nothing if the guard deploys as its question 6
      recommends (on its own, as soon as its staging proof passes).
+   - Quinn, 2026-12-02: yes. This item ships only after the guard's G2 and G7 are in production; the guard deploys on its own, ahead of the tag, once its staging proof passes.
 3. **A second yearly money-back inside 12 months.** The terms allow one money-back refund in any 12 months and say
    "Every condition is in this paragraph" (`site/terms.html:97`); that is P12 (the cloud design, `:1095-1098`). The
    offer's yearly line promises a "30-day money-back guarantee on each yearly charge" to every account
@@ -609,6 +613,7 @@ Four decisions, each with one recommendation and its reason. The numbers are the
      catalog's words (the v0.4.1 note's D13, the one catalog, `:560`).
    - *Reason:* the screen promises the guarantee on each yearly charge to every account, and with no outside
      customers yet the exception costs nothing today.
+   - Quinn, 2026-12-02, replacing this question: "I don't think they should be able to get their money back once every 12 months. Just the 30-day guarantee", and then, offered three choices, "First yearly charge only: the guarantee covers only the first yearly charge an account ever makes. Renewals are not refundable." The standing exception recommended above is not taken.
 4. **v0.4.2's tag would carry three Contract pieces (B2, C1 and this item). Does your 2026-11-30 ruling override
    the roadmap's two-piece limit (roadmap `:651-652, 1202-1207`), or does this item take the next tag?**
    - The roadmap lets only v0.4.2 carry two Contract pieces, B2 and C1, because they edit the same three files
@@ -626,6 +631,7 @@ Four decisions, each with one recommendation and its reason. The numbers are the
    - *If riding costs "first":* if C1 is in the tag, the tag waits at least 14 days after C1's terms email (the C1
      note, D6), and this item waits with it. If that is too late, the other order is this item in a tag ahead of
      B2 and C1, which moves them to the next number. That choice is yours; this note does not make it.
+   - Quinn, 2026-12-02: "It really doesn't matter. Just do the three." The controller's reading (a reading, not Quinn's words): the v0.4.2 tag carries B2, C1 and this item, and the fallback above, this item taking the next tag if it is not ready when B2 is, stays the default.
 
 ## 9. Review r1: what was done
 
