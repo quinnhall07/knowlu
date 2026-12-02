@@ -7,7 +7,7 @@ if (-not $Source) { throw "pass -Source <vault folder>: this repository holds no
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $dest = Join-Path $env:LOCALAPPDATA "knowlu\scratch\$stamp"
 New-Item -ItemType Directory -Force $dest | Out-Null
-foreach ($f in @('tasks','approvals','archive','courses','issues','info','state','config','profile')) {
+foreach ($f in @('tasks','approvals','archive','courses','issues','info','state','config','profile','commitments','grades')) {
     $src = Join-Path $Source $f
     if (Test-Path $src) { Copy-Item -Recurse -Force $src (Join-Path $dest $f) }
 }
