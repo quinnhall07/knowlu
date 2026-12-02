@@ -468,12 +468,12 @@
   function timesInputsHtml(times) {
     var n = Math.max(3, times.length), fieldsHtml = "";
     for (var i = 0; i < n; i++) {
-      var t = times[i] || "", label = h(TIME_NAMES[i] || "Update " + (i + 1));
+      var t = times[i] || "", name = TIME_NAMES[i] || "Update " + (i + 1);
       if (t.length === 4 && /^\d:\d\d/.test(t)) { t = "0" + t; }
       if (t && !(t.length === 5 && /^([01]\d|2[0-3]):[0-5]\d/.test(t))) {
-        fieldsHtml += '<input class="field wk-t" type="text" data-time aria-label="' + label + '" value="' + h(t) + '">';
+        fieldsHtml += '<input class="field wk-t" type="text" data-time aria-label="' + h(name) + '" value="' + h(t) + '">';
       } else {
-        fieldsHtml += '<input class="field wk-t" type="time" data-time aria-label="' + label + '" value="' + h(t) + '">';
+        fieldsHtml += '<input class="field wk-t" type="time" data-time aria-label="' + h(name) + '" value="' + h(t) + '">';
       }
     }
     return fieldsHtml;
