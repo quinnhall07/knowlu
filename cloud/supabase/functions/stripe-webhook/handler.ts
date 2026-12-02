@@ -479,7 +479,10 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
           return fail(502, "the account's subscriptions could not be checked");
         }
       }
-      duplicate = again !== null && (carriesMark(again) || isEnded(again?.status));
+      // Review N1: a re-read refused or answered 404 falls back on the mark the whole list showed.
+      duplicate = again !== null
+        ? (carriesMark(again) || isEnded(again?.status))
+        : (guarded.markedOnList?.has(sub.id) ?? false);
     }
     return await confirmSubscription(
       event?.data?.object,
@@ -523,12 +526,15 @@ interface GuardRun {
  * did not run, was refused or not whole, or shows none of the account's live. `settled` holds the
  * duplicates this run marked or cancelled, which get no confirmation. `live` holds the ids a whole list
  * showed not ended and without the mark, or `null` when the list did not run, was refused or not whole
- * (review M1; a marked one is left out so its checkout reads it again, review R2 item 2).
+ * (review M1; a marked one is left out so its checkout reads it again, review R2 item 2). `markedOnList`
+ * holds the ids that whole list showed carrying the mark, `null` wherever `live` is: a checkout whose
+ * re-read is refused or answers 404 is still a duplicate when the list showed it marked (review N1).
  */
 interface GuardSeen {
   kept: Json | null;
   settled: Set<string>;
   live: Set<string> | null;
+  markedOnList: Set<string> | null;
 }
 
 /** A failure the handler logs as "left as they are": the reason, then the status when there is one. */
@@ -552,7 +558,7 @@ function leftLine(accountId: string, reason: LeaveReason, failure: Failure | nul
  */
 async function guardAndRow(run: GuardRun, deps: Deps): Promise<GuardSeen> {
   const { type, accountId } = run;
-  const unlisted: GuardSeen = { kept: null, settled: new Set(), live: null };
+  const unlisted: GuardSeen = { kept: null, settled: new Set(), live: null, markedOnList: null };
   const left = (reason: LeaveReason, failure: Failure | null = null) =>
     console.error(leftLine(accountId, reason, failure));
 
@@ -626,6 +632,7 @@ async function guardAndRow(run: GuardRun, deps: Deps): Promise<GuardSeen> {
     live: new Set(
       list.subscriptions.filter((s) => !isEnded(s.status) && !carriesMark(s.subscription)).map((s) => s.id),
     ),
+    markedOnList: new Set(list.subscriptions.filter((s) => carriesMark(s.subscription)).map((s) => s.id)),
   };
   const result = await runGuard(accountId, list.subscriptions, calls);
 

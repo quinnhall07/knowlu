@@ -2715,6 +2715,36 @@ Deno.test("a_duplicate_marked_by_a_concurrent_run_gets_no_confirmation", async (
   assertCleanLines(logged);
 });
 
+Deno.test("a_duplicate_the_list_showed_marked_gets_no_confirmation_when_its_re_read_is_refused", async () => {
+  // Review N1: as R2 item 2, and B's own re-read is refused as well. The whole list has already shown B
+  // carrying the mark, so the mark it showed decides: no confirmation (G8).
+  const a = stripeSub("sub_A", T - 100);
+  const b = stripeSub("sub_B", T - 50);
+  const stripe = new FakeStripe(a, b).paid("sub_B", "in_B", "pi_B", 1299);
+  const list = stripe.listSubscriptions.bind(stripe);
+  stripe.listSubscriptions = (customerId: string) => {
+    // X's run, between Y's read of B and Y's list: refunded and marked, the cancel still to come.
+    stripe.payments.get("pi_B")!.refunded = 1299;
+    const s = stripe.subs.get("sub_B");
+    s.metadata = { ...s.metadata, [MARK_KEY]: "refunded" };
+    stripe.fail("fetch sub_A", new SubscriptionReadError(403));
+    stripe.fail("fetch sub_B", new SubscriptionReadError(403));
+    return list(customerId);
+  };
+  const { deps, seen } = loggedDeps(stripe);
+  const { res, logged } = await run(checkoutEvent({ subscription: "sub_B" }), deps);
+  assertEquals(res.status, 200);
+  assertEquals(await res.json(), { ok: true, confirmed: false });
+  assertEquals(seen.mails, [], "no confirmation for a duplicate the list showed marked");
+  assertEquals(seen.recorded, ["evt_checkout_1"]);
+  assert(!stripe.log.some((l) => /^(refund|mark|cancel) /.test(l)), "this run moves no money");
+  assertEquals(logged, [
+    LEFT_LINE("Stripe refused a read, 403"),
+    "stripe-webhook: checkout.session.completed: the guard could not re-read (403)",
+  ]);
+  assertCleanLines(logged);
+});
+
 Deno.test("the_notice_is_sent_once_on_the_marked_cancel", async () => {
   const a = stripeSub("sub_A", T - 100);
   const b = markedSub("sub_B", T - 50, "nothing_charged");
