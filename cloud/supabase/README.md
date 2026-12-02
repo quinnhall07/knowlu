@@ -162,11 +162,59 @@ Order, per project:
 - **The 409s** on `POST /billing-checkout`: a plan name from a build older than v0.4.1 (`monthly`,
   `academic_year`): "Update Knowlu"; an amount or terms version that differs from the catalog's: prices
   or terms have changed, look again; an account that already has a live subscription (`active`,
-  `trialing`, `past_due`, `unpaid`); and a free tester account.
+  `trialing`, `past_due`, `unpaid`), whether the account's row names it or Stripe lists it on the
+  account's stored customer (the webhook may not have written the row yet); and a free tester account.
+  Stripe's list is read whole: a refused or partial list answers 502 and writes nothing, and the list is
+  asked only of a stored customer, whichever account id its subscriptions carry.
 - **One open page.** Before it creates a session, `POST /billing-checkout` expires every Checkout Session
   that customer still has open, so two pages opened before either is paid cannot both be paid. A failure
-  there answers 502 and writes nothing: no consent row, no session. It does not cover two requests in the
-  same instant, or a page paid seconds before the webhook records it (design note D5).
+  there answers 502 and writes nothing: no consent row, no session. Two limits remain, and the guard
+  narrows each (next bullet). Two requests in the same instant: a customer is stored only where the account
+  holds none and the request that loses reads back the stored one, lists its subscriptions and expires its
+  open pages, so both requests work on one customer; but a page the other request opens after that list can
+  still be paid. A page paid seconds before the webhook records it: Stripe's own list shows that
+  subscription live to the next checkout (a list that lags can still let one through). The webhook's
+  guard cancels any second subscription that is paid anyway.
+- **The second-subscription guard** (`stripe-webhook/guard.ts`, `guard_stripe.ts`; design note
+  `docs/specs/2026-12-01-second-subscription-guard-design.md`). On a subscription event, a completed
+  checkout or a failed invoice (not the trial reminder), the webhook lists the account's stored Stripe
+  customer's subscriptions and, if two or more are the account's (`metadata.account_id`) and not ended,
+  keeps the earliest by `created` (a tie goes to the smaller id), whatever its plan or status. It acts only
+  when the kept one is `active` or `trialing` and not set to cancel, on the list and again on its own read;
+  otherwise it changes nothing and writes one "left as they are" line. For each later one, after a read of
+  its own, it refunds what remains of every payment behind a paid invoice above nothing (the refund's
+  idempotency key is the payment and the amount), marks the subscription `knowlu_duplicate` as
+  `nothing_charged`, `refunded` or `held` (a refund Stripe refused), and cancels it at once with no
+  invoice and no proration. A refused refund or mark does not stop the cancel. The kept subscription's own
+  read is then written to `entitlements`, and the row is pointed at the kept one if it named another.
+  A subscription carrying the mark never writes the row, and an ended event does not write over a live
+  subscription. **A guard write stamps the row with the function's own clock when the read returned, not the
+  event's `created`** (never earlier than the row's stamp), so every event made before that read is stale
+  after it; the migration's comment on `updated_at` (`20260910000100_accounts.sql:93-94`) is not edited.
+  - *Mail.* The student gets one notice, on the marked subscription's `customer.subscription.deleted`, to
+    the account's own address: what was kept, what was cancelled and what happened to the money. For
+    `refunded` it says the charge is refunded to the card or account paid with; it does not say "in full",
+    because the sandbox read (`docs/reports/2026-12-02-guard-g0-sandbox-read.md`, U1) showed a whole charge
+    refunded but a charge with no tax, so tax coming back is not shown. For `held` it asks the student to
+    reply. A refunded yearly duplicate says the refund is for Knowlu's mistake and is not a money-back
+    refund. A marked subscription gets no confirmation and no trial reminder. A checkout confirmation is not
+    sent for a subscription another delivery already marked or cancelled: when the guard's whole list no
+    longer shows the checkout's subscription as live, the webhook reads it again first. A subscription that
+    carries the mark is never counted as live for that check. (A list that still shows it live under lag
+    sends the confirmation.)
+  - *Failures.* A failure that may clear (the network, a 5xx, a 429, Stripe's "key in use" on a refund)
+    answers 502 with nothing recorded, so Stripe redelivers; every step is safe to repeat. A definite refusal
+    of a read leaves every subscription as it is. A subscription on a customer other than the stored one
+    (or no stored customer) is never touched.
+  - *Log lines to watch* (each names the account id or the event type, a step, a status and Stripe's error
+    code, never a Stripe id or an address): `stripe-webhook: <account id>: two live subscriptions were left
+    as they are (<reason>[, <status>])`, with the reason one of: the first is not active or trialing on its
+    own read; the first is set to cancel; a subscription on another customer; the list was not whole; Stripe
+    refused a read; the cancel was refused. `stripe-webhook: <account id>: a second subscription was
+    cancelled (<outcome>)`. `stripe-webhook: <event type>: the guard could not refund (<status>[, <code>])`,
+    `could not mark (<status>)`, and the 502s `the guard could not <step> (<status or network>)` and
+    `the guard could not re-read (<status or network>)`. Every "left as they are" line and every "could
+    not mark" line is settled by hand (below); a duplicate whose mark was refused gets no notice.
 - **Deleting an account.** `DELETE /account` asks Stripe before it deletes anything. It reads the stored subscription and
   lists the customer's subscriptions, sets every one that can still charge to cancel at its period's end, and treats a
   subscription that has ended, or one Stripe does not know, as nothing to cancel. Any other answer from Stripe stops the
@@ -178,8 +226,9 @@ Order, per project:
 - **`stripe-webhook`** handles six event types: `checkout.session.completed`,
   `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`,
   `customer.subscription.trial_will_end` and `invoice.payment_failed`. Every other type is answered 200
-  and dropped. It sends two emails of its own: the subscribe confirmation on `checkout.session.completed`
-  (note D6b) and the reminder before a trial's first charge on `trial_will_end` (D6). When it reads a
+  and dropped. It sends three emails of its own: the subscribe confirmation on `checkout.session.completed`
+  (note D6b), the reminder before a trial's first charge on `trial_will_end` (D6), and the guard's notice
+  of a cancelled duplicate. When it reads a
   subscription, only Stripe's 404 means none; any other failed read answers 502, so Stripe redelivers.
 - **The move** (note D14 in the same design note). `billing-jobs`, run daily, emails a subscriber on a `KEPT` entry whose rule is
   `move` `noticeDays` (7 to 24) before a renewal, marks the subscription, then moves it to the key's
@@ -189,20 +238,38 @@ Order, per project:
   `account` holds the delete's Stripe reads (`account/stripe_delete.ts`) and is deployed with them when it, or a `_shared`
   module it imports, changes.
 - **A refund by hand.** No code turns a refund into a change of access, and a refund in Stripe does not end a
-  subscription. Every refund is made on Quinn's word, in this order: refund the charge in Stripe; settle what
-  happens to the subscription, as below; read back Stripe and `entitlements`.
+  subscription. Every refund made by hand is on Quinn's word, in this order: refund the charge in Stripe;
+  settle what happens to the subscription, as below; read back Stripe and `entitlements`. (The guard's own
+  refund of a duplicate is the one the code makes, above.)
   - *The yearly money-back, and the terms' case (d):* the terms end access the day of the refund. Cancel that
-    subscription **immediately**, not at its period's end, and read back `canceled` from both.
+    subscription **immediately**, not at its period's end, and read back `canceled` from both. A refund on a
+    subscription marked `knowlu_duplicate` is a refund for Knowlu's error, never a money-back refund.
   - *The terms' cases (a) to (c):* the terms do not end access. Ask the student whether they are keeping Knowlu,
     and cancel immediately only if they are not. Under (a) the subscription should already be cancelled: read it back.
-  - *A second subscription on one account* (case (b); the open-page rule's limit above): refund and cancel
-    immediately the one the student does not want; if they do not say, the one whose id is not the account's stored
-    `stripe_subscription_id`. `entitlements` must then show the kept subscription's id and a live status. The
-    webhook writes that row from the newest event of any of the account's subscriptions, so the cancel can leave it
-    `canceled`. If it does, add one new metadata key to the kept subscription in Stripe, never editing or removing
-    `account_id`: the update event writes the row again. Read back once more. If the row still reads `canceled`,
-    stop: write to the student that day and take it to Quinn. This repair is read from the code and has not been
-    run; the webhook guard planned for v0.4.2 replaces it.
+  - *A second subscription on one account* (case (b)). The webhook's guard (above) refunds, marks and cancels
+    the later one itself, so what stays by hand is what it leaves, each on Quinn's word in this order. For a
+    yearly charge, "as question 2 rules" is: refunded in full as Knowlu's error, never a money-back refund.
+    1. *A duplicate on an account deleted before the guard ran.* It is found only when the student writes in:
+       the webhook drops a deleted account's events without a log line. Both subscriptions should already be
+       set to cancel at period end, if the delete's list showed them; read that back, and set any that is not.
+       Refund the later one's charge: case (a) or (b) for a 4-week charge, and for a yearly one as question 2
+       rules.
+    2. *An outcome of `held`.* The refund was refused (a disputed charge, a refund Stripe would not make, or a
+       key without the refund right). The notice has asked the student to reply, and the refund follows their
+       reply: case (b) for a 4-week charge, and for a yearly one as question 2 rules.
+    3. *Every "left as they are" line, and every "could not mark" line.* The first means the kept one is not
+       in the clear state on its own read, a subscription sits on a customer the account does not store, the
+       list was not whole, Stripe refused a read, or a cancel was refused. The second means the duplicate was
+       cancelled and its outcome line says what happened to the money, but no notice went. Quinn writes to
+       the student with the notice's words.
+    4. *A student who wanted the other plan.* Refund and cancel the kept one by hand, then the student
+       subscribes again. For a few seconds after the cancel, the checkout's list may still show the old one
+       live and refuse the new checkout; pressing again works.
+    5. *A duplicate the student cancelled at once before the guard saw it* (at link.com, say). It is not live,
+       so the guard never sees it. Refund it on request: case (b) for a 4-week charge, and for a yearly one
+       as question 2 rules.
+    6. *What Link does on its own:* its refunds and its disputes (`site/terms.html`).
+    7. *The yearly money-back on the kept subscription,* as the terms give it, in the first bullet above.
 - **Changing a price** is the written procedure in `docs/reference/price-change.md`.
 
 ## Testing
