@@ -943,7 +943,7 @@ check that shows the task did what it rests on.
 | C5 | D4.4's and D6.3's arms, and D9 | Amendment (3); amendment (4), onboarding's steps again, the asks among them; the contract-list rule for `approvals.rs` | `approvals.rs` tests; test group 8, last four cases |
 | C6 | D4.2's place in `rank` | Amendment (3); the cap and the first-day rule (`CLAUDE.md`; `cli.rs:942`) | C16's `rank` cases; the golden tests unchanged |
 | C7 | D5.3 (c) with step 4, and D5.6 | Amendment (4); Q8 | Test groups 9 and 10 |
-| C8 | D5.5 | Ruling 18 as the T-04 plan leaves it to the core (T-04 plan `:69`, main) | Test group 9, last case |
+| C8 | D5.5 | Ruling 18 as the T-04 plan leaves it to the core (the T-04 plan, where it leaves `judge` to the core; cited by place since its r3 of 2026-12-02 moved its lines) | Test group 9, last case |
 | C9 | D8 | Amendment (3): "their grade notes stay as they are and read as final" | Test group 11 |
 | C10 | D7; group 7's coursework case | Amendment (4); ruling 18, "reuse onboarding's source steps"; D6.3, cleared work never comes back | Test group 12; the `status: active` twin of `archived_note_is_left_alone` |
 | C11 | D2.5 | Amendment (2): "Every class note Knowlu makes from v0.4.6 on carries a `term:` field" | Test group 4 (wizard); test group 9 (wizard vault) |
@@ -1131,7 +1131,7 @@ worth a fresh look, and two design documents describe the asks as they were befo
 | `CLAUDE.md`'s list of example agent actors | No | It gives examples. No `CLAUDE.md` edit is planned; the two new actors are documented in `docs/reference/engine-commands.md` at C17 |
 
 **Text the app shows.**
-- The T-04 confirm in v0.4.3 reads "Its 3 open tasks stay on your list" (T-04 plan `:57-58`, main). It is still true.
+- The T-04 confirm in v0.4.3 reads "Its 3 open tasks stay on your list" (the T-04 plan, step 5, the confirm's words). It is still true.
   From v0.4.6 those tasks are offered on the leftovers card, and none leaves the list unless the student clears it.
 
 **Design documents that describe the old rule.** These are neither signed nor policy, and they are listed so they

@@ -210,7 +210,8 @@ answer on Drafts A and C (P1; answered 2026-12-02, no longer a step) → the liv
 off the chain.
 
 **Files that force an order.**
-- `engine/src/coursework.rs`: T1 (test module only), T3, T4b, T5.
+- `engine/src/coursework.rs`: v0.4.3's T16 if it lands first (attributes only: `#[cfg_attr(not(windows), allow(dead_code))]` on eight
+  items, which T4b removes with its `cfg` removals; the M-03 plan's change 2), T1 (test module only), T3, T4b, T5.
 - `engine/src/sites.rs`: T0 (stub), T2b, T5.
 - `engine/src/lib.rs`: T0 only.
 - `engine/src/credstore.rs`: T0 (stub), T4a.
@@ -344,6 +345,7 @@ The spec's §7 items 17 and 18 (`:1427-1438`), run before T5 is dispatched.
 
 ### T2b. The table — `implementer` (Opus 5.5, high, P11); `reviewer`, and `contract-reviewer` on the hosts and `url_allowed`
 
+- **Added 2026-12-02 (v0.4.7 plan, R2; spec `docs/specs/2026-12-02-open-on-a-task-design.md`, D6).** If `engine/src/links.rs` exists on `main`, `sites.rs`'s rows' `hosts` replace `links::HOMEWORK_HOSTS`, and `engine/tests/task_links.rs`'s matcher cases must pass unchanged. The fold's edits to `links.rs` and `task_links.rs` are `contract-engineer`'s, and `contract-reviewer` reads them. If v0.4.7's T0 found VHL's dashboard host varies, `links.rs` keeps `*.vhlcentral.com` as its own opening-only extra beside `sites.rs`'s rows, and `SITES` is unchanged: its VHL hosts stay the two exact password hosts. T2b was already built when this line was added, so the fold falls to T5 or to whichever lane lands second.
 - **Change.** `engine/src/sites.rs`: D1 (spec `:61-94`), D1.3, D2.1's rule and D9.2's words.
   - A `Site` row with the spec's fields (`:77-91`): `id`, `name`, `logo`, `hosts`, `login` (two labels, or none),
     `reader` (one of two, or none), `mapping_field`, `redact_allow`, `config_defaults`, `ignore_seed`,
@@ -482,6 +484,7 @@ The spec's §7 items 17 and 18 (`:1427-1438`), run before T5 is dispatched.
 ### T5. Add's block writer, the sign-in signal and the read — `implementer` (Opus 5.5, high); `reviewer` and `contract-reviewer`
 
 Dispatched only after C17 and C18 have answered as expected.
+- **Added 2026-12-02 (v0.4.7 plan, R2; spec `docs/specs/2026-12-02-open-on-a-task-design.md`, D6).** If `engine/src/links.rs` exists on `main`, `sites.rs`'s rows' `hosts` replace `links::HOMEWORK_HOSTS`, and `engine/tests/task_links.rs`'s matcher cases must pass unchanged. The fold's edits to `links.rs` and `task_links.rs` are `contract-engineer`'s, and `contract-reviewer` reads them. If v0.4.7's T0 found VHL's dashboard host varies, `links.rs` keeps `*.vhlcentral.com` as its own opening-only extra beside `sites.rs`'s rows, and `SITES` is unchanged: its VHL hosts stay the two exact password hosts.
 - **Change.**
   - **Add's block (D4.2, D4.3).** `coursework::add_source_block(vault, id, target)`, beside `write_mapping`
     (`:1460`), reusing `find_key`, `block_end` and `child_indent` (`:1394-1430`) and `pystr::read_text` /
@@ -759,7 +762,7 @@ Anything the plan changes from the spec is in the last column, with the decision
 | C17, C18 | §7 items 17, 18 | — | One wrong-password discovery run per site before T5 | Recorded in the lane's ledger, error lines only |
 | T1 | §4 "The pins"; D9.2's pin | — | Tests only; pass on `main`; run steps by injected readers | The discovery no-target pin already exists (P17); `FEEDS` is pinned in T3 |
 | T2a | D2 | Q1 | Every check D2 lists | Split from T2 and given to `contract-engineer`, because Q1 put the file on the list |
-| T2b | D1, D1.3, D2.1's matcher, D9.2's words | Q5 | The fields, the two rows, `config_block` byte-pinned, `yamlemit` the one emitter | `implementer` at high (P11); the API's names and types are fixed in the row, so T2a and T2b build in parallel |
+| T2b | D1, D1.3, D2.1's matcher, D9.2's words | Q5 | The fields, the two rows, `config_block` byte-pinned, `yamlemit` the one emitter | `implementer` at high (P11); the API's names and types are fixed in the row, so T2a and T2b build in parallel. *(Added 2026-12-02, v0.4.7 plan R2: if `engine/src/links.rs` is on `main`, the rows' `hosts` replace `links::HOMEWORK_HOSTS`; see T2b and T5.)* |
 | T3 | D1.2, D1.4, D2.1 | Q5 | The loop, defaults, names, `FEEDS` test, the refusal on all three calls, the 307 test | The "credential not read" test moves to T4b, which has the fake store |
 | T4a | D7 items 1, 2, 4, 5; D3.3 | Q1, Q2 | The trait, the stub's own kind, the guard in `credentials.rs` | Starts now (Q2, P1); Windows bodies move into `wincred.rs` (P9); `credentials.rs` test file gets its lock (P14) |
 | T4b | D7 item 3, D7.4 | Q2 | The store passed as an argument, the run's session read at `coursework.rs:1923` included; the stubs gone; D7.4's off-Windows line | `resolve` keeps its signature beside `resolve_with` (P7); wrappers keep test calls (P8) |
