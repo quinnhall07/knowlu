@@ -1,5 +1,7 @@
 # `site.yml` on its own `site` environment
 
+**Status, 2026-12-02:** Quinn answered questions 1 to 4, each as recommended (the answers are under each question); the plan is `docs/plans/2026-12-02-site-environment-plan.md`.
+
 **Status:** 2026-12-01. Round 1: `docs/reports/2026-12-01-site-env-review.md`; re-review:
 `docs/reports/2026-12-01-site-env-review-r2.md`, verdict PASS (R2-2 and R2-3 are in questions 3 and 4(a); R2-1's
 fix is for the plan). Open items applied as worded after the re-review; not reviewed again.
@@ -293,9 +295,11 @@ numbers; question 4 keeps its parts (a) and (b), because this note and both revi
 1. **Who creates the `site` environment?** Recommended: the main session, on your word, with D6's calls, and the
    read-back pasted into the PR. Reason: the read-back is the proof either way, and the session's copy is exact.
    Your own clicks (D6's list) do the same in about two minutes.
+   - Quinn, 2026-12-02: the main session creates the `site` environment, on Quinn's word (now given), with D6's calls, and the read-back is pasted into the PR.
 2. **The reviewer rule (D1).** Recommended: yes, you as the one reviewer, self-review allowed, administrators'
    bypass off, `release` unchanged. Reason: the form's default publishes to knowlu.com, so a recorded click is the
    cheapest guard, and `release` is the signing credential's subject.
+   - Quinn, 2026-12-02: yes. Quinn is the one reviewer on `site`, self-review allowed, administrators' bypass off, `release` unchanged.
 3. **Deny the approval call to every session (D1)?** With self-review allowed and `gh` signed in as you, a session
    could approve its own `site` run through `pending_deployments`, and GitHub would record it as yours. The docs
    will say no session does that. A deny rule makes it harder; the written rule is what holds it: the rule matches
@@ -303,6 +307,7 @@ numbers; question 4 keeps its parts (a) and (b), because this note and both revi
    does not match it. Recommended: yes, add a deny rule for `gh api` calls naming `pending_deployments` to the
    Claude Code settings, as a narrowing, not a guarantee. Reason: it stops the plain path, and the written rule
    covers the rest. That edit is yours: no agent changes its own permissions.
+   - Quinn, 2026-12-02: yes. A deny rule for `gh api` calls naming `pending_deployments` goes into the Claude Code settings; the edit is Quinn's own, and the plan gives the exact line to paste and where.
 4. **Scope the stored secrets to environments?** Both parts are separate later steps, outside this change.
    - (a) **Cloudflare's pair.** Recommended: yes, in the two stages below, with the old token revoked at the end.
      Reason: it closes D2's limit for that token and leaves the v0.4.2 tag off the critical path. After this
@@ -315,6 +320,7 @@ numbers; question 4 keeps its parts (a) and (b), because this note and both revi
      Cloudflare (My Profile → API Tokens) the same day; listing the tokens afterwards shows only the new one. This
      is the one step that touches `release`'s settings. Until the repository pair is gone, a branch whose copy
      drops the `environment:` line still gets the token (D8b).
+     - Quinn, 2026-12-02: yes, in the two stages above, the old token revoked at the end; a later step outside this change.
    - (b) **The updater's key.** Recommended: not in v0.4.2; its own Contract lane, with a bridge release signed by
      the old key, before the first pilot students install. Reason: a new key strands every install that misses
      the bridge, and the installs to bridge are fewest now. The key cannot be read back out of GitHub, and the
@@ -322,3 +328,4 @@ numbers; question 4 keeps its parts (a) and (b), because this note and both revi
      new key means every installed app needs one reinstall by hand (`:282-283`): the v0.4.0 and v0.4.1 installs
      already on friends' machines included. A bridge release signed with the old key that carries the new public
      key avoids that for every install that takes it first.
+     - Quinn, 2026-12-02: not in v0.4.2. Its own Contract lane, with a bridge release before the first pilot students install.
