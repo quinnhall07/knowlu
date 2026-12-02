@@ -8,9 +8,9 @@
 //!   file is never handed to it;
 //! - it opens by `ShellExecuteW`, the API the shell uses for a double click: no child process, no
 //!   `cmd`, no shell string. The tray's *Open vault folder* (`tray.rs`) still spawns `explorer.exe`
-//!   with the path; this module does not share that code, and it does not share `account.rs`'s
-//!   browser opener either (that file is on the contract list, and that opener refuses anything but
-//!   a web address).
+//!   with the path, after the same `existing_folder` check; this module does not share that code,
+//!   and it does not share `account.rs`'s browser opener either (that file is on the contract list,
+//!   and that opener refuses anything but a web address).
 //!
 //! It writes nothing: no note, no app data.
 
