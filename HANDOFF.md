@@ -28,22 +28,26 @@ older under `docs/` is history or design authority from the previous repository 
 - **Merged on 2026-12-02:** four design notes, no code: #102 the second-subscription guard, #103 the privacy bump B2's spec, #104 `site.yml` on its own environment,
   #106 choosing a plan again after a membership ends. Fixes: #107 a body that is not a JSON object answers 400, not 500; #108 two cosmetic leftovers from the Open
   folder review; #109 the site's FAQ says the day is ranked on the computer (C28); #110 an auth outage stops the engine's judge arm after one probe; #111 every
-  shown time in 12-hour form, and the `t20` fixture check passes again (BR-04's remainder).
+  shown time in 12-hour form, and the `t20` fixture check passes again (BR-04's remainder); #117 Settings says a membership period's end on the student's own day; #118 the tray's Open vault folder
+  checks the folder exists before opening it. Two more documents, no code: #114 the v0.4.3 design note with its three one-page plans, and #115 the v0.4.4 spec (sources in the console).
 - **Open PRs:** #98 (every agent names its model and effort, and CLAUDE.md's model section: a rule change, waits for Quinn) and #105 (the terms re-acceptance C1 spec:
   its second review failed on one finding, N1; the fix was applied as worded and has not been reviewed, and Quinn's question 6 comes first).
+  Three more wait for Quinn the same way (second review failed, fix applied as worded, not reviewed again): #112 Amendment Draft D (the new semester) and #113 Amendment
+  Draft A (the Mac), both unsigned, and #116 the v0.4.6 spec (a new semester, the core), which rests on Draft D.
 - **Left before the tag:** the privacy bump B2 (the roadmap's P-1, X-1, H-08, C17, C18, C21, C3, C4, M-02's wording and SA-05; spec #103, plan waits for Quinn) and terms
   re-acceptance C1 (#105), which ride one release (roadmap 5.8), plus the three "First in v0.4.2" items (the guard #102, the rejoin #106, the site environment #104; follow-up (g) below), whose code is not started and waits for Quinn's answers.
 - **Staging holds every cloud change** (#96, #97, #107): all 27 functions deployed from `main` at `3c7d6131` on 2026-12-01, and six again (`telemetry`, `issues`,
   `billing-checkout`, `events`, `judge-rules`, `gmail-read`) at `fd42a96d` on 2026-12-02; the smokes are comments on #96, #97 and #107. **Production holds none of
   them:** each PR says production waits for Quinn's word, and the last production deploy recorded here is the four functions of 2026-11-30 (below). **The site's
-  C28 wording is on `main` and not deployed**; knowlu.com changes only with a tag (below). The app and engine changes (#99 to #101, #110, #111) reach students with the tag.
+  C28 wording is on `main` and not deployed**; knowlu.com changes only with a tag (below). The app and engine changes (#99 to #101, #110, #111, #117, #118) reach students with the tag.
 - **Seen live, 2026-12-01:** a dev build of #99, #100 and #101 on a scratch profile pointed at staging, driven through the page only: the Done tab and a class page's
   done list, Lock in's Start next, the clock, "Since", the Read formatter and Open folder (comments on #99, #100, #101). **Not seen live:** #111's 12-hour times (its
-  body says so) and #110 (staging cannot produce an auth outage).
-- **Follow-ups found, not started:** (a) `app/src/account.rs` (about line 2303) reads any 503 from `google-connect` as "Google sign-in is not available right now"; it should match the exact
-  not-configured body (#96's follow-up). The file is on the contract list; recommended to ride B2's `account.rs` task. (b) The tray's Open vault folder still starts `explorer.exe`
-  unchecked: `app/tests/account.rs` (about line 2214, on the contract list) pins exactly one `"explorer.exe"` literal in `tray.rs`. (c) Three places cut a UTC stamp to
-  its UTC day before formatting (`pages/settings.js`'s period end, `carried/deck.js`, `carried/mail.js`), being fixed in a local worktree (`fix/v042-utc-day-slices`, not pushed, no PR; two local commits, at `ed7842a7` on 2026-12-02, cover only the settings period end).
+  body says so), #110 (staging cannot produce an auth outage), #117 and #118 (their bodies say so).
+- **Follow-ups found** (not started unless marked closed): (a) `app/src/account.rs` (about line 2303) reads any 503 from `google-connect` as "Google sign-in is not available right now"; it should match the exact
+  not-configured body (#96's follow-up). The file is on the contract list; recommended to ride B2's `account.rs` task. (b) Closed by #118: the tray's Open vault folder checks the folder exists first and keeps its
+  one `explorer.exe` call, so the pin in `app/tests/account.rs` did not change. (c) Closed by #117: of the three places named, only `pages/settings.js`'s period end held an
+  instant; `carried/deck.js` and `carried/mail.js` hold plain dates. A mail card's date is the message's UTC day by design (`engine/src/mailreconcile/rules.rs`, `message_day`);
+  whether it should be the student's own day is an open engine question.
   (d) `app/tests/commands.rs::a_write_waits_for_the_vault_lock_a_sync_would_be_holding` failed on timing under load twice on 2026-12-01 (waits of 123.7 and 136.6 ms against its
   150 ms floor, in the open-folder re-review) and passed alone; a flake to loosen if it recurs. (e) `ci.yml` runs no `scripts/ui-fixture` check, which is how `t20` went red unseen.
   (f) Every `--vault` launch writes the autostart entry for that profile (found in #101's live check). (g) The plans for the guard (#102), B2 (#103), the site environment
