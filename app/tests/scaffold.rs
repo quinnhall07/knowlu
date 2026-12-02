@@ -1000,8 +1000,8 @@ fn a_chosen_school_becomes_campus_yaml_and_a_timezone_suggestion() {
 /// The lines every plan below shares: an account vault (so `ics_url` is the empty key), no course map,
 /// no calendars.
 const PIN_HEAD: &str = "ics_url: ''\ntimezone: 'America/Chicago'\ncourse_map: {}\ncalendars: []\n";
-const PIN_COMMENT: &str = "\n# Passwords are NOT here. They live in Windows Credential Manager under the\n\
-                           # credential_target names below.\ncoursework:\n";
+const PIN_COMMENT: &str = "\n# Passwords are NOT here. They live in your operating system's credential store under\n\
+                           # the credential_target names below.\ncoursework:\n";
 const PIN_ZYBOOKS_OPEN: &str = "  zybooks:\n    enabled: true\n    credential_target: 'knowlu/profile_0123456789/zybooks'\n";
 const PIN_ZYBOOKS_DEFAULTS: &str = "    categories:\n      HW: hw\n      Lab: lab\n      Project: project\n\
                                     \x20   effort:\n      minutes_per_section: 6\n      floors:\n        hw: 0.25\n        lab: 0.5\n        project: 1.0\n\

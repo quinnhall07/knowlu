@@ -560,10 +560,13 @@ pub fn ingest_yaml(p: &VaultPlan) -> Result<String, String> {
     // the same function Add a source writes through, so a site added later is byte for byte the block
     // it would have had here. The row's defaults are what `parse_assignments` reads (without them every
     // zyBooks item is uncategorised and takes the default effort).
+    // D9.2: the comment above the block is `sites::CONFIG_COMMENT`, which Add writes too, and which
+    // names the store without naming Windows. Existing vaults keep the words they were made with.
     let rows = plan_sites(p);
     if !rows.is_empty() {
-        s.push_str("\n# Passwords are NOT here. They live in Windows Credential Manager under the\n");
-        s.push_str("# credential_target names below.\ncoursework:\n");
+        s.push('\n');
+        s.push_str(sites::CONFIG_COMMENT);
+        s.push_str("coursework:\n");
         for site in rows {
             let target = crate::credentials::target_for(&p.profile_id, site.id);
             let (ignore, mappings) = block_inputs(p, site);
