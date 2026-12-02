@@ -109,6 +109,19 @@ fn membership_says_only_what_the_status_carries() {
     assert!(member.contains("a.status === \"none\""), "no subscription has no Manage subscription");
 }
 
+/// v0.4.2: the period's end is an instant (the cloud's `timestamptz`, which `account_status` passes on as it came), said
+/// on the student's own day. `periodEnd` hands the whole stamp to `KnowluFmt.parse`, which reads the instant in local
+/// time, never its first ten characters: those are the UTC date, a day late for a student west of Greenwich near
+/// midnight UTC. A stamp that does not parse says nothing.
+#[test]
+fn the_period_end_is_said_on_the_local_day() {
+    let js = js();
+    let end = fn_body(&js, "function periodEnd(");
+    assert!(end.contains("KnowluFmt.parse(stamp)"), "the whole stamp is parsed: {end}");
+    assert!(!end.contains(".slice(") && !end.contains(".substring(") && !end.contains(".substr("), "the stamp is never cut to its UTC date: {end}");
+    assert!(end.contains("p ? KnowluFmt.date(p.d) : \"\""), "a stamp that does not parse says nothing: {end}");
+}
+
 /// D4: Appearance sets the three preferences through prefs.js (theme, the reading font, the text size) and
 /// shows the stored choice; OpenDyslexic and Larger text are Settings preferences (D7).
 #[test]

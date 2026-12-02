@@ -151,8 +151,10 @@
       }
     });
   }
+  /* the period's end is an instant (the cloud's timestamptz), said on the student's own day: the whole stamp is parsed,
+     never its UTC date; a stamp that does not parse says nothing */
   function periodEnd(stamp) {
-    var p = stamp ? KnowluFmt.parse(String(stamp).slice(0, 10)) : null;
+    var p = KnowluFmt.parse(stamp);
     return p ? KnowluFmt.date(p.d) : "";
   }
   function drawAccount(a) {
