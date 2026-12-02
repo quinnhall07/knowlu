@@ -936,7 +936,7 @@ Each has the check that settles it. The reviewer starts here, after §1.
    locks are not relied on: it writes nothing in `config/` (v0.4.6 plan `:713-714`), and A-3 takes its own hold.
 5. **Whether v0.4.6's C13 adds a command that takes `view`,** and so edits `data.js`'s `VIEWED`. Its plan does not list
    `data.js`. `integrator` checks at the rebase; pin 11 fails loudly if it is missed. **v0.4.3's T12 half is settled:**
-   on `feat/v043-records-settings` (`7f3f2b30`, as the re-review cites it; read here in the on-disk `v043-records`
+   on `feat/v043-records-settings` (`d907cc7e`, as the re-review cites it; read here in the on-disk `v043-records`
    worktree) T12 adds `source_reads`, `update_times`, `set_update_times` and `export_vault`
    (`app/src/commands.rs:595-598` there), none of which takes `view`, and `data.js:30` there is unchanged from `main`.
    v0.4.4's T7 is not a candidate either: its three commands take no `view` (v0.4.4 plan `:561-572`).
@@ -1008,7 +1008,7 @@ the author; no third review.
   `archive/` notes, `engine/src/mailapplied.rs:181-185`), and the D4 consequence if mail ever files commitments. Test
   21's "deleted as today" row is a `tasks/` note deleted through `delete_note_inner` with the console's context, with or
   without the run lock. `mail.js` joins A-2's named, unchanged files.
-- **N4:** applied. §12 item 5 settles the T12 half (`7f3f2b30`; `commands.rs:595-598` in the `v043-records` worktree,
+- **N4:** applied. §12 item 5 settles the T12 half (`d907cc7e`; `commands.rs:595-598` in the `v043-records` worktree,
   no `view`, `data.js` unchanged); only C13 stays `unverified`. §4's A-2 row says so.
 - **Quinn's answers:** A (Draft A and Draft C) leaves nothing here waiting on a signature (header, §10, §13); D and E
   are Q1 and Q2, answered yes; F's "commitments names --add, --skip" is Q3, approved, and D-2 is the main session's;
