@@ -1552,3 +1552,24 @@ the promises every later price change keeps (above), never below them:
 - **A cut:** whether students already subscribed move to the lower price, and from when. *Recommend:*
   everyone, at their first charge at least 7 days after the notice.
 - **Either:** what the consent record keeps of the change, and the lawyer's read of the notice.
+
+## Amendment 2026-11-21d — the new semester: suggest and confirm, one vault, `archived`, `term:` and `ends:` on class notes, the deadline (Quinn's rulings of 2026-11-21) — **SIGNED by Quinn, 2026-12-02**
+
+Authority: Quinn's rulings 13, 17, 18 and 38 of 2026-11-21, recorded in the roadmap session's run ledger, a private
+file, and quoted in draft D's §1 (`docs/specs/2026-12-01-amendment-draft-d-new-semester.md`); Quinn's ruling of
+2026-10-02, kept. Reviewed twice (`docs/reports/2026-12-01-draft-d-review.md`,
+`docs/reports/2026-12-01-draft-d-re-review.md`) and signed by Quinn on 2026-12-02 ("I sign Draft D as worded").
+
+> **The new semester (Quinn's rulings of 2026-11-21, in the words Quinn signed on 2026-12-02).**
+>
+> (1) *D1, the status word.* **"A class that has ended keeps its note in `courses/`, with `status: archived`. That word is vault format from the day it is first written, and it is never renamed."**
+>
+> (2) *D2, the term field, and a class's end date.* **"Every class note Knowlu makes from v0.4.6 on carries a `term:` field, set when the note is created; a note without one stays valid. A class code taken again in a later term gets a term suffix on its slug only when its slug is taken; the earlier note keeps its slug. A class note made from the school's list may also carry `ends:`, the school system's own end date for that class, as a date: the class's own date, never a school's calendar in code."**
+>
+> (3) *D3, suggest and confirm, and the leftovers.* **"Knowlu proposes ending a class once it has passed its own end date and nothing of the student's in it is still due, and marks no class ended until the student confirms. From v0.4.6 on, an ended class's leftover tasks are offered on a review card, however the class was ended; their grade notes stay as they are and read as final."**
+>
+> (4) *D4, one vault, onboarding's steps again.* **"A new term never makes a new vault. Its classes are added by running onboarding's source steps again, inside the app."**
+>
+> (5) *D5, the deadline.* **"The new-semester core (v0.4.6) is released as soon as it can be, and by 2027-01-11."**
+>
+> (6) *S1, decision 11 of the syllabus spec (`docs/specs/2026-10-05-syllabus-class-times-design.md`).* Decision 11 now reads "**LMS session:** step 1 runs only inside the wizard's sign-in, or the same sign-in when the app adds a term's classes, right after `capture_courses`; no use of the kept grades profile." It was signed as "**LMS session:** step 1 runs only inside the wizard's sign-in, right after `capture_courses`; no LMS command in the console and no use of the kept grades profile." Decision 11 carries the new sentence in a dated marker, and the three passages that say the same, `:222`, `:263-271` and `:1156` of that spec, carry a marker with no new words.
