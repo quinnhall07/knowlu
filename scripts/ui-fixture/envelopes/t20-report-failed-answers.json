@@ -2,7 +2,7 @@
  "account_status": {
   "account_id": "acct_f1x7ure01",
   "checked_at": "2026-08-28T08:00:00Z",
-  "current_period_end": "2026-09-24T00:00:00Z",
+  "current_period_end": "2026-09-24T18:00:00Z",
   "email": "student@example.edu",
   "error": null,
   "needs_account": false,
