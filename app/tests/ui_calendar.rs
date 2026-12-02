@@ -92,7 +92,11 @@ fn later_days_draw_their_calendar_events_as_unconfirmed() {
     for f in ["calendar_events", ".date", "all_day", "covered(", ".title", ".start", ".end"] {
         assert!(later.contains(f), "later() reads each row's {f}");
     }
-    assert!(later.contains("\"busy|\" + date"), "a later block's key names its day, so two days' blocks never share one");
+    assert!(
+        later.contains("!covered({ label: r.title, start: r.start, end: r.end }, on)"),
+        "later() leaves out a row a commitment occurrence with its title covers, never keeps only those"
+    );
+    assert!(later.contains("\"busy|\" + date"),"a later block's key names its day, so two days' blocks never share one");
     let all = fn_body(&js, "function allDayOn(");
     assert!(all.contains("calendar_events") && all.contains(".all_day === true") && all.contains(".date"), "allDayOn() keeps the day's all-day rows");
     assert!(!later.contains("the_day") && !all.contains("the_day"), "a later day never reads the_day");

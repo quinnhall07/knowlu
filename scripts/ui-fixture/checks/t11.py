@@ -14,15 +14,15 @@ engine would show it:
     (the Calendar does not read them);
   - `coming_up`: two accepted events (one with the carry's provenance) and one that is not accepted;
   - `dropped_events`: two events the engine dropped, each with its reason;
-  - `calendar_events` (the `all` envelope only, F-08): two timed rows on Saturday, one inside the campus job's meeting
-    with its title and one that no commitment covers.
+  - `calendar_events` (the `all` envelope only, F-08): three rows on Saturday, a timed one inside the campus job's
+    meeting with its title, a timed one that no commitment covers, and an all-day one.
 
 The check loads index.html?set=t11-calendar#calendar from serve.py (127.0.0.1, a port the OS picks) in headless Edge
 the envelopes' the_day as the engine draws it (no block overlaps another); and, at every size, theme and text size: no console or page error, no horizontal scroll, #center the only scroller;
 the page opens at 3 days below 1000 px of center, else the week; class blocks take their slot from `codes`; an
 unmatched commitment and today's unconfirmed event draw neutral; a commitment's own block draws once; a later day's
-calendar event draws neutral unless a commitment occurrence with its title covers it, and today's column draws the same
-with and without calendar_events; only accepted
+calendar event draws neutral unless a commitment occurrence with its title covers it, an all-day one joins that day's
+Due lane and draws no block, and today's column draws the same with and without calendar_events; only accepted
 events draw; the Due lane and the day's load; T/J/K/G, Shift+arrows, 1-7, Ctrl+=/-/0 and the Due fold (stored);
 nothing drags, creates or deletes; Not shown lists the dropped events; check-off sends the shared check's write.
 Then base-courses (no your_week staged) and base-first-run (state null) mount without an error.
@@ -179,10 +179,12 @@ def overlaps(blocks):
 
 # F-08 (v0.4.3 D1): later days' calendar events, as the horizon views carry them (surface::calendar_events). On Saturday
 # one "Campus job" row sits inside that commitment's 10:00-14:00 meeting (not its exact span, which the engine leaves
-# out itself), so the page's covered() hides it; the other is covered by nothing and draws as unconfirmed.
+# out itself), so the page's covered() hides it; the next is covered by nothing and draws as unconfirmed; the all-day
+# one joins Saturday's Due lane.
 CALENDAR_EVENTS = [
     {"all_day": False, "date": LATER_DAY, "end": "12:00", "start": "10:00", "title": "Campus job"},
     {"all_day": False, "date": LATER_DAY, "end": "16:00", "start": "15:00", "title": "Haircut"},
+    {"all_day": True, "date": LATER_DAY, "end": "00:00", "start": "00:00", "title": "Club fair day"},
 ]
 
 
@@ -331,6 +333,8 @@ def check_one(page, base, size, theme, text):
     need(sat == ["Haircut"], "Saturday's unconfirmed blocks are the uncovered row only: %s" % sat)
     need(all("cfix" in b["cls"] for b in p["blocks"] if b["date"] == LATER_DAY and b["src"] == "busy"), "a later day's unconfirmed block draws neutral")
     need(len(by("Campus job", LATER_DAY)) == 1, "the covered row does not draw a second Campus job: %s" % by("Campus job", LATER_DAY))
+    need("Club fair day" in p["lanes"].get(LATER_DAY, ""), "the all-day row is in Saturday's Due lane: %r" % p["lanes"].get(LATER_DAY))
+    need(not any(b["name"] == "Club fair day" for b in p["blocks"]), "the all-day row draws no block")
 
     # navigation
     key(page, "1")
