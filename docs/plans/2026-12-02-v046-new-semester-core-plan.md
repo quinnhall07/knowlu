@@ -158,7 +158,9 @@ The owning task decides each type's internals. A change to a name, an argument o
 - Constants:
   - `ACTOR = "agent:knowlu.term"` and `RESTORE_ACTOR = "agent:knowlu.term.restore"` (D4.5, D4.7);
   - `END_KIND = "term-end"` and `LEFTOVERS_KIND = "term-leftovers"` (D4.1, D6.1).
-- `ClassNote { id, rel_path, slug, title, code, status, term, ends }` and `classes(vault) -> Vec<ClassNote>`.
+- `ClassNote { id, rel_path, slug, title, code, status, term, ends, claims }` and `classes(vault) -> Vec<ClassNote>`.
+  *(Changed 2026-12-02, after wave 1's review: `claims: Vec<String>`, the codes the note claims, is the ninth field; C1
+  added it.)*
   - This lists every readable class note in slug order.
   - The slug is read as `active_courses` reads it (`commitments.rs:871-872`).
   - `is_current()` returns true when `status` is empty or `active` (`:867-869`).
