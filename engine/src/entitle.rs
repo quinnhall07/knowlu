@@ -156,10 +156,12 @@ pub fn gate_in(base: &Path, vault: &Path, now: jiff::Timestamp) -> Option<String
     Some("skipped: no entitlement".to_string())
 }
 
-/// The production entry point. `LOCALAPPDATA` unset is **not** a refusal: an engine run outside a
+/// The production entry point. No app-data base at all (`app_data_base`: `LOCALAPPDATA` unset on
+/// Windows, `HOME` unset on a Mac, any other system) is **not** a refusal: an engine run outside a
 /// user session has no app data to read and gating it would turn a missing environment variable into
-/// a licence check, which is a different thing from the one ruling 3 asked for.
+/// a licence check, which is a different thing from the one ruling 3 asked for. A Mac reads its
+/// cache under its own folder, so the gate holds there too (sources spec D8.2).
 pub fn gate(vault: &Path) -> Option<String> {
-    let base = std::env::var("LOCALAPPDATA").ok().filter(|s| !s.is_empty())?;
-    gate_in(Path::new(&base), vault, jiff::Timestamp::now())
+    let base = app_data_base()?;
+    gate_in(&base, vault, jiff::Timestamp::now())
 }

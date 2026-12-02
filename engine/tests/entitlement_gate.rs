@@ -354,6 +354,9 @@ fn a_gated_skip_writes_nothing_when_another_sync_holds_the_lock() {
     let _ = std::fs::remove_dir_all(&vault);
 }
 
+// Windows only (sources spec D8.2): `LOCALAPPDATA` is the base only there, so off Windows this test
+// would not prove what it says. Its macOS twin is below.
+#[cfg(windows)]
 #[test]
 fn a_spawned_binary_refuses_each_gated_command_at_exit_0_with_the_named_line() {
     // Fix round 1, I4: the four tests above only ever check that `main.rs`'s SOURCE contains the
@@ -396,6 +399,48 @@ fn a_spawned_binary_refuses_each_gated_command_at_exit_0_with_the_named_line() {
         }
         // Fix round 1, M3: the same skip lands in the vault's own runner log, the same way
         // `coursework::main`'s own routine skips do, with a routine `ok` status.
+        let log = std::fs::read_to_string(vault.join("state").join("runner-log.md")).expect("state/runner-log.md");
+        assert!(log.contains(&format!("{cmd} (skipped: no entitlement)")), "{cmd}: {log}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// The Windows test's macOS twin (sources spec D8.2). A Mac has no `LOCALAPPDATA`, so before
+/// `app_data_base` every gated command ran there with no entitlement check at all. Here the child's
+/// `HOME` is the temp root, its cache sits under `<HOME>/Library/Application Support/knowlu/`, and
+/// `LOCALAPPDATA` is removed, so a refusal means the gate ran on the Mac's own base. The folder's
+/// exact path is pinned by the pure core's test above. Each assertion is the Windows test's.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_spawned_binary_on_a_mac_refuses_each_gated_command_at_exit_0_with_the_named_line() {
+    for cmd in ["coursework", "grades", "ingest", "judge", "sync"] {
+        let root = temp(&format!("spawn-mac-{cmd}"));
+        let vault = root.join("vault");
+        cloud_yaml(&vault, "knowlu/profile_0a1b2c3d4e/session");
+        cache(&root.join("Library").join("Application Support"), "profile_0a1b2c3d4e", "canceled", "2026-09-17T06:00:00Z");
+        let mut child = Command::new(binary());
+        child
+            .no_console()
+            .env("HOME", &root)
+            .env_remove("LOCALAPPDATA")
+            .args([cmd, "--vault", vault.to_str().expect("temp path is UTF-8")]);
+        if cmd == "grades" {
+            // `--input` is required, as in the Windows test.
+            let input = root.join("bundle.json");
+            let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests").join("fixtures").join("grades").join("bundle-basic.json");
+            std::fs::copy(&fixture, &input).expect("copy the synthetic bundle beside the vault");
+            child.arg("--input").arg(&input);
+        }
+        let out = child.output().expect("run knowlu-engine");
+        assert!(out.status.success(), "{cmd}: exit {:?}, stderr {}", out.status.code(), String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(stdout.trim_end(), format!("{cmd} (skipped: no entitlement)"), "{cmd}: {stdout:?}");
+        if cmd == "sync" {
+            let status = knowlu_engine::sync::load_status(&vault);
+            assert_eq!(status.skipped.as_deref(), Some("no entitlement"), "{cmd}");
+            assert!(!status.ok, "{cmd}");
+        }
         let log = std::fs::read_to_string(vault.join("state").join("runner-log.md")).expect("state/runner-log.md");
         assert!(log.contains(&format!("{cmd} (skipped: no entitlement)")), "{cmd}: {log}");
         let _ = std::fs::remove_dir_all(&root);
