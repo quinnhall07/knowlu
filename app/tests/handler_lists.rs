@@ -139,6 +139,42 @@ fn the_console_list_names_open_vault_folder_and_the_wizard_list_does_not() {
     assert!(!wizard.iter().any(|n| n == "open_folder::open_vault_folder"), "the wizard list must not name open_folder::open_vault_folder");
 }
 
+/// `name` is in the console's list and not in the wizard's.
+fn console_only(name: &str) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("main.rs");
+    let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let lists = handler_lists(&src);
+    let console = list_with(&lists, "commands::state");
+    let wizard = list_with(&lists, "onboarding::finish_onboarding");
+    assert!(console.iter().any(|n| n == name), "the console list must name {name}");
+    assert!(!wizard.iter().any(|n| n == name), "the wizard list must not name {name}");
+}
+
+/// v0.4.3 (F-17): Settings' read times. The wizard has no vault and no run records.
+#[test]
+fn the_console_list_names_source_reads_and_the_wizard_list_does_not() {
+    console_only("commands::source_reads");
+}
+
+/// v0.4.3 (F-23): the update times row reads them. The wizard writes its own times through
+/// `create_vault`, never through this.
+#[test]
+fn the_console_list_names_update_times_and_the_wizard_list_does_not() {
+    console_only("commands::update_times");
+}
+
+/// v0.4.3 (F-23): the update times row saves them.
+#[test]
+fn the_console_list_names_set_update_times_and_the_wizard_list_does_not() {
+    console_only("commands::set_update_times");
+}
+
+/// v0.4.3 (F-25): Export. The wizard has no vault to export.
+#[test]
+fn the_console_list_names_export_vault_and_the_wizard_list_does_not() {
+    console_only("commands::export_vault");
+}
+
 #[test]
 fn the_parser_reads_a_list_by_its_names() {
     let text = "x.invoke_handler(tauri::generate_handler![a::one, b::two,\n c::three])\n\
