@@ -1062,6 +1062,7 @@ fn site_yml_reads_back_what_it_published() {
     let at: Vec<usize> = order.iter().map(|l| site_line(s, l)).collect();
     assert!(at.windows(2).all(|w| w[0] < w[1]), "the lines come in this order: {order:?}: {s}");
     assert!(!site_branch(s, same).iter().any(|l| l.contains("exit")), "a matching file is counted; it never ends the try alone: {s}");
+    assert!(site_branch(s, same).iter().any(|l| l.trim() == "matched=$((matched + 1))"), "a file is counted only when it matches: {s}");
     assert!(site_branch(s, all_three).iter().any(|l| l.trim() == "exit 0"), "only all three files matching passes: {s}");
     assert!(s.lines().any(|l| l.trim() == "sleep 10"), "the tries are about ten seconds apart: {s}");
     assert_eq!(s.matches("|| exit 1").count(), 1, "a failed read is a miss and is tried again; only the name guard exits on failure: {s}");
