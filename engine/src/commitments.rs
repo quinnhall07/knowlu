@@ -3682,6 +3682,26 @@ pub fn check_console_edit(vault: &Path, target: &str, field: &str, value: &serde
     }
 }
 
+/// v0.4.3 D9 ("End this class"), the engine half of `set_fields`' check on `status`: a class
+/// note's status is vault format, the string `active` or `archived` (Amendment 2026-11-21d (1)),
+/// and any other value is refused by name, `value` shown as the JSON the page sent. A class note is
+/// a file directly in the vault's own `courses/` folder, as [`crate::surface::courses`] reads only
+/// direct children, whatever its `id:` says (a hand-made note has none until `rank`), found by
+/// where the resolved file is, made canonical, so `tasks/../courses/x.md` is caught too
+/// (`resolve_target` keeps `..`). Any other note passes, and so does a target that does not
+/// resolve, so the write's own error for it stands. Reads only.
+pub fn check_course_status(vault: &Path, target: &str, value: &serde_json::Value) -> Result<(), String> {
+    let Ok(path) = crate::ids::resolve_target(vault, target) else { return Ok(()) };
+    let courses = crate::ids::resolve_lenient(&vault.join("courses"));
+    if crate::ids::resolve_lenient(&path).parent() != Some(courses.as_path()) {
+        return Ok(());
+    }
+    match value.as_str() {
+        Some("active" | "archived") => Ok(()),
+        _ => Err(format!("status on a class can only be \"active\" or \"archived\", not {value}")),
+    }
+}
+
 /// The `commitment-ask` card's answer from the console (review I1): `meets` must be a list of
 /// `{days, start, end}` objects with no other key, `days` a list of day words, `start`/`end`
 /// `"HH:MM"` strings with start before end, and no string may carry a line break or `---`. It
@@ -11221,6 +11241,48 @@ mod phase2_tests {
         std::fs::write(v.join("tasks").join("essay.md"), "---\ntype: task\ntitle: Essay\nstatus: confirmed\n---\n").unwrap();
         let err = check_console_edit(&v, "commitments/../tasks/essay.md", "kind", &serde_json::json!("class")).unwrap_err();
         assert!(err.contains("commitment"), "{err}");
+    }
+
+    /// v0.4.3 T15, test 4 (D9, step 2): a class note, a file directly in the vault's own
+    /// `courses/` however it is addressed (by id, by path, or through `tasks/../`), takes only
+    /// `active` or `archived`. A note anywhere else, `courses/sub/x.md` included, passes, and so
+    /// does a target that does not resolve, so the write's own error stands.
+    #[test]
+    fn check_course_status_holds_only_a_class_note_to_active_or_archived() {
+        let v = three_courses("t15-check");
+        course(&v, "geo-300", "id: course_0000000300\ntitle: \"GEO 300\"\nslug: geo-300\nstatus: active\n");
+        std::fs::create_dir_all(v.join("courses").join("sub")).unwrap();
+        std::fs::write(v.join("courses").join("sub").join("x.md"), "---\ntitle: X\n---\n").unwrap();
+        std::fs::create_dir_all(v.join("tasks")).unwrap();
+        std::fs::write(v.join("tasks").join("essay.md"), "---\nid: task_0000000001\ntitle: Essay\n---\n").unwrap();
+        let word = |w: &str| serde_json::json!(w);
+        let refused = |shown: &str| Err(format!("status on a class can only be \"active\" or \"archived\", not {shown}"));
+        for target in ["courses/cs-100.md", "tasks/../courses/cs-100.md", "course_0000000300"] {
+            assert_eq!(check_course_status(&v, target, &word("archived")), Ok(()), "{target}");
+            assert_eq!(check_course_status(&v, target, &word("active")), Ok(()), "{target}");
+            for (value, shown) in [(word("done"), "\"done\""), (word(""), "\"\""), (serde_json::json!(3), "3"), (word("Archived"), "\"Archived\"")] {
+                assert_eq!(check_course_status(&v, target, &value), refused(shown), "{target} {value}");
+            }
+        }
+        assert_eq!(check_course_status(&v, "courses/sub/x.md", &word("done")), Ok(()), "not a class note");
+        assert_eq!(check_course_status(&v, "tasks/essay.md", &word("done")), Ok(()), "a task by path");
+        assert_eq!(check_course_status(&v, "task_0000000001", &word("done")), Ok(()), "a task by id");
+        assert_eq!(check_course_status(&v, "course_00000000ff", &word("done")), Ok(()), "an unknown id: the write's own error");
+        assert_eq!(check_course_status(&v, "courses/nope.md", &word("done")), Ok(()), "no such note: likewise");
+    }
+
+    /// v0.4.3 T15, tests 3 and 5 (D9): `active_courses` reads a class with no `status:` line, and
+    /// the `status: active` an Undo leaves, as current; an ended class, quoted as an amendment card
+    /// writes it or bare as the console writes it, as not current.
+    #[test]
+    fn active_courses_reads_an_ended_class_as_not_current_quoted_or_bare() {
+        let v = scratch("t15-active");
+        course(&v, "ant-101", "title: \"ANT 101\"\nslug: ant-101\n");
+        course(&v, "bui-100", "title: \"BUI 100\"\nslug: bui-100\nstatus: active\n");
+        course(&v, "cs-100", "title: \"CS 100\"\nslug: cs-100\nstatus: archived\n");
+        course(&v, "eco-200", "title: \"ECO 200\"\nslug: eco-200\nstatus: \"archived\"\n");
+        let slugs: Vec<String> = active_courses(&v).into_iter().map(|(slug, _)| slug).collect();
+        assert_eq!(slugs, ["ant-101", "bui-100"]);
     }
 
     /// Review I1: the answer is validated as §2.2 validates `meets` and comes back as the one
