@@ -63,7 +63,7 @@ fn only_accepted_coming_up_events_draw() {
 
 /// A6: today's unconfirmed events are `S.the_day.blocks` of kind `busy` that no commitment covers (a
 /// confirmed commitment draws its own block in the_day too, labelled with its title, so it is never
-/// drawn twice). Other days show none: `the_day` is today only.
+/// drawn twice). `the_day` is today only: a later day's come from `calendar_events` (F-08, below).
 #[test]
 fn today_busy_blocks_not_covered_by_a_commitment() {
     not_placeholder("js/pages/calendar_data.js");
@@ -77,6 +77,36 @@ fn today_busy_blocks_not_covered_by_a_commitment() {
     let at = grid.find("KnowluCalData.unconfirmed(").expect("the grid draws unconfirmed() blocks");
     let line = grid[..at].rsplit('\n').next().unwrap_or("").to_string() + &grid[at..at + grid[at..].find('\n').unwrap_or(0)];
     assert!(line.contains("TODAY") || line.contains("isToday"), "unconfirmed blocks draw on today's column only: {line}");
+}
+
+/// F-08 (v0.4.3 D1, T2): a later day's unconfirmed events are `S.calendar_events` dated that day (the
+/// horizon views' rows `{date, start, end, title, all_day}`, every day after today), read only through
+/// the data module. A timed row draws on its day as today's busy blocks do, less one a commitment
+/// occurrence with its title covers (the same `covered()`); an all-day row joins that day's Due lane.
+/// Today's column keeps `the_day` and its all-day lines, so today's drawing is unchanged.
+#[test]
+fn later_days_draw_their_calendar_events_as_unconfirmed() {
+    not_placeholder("js/pages/calendar_data.js");
+    let js = data_js();
+    let later = fn_body(&js, "function later(");
+    for f in ["calendar_events", ".date", "all_day", "covered(", ".title", ".start", ".end"] {
+        assert!(later.contains(f), "later() reads each row's {f}");
+    }
+    assert!(later.contains("\"busy|\" + date"), "a later block's key names its day, so two days' blocks never share one");
+    let all = fn_body(&js, "function allDayOn(");
+    assert!(all.contains("calendar_events") && all.contains(".all_day === true") && all.contains(".date"), "allDayOn() keeps the day's all-day rows");
+    assert!(!later.contains("the_day") && !all.contains("the_day"), "a later day never reads the_day");
+    assert!(js.contains("later: later") && js.contains("allDayOn: allDayOn"), "KnowluCalData publishes both");
+
+    let grid = grid_js();
+    assert!(!grid.contains("calendar_events"), "calendar.js reads calendar_events only through KnowluCalData");
+    let at = grid.find("KnowluCalData.unconfirmed(").expect("the grid draws unconfirmed() blocks");
+    let line = grid[..at].rsplit('\n').next().unwrap_or("").to_string() + &grid[at..at + grid[at..].find('\n').unwrap_or(0)];
+    assert!(line.contains("date === TODAY ? KnowluCalData.unconfirmed(") && line.contains(": KnowluCalData.later(S, date, "), "today from the_day, every other day from later(): {line}");
+    let lane = fn_body(&grid, "function laneItems(");
+    let today = lane.find("S.the_day.all_day").expect("today's all-day lines");
+    let other = lane.find("KnowluCalData.allDayOn(S, date)").expect("a later day's all-day rows");
+    assert!(today < other && lane[today..other].contains("} else {"), "the_day's all-day lines on today, allDayOn() on any other day: {lane}");
 }
 
 /// Note §4: a day's load is `S.ahead.buckets[].hours` within the fourteen buckets; beyond them, the
