@@ -385,8 +385,8 @@ Files that force an order among this lane's tasks (one after the other, on one b
 
 What runs at the same time:
 - **Group A:** the chain T1 → T3's call → T8 → T11; T3's `grades.rs` half; the chain T9 → T5; T7; T10.
-- **Group B, after the engine tasks it needs:** T2 after T1; T4 after T3; T14 after T11; T6 after T5 and its plan's
-  review; T12 after T5, T6 and T7; then T13.
+- **Group B, after the engine tasks it needs:** T2 after T1; T4 after T3; T14 after T11 and T12; T6 after T5 and
+  its plan's review; T12 after T5, T6 and T7; then T13.
 - **Group C, after a signature:** T15 (draft D), T16 (draft A).
 - At most four builds at once (constraint 12, `:558`).
 

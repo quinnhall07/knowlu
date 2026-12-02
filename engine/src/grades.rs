@@ -98,7 +98,8 @@ pub struct GradeFields {
     pub due: Option<String>,
 }
 
-/// A grade note as `course_grade` reads it.
+/// A grade note as `course_grade`, `reach` and `category_averages` read it. `due` is the note's
+/// vault-local wall time as written (`2026-09-04T23:59`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct GradeNote {
     pub kind: Kind,
@@ -106,6 +107,8 @@ pub struct GradeNote {
     pub possible: Option<f64>,
     pub status: Status,
     pub counts: bool,
+    pub category: Option<String>,
+    pub due: Option<String>,
 }
 
 /// Which number the ring shows (spec §8).
@@ -269,21 +272,23 @@ pub fn note_path(course_slug: &str, column_id: &str) -> String {
 /// G3's default scale: 93 A, 90 A−, 87 B+, 83 B, 80 B−, 77 C+, 73 C, 70 C−, 67 D+, 63 D, 60 D−,
 /// F below. Anything from 93 up, 100 and over included, is an A.
 pub fn letter(pct: f64) -> &'static str {
-    const SCALE: [(f64, &str); 11] = [
-        (93.0, "A"),
-        (90.0, "A\u{2212}"),
-        (87.0, "B+"),
-        (83.0, "B"),
-        (80.0, "B\u{2212}"),
-        (77.0, "C+"),
-        (73.0, "C"),
-        (70.0, "C\u{2212}"),
-        (67.0, "D+"),
-        (63.0, "D"),
-        (60.0, "D\u{2212}"),
-    ];
     SCALE.iter().find(|(floor, _)| pct >= *floor).map_or("F", |(_, l)| l)
 }
+
+/// G3's default scale, highest floor first.
+const SCALE: [(f64, &str); 11] = [
+    (93.0, "A"),
+    (90.0, "A\u{2212}"),
+    (87.0, "B+"),
+    (83.0, "B"),
+    (80.0, "B\u{2212}"),
+    (77.0, "C+"),
+    (73.0, "C"),
+    (70.0, "C\u{2212}"),
+    (67.0, "D+"),
+    (63.0, "D"),
+    (60.0, "D\u{2212}"),
+];
 
 /// A course's standing from its grade notes (spec §8).
 pub fn course_grade(notes: &[GradeNote]) -> Standing {
@@ -324,6 +329,121 @@ pub fn course_grade(notes: &[GradeNote]) -> Standing {
             .filter(|n| matches!(n.status, Status::NeedsGrading | Status::InProgress | Status::NotSubmitted))
             .count(),
     }
+}
+
+/// "Needed on the rest" (v0.4.3 note, D2): what the items not graded yet must average for each
+/// letter within reach.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Reach {
+    /// Items left: turned in and waiting for a mark, or not turned in and not yet due.
+    pub remaining: usize,
+    /// Items not turned in whose due has passed; each counts as 0 of its points.
+    pub missed: usize,
+    /// Each letter whose need is above 0 and at most 100, highest first, at most four.
+    pub letters: Vec<Need>,
+    /// The highest letter whose need is 0 or less.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secured: Option<&'static str>,
+}
+
+/// One target letter and the percent the items left must average to reach it, to 0.1.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Need {
+    pub letter: &'static str,
+    pub need: f64,
+}
+
+/// One category's unweighted average (v0.4.3 note, D3): points earned and possible over its graded
+/// items that count and are worth more than 0. `pct` is `None` when none is graded.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CategoryAverage {
+    pub category: String,
+    pub earned: f64,
+    pub possible: f64,
+    pub pct: Option<f64>,
+}
+
+/// Python's `round(x, 1)`, half to even, as `render::round2` is to two places.
+fn round1(x: f64) -> f64 {
+    (x * 10.0).round_ties_even() / 10.0
+}
+
+/// Whether a not-submitted item's due has passed. No due, or one that does not read, is not yet due.
+fn past_due(due: Option<&str>, now: jiff::civil::DateTime) -> bool {
+    due.and_then(|d| jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M", d).ok()).is_some_and(|d| d < now)
+}
+
+/// The course's reach on basis points only, with at least one graded counting item and at least one
+/// counting item left worth more than 0; `None` otherwise (D2). `now` is the vault-local wall time.
+/// E is the points earned on graded items, P the points possible on those plus the missed ones, R
+/// the points possible on the items left; the need for floor f is (f·(P+R)/100 − E) / R × 100.
+pub fn reach(notes: &[GradeNote], basis: Basis, now: jiff::civil::DateTime) -> Option<Reach> {
+    if basis != Basis::Points {
+        return None;
+    }
+    let (mut earned, mut possible, mut rest) = (0.0, 0.0, 0.0);
+    let (mut graded, mut remaining, mut missed) = (0, 0, 0);
+    for n in notes.iter().filter(|n| n.kind == Kind::Item && n.counts) {
+        let Some(out_of) = n.possible.filter(|p| *p > 0.0) else { continue };
+        match (n.status, n.score) {
+            (Status::Graded, Some(score)) => {
+                earned += score;
+                possible += out_of;
+                graded += 1;
+            }
+            (Status::NotSubmitted, _) if past_due(n.due.as_deref(), now) => {
+                possible += out_of;
+                missed += 1;
+            }
+            (Status::NeedsGrading | Status::InProgress | Status::NotSubmitted, _) => {
+                rest += out_of;
+                remaining += 1;
+            }
+            _ => {}
+        }
+    }
+    if graded == 0 || remaining == 0 {
+        return None;
+    }
+    // Tested unrounded, so a need of 0.04 is not secured and one of 100.04 is not listed; only the
+    // number shown is rounded.
+    const EPS: f64 = 1e-9;
+    let raw = |floor: f64| (floor * (possible + rest) / 100.0 - earned) / rest * 100.0;
+    let letters = SCALE
+        .iter()
+        .filter_map(|(floor, letter)| {
+            let r = raw(*floor);
+            (r > EPS && r <= 100.0 + EPS).then(|| Need { letter, need: round1(r) })
+        })
+        .take(4)
+        .collect();
+    let secured = SCALE.iter().find(|(floor, _)| raw(*floor) <= EPS).map(|(_, l)| *l);
+    Some(Reach { remaining, missed, letters, secured })
+}
+
+/// Every category named by an item that counts and is not removed, by name, each with its
+/// unweighted average (D3). Items with no category are left out, and so is a category none of
+/// whose items count; missed work is in no average.
+pub fn category_averages(notes: &[GradeNote]) -> Vec<CategoryAverage> {
+    let mut sums: std::collections::BTreeMap<&str, (f64, f64)> = Default::default();
+    for n in notes.iter().filter(|n| n.kind == Kind::Item && n.counts && n.status != Status::Removed) {
+        let Some(category) = n.category.as_deref() else { continue };
+        let sum = sums.entry(category).or_default();
+        if let (Status::Graded, Some(score), Some(out_of)) = (n.status, n.score, n.possible) {
+            if out_of > 0.0 {
+                sum.0 += score;
+                sum.1 += out_of;
+            }
+        }
+    }
+    sums.into_iter()
+        .map(|(category, (earned, possible))| CategoryAverage {
+            category: category.to_string(),
+            earned: crate::render::round2(earned),
+            possible: crate::render::round2(possible),
+            pct: (possible > 0.0).then(|| crate::render::round2(earned * 100.0 / possible)),
+        })
+        .collect()
 }
 
 // ---- the apply half (Task 3): the `grades` command -------------------------------------------
@@ -717,6 +837,11 @@ pub struct CourseGrade {
     pub pending: usize,
     pub fetched_at: Option<String>,
     pub entries: Vec<GradeEntry>,
+    /// "Needed on the rest", only where [`reach`] can work it out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reach: Option<Reach>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<CategoryAverage>,
 }
 
 /// When the last capture ran, from `state/grades.json`; a missing or unreadable file is `None`.
@@ -739,24 +864,26 @@ fn read_grade_note(meta: &serde_yaml_ng::Mapping) -> Option<(String, GradeNote, 
         (Some(s), Some(p)) if p > 0.0 => Some(crate::render::round2(s * 100.0 / p)),
         _ => None,
     };
+    let (category, due) = (meta_text(meta, "category"), meta_text(meta, "due"));
     let entry = GradeEntry {
         title: meta_text(meta, "title").unwrap_or_default(),
-        category: meta_text(meta, "category"),
+        category: category.clone(),
         score,
         possible,
         pct,
         status: status.as_str().to_string(),
-        due: meta_text(meta, "due"),
+        due: due.clone(),
         counts,
     };
-    Some((course, GradeNote { kind, score, possible, status, counts }, entry))
+    Some((course, GradeNote { kind, score, possible, status, counts, category, due }, entry))
 }
 
 /// Every course with grade notes, in the order of the course notes' titles (spec §8). Pure over
 /// the vault's `courses/`, `grades/` and `state/grades.json`; it writes nothing. A vault with no
 /// `grades/` notes yields an empty list. A grade note whose course has no course note is not
-/// shown, and a course whose notes are all `removed` is not shown.
-pub fn course_grades(vault: &Path) -> Vec<CourseGrade> {
+/// shown, and a course whose notes are all `removed` is not shown. `now` is the vault-local wall
+/// time, which decides what is missed for [`reach`].
+pub fn course_grades(vault: &Path, now: jiff::civil::DateTime) -> Vec<CourseGrade> {
     let mut by_course: std::collections::BTreeMap<String, Vec<(GradeNote, GradeEntry)>> = Default::default();
     for path in notes_in(&vault.join("grades")) {
         let Some(meta) = crate::ids::read_meta(&path) else { continue };
@@ -809,6 +936,8 @@ pub fn course_grades(vault: &Path) -> Vec<CourseGrade> {
                 pending: standing.pending,
                 fetched_at: fetched.clone(),
                 entries: shown,
+                reach: reach(&notes, standing.basis, now),
+                categories: category_averages(&notes),
             })
         })
         .collect()
@@ -849,7 +978,7 @@ mod tests {
     }
 
     fn note(kind: Kind, score: Option<f64>, possible: Option<f64>, status: Status) -> GradeNote {
-        GradeNote { kind, score, possible, status, counts: true }
+        GradeNote { kind, score, possible, status, counts: true, category: None, due: None }
     }
 
     // ---- the bundle ----
@@ -1249,7 +1378,7 @@ mod tests {
             .iter()
             .map(|col| {
                 let f = column_to_fields(col, row_for(c, col["id"].as_str().unwrap()), &chicago());
-                GradeNote { kind: f.kind, score: f.score, possible: f.possible, status: f.status, counts: f.counts }
+                GradeNote { kind: f.kind, score: f.score, possible: f.possible, status: f.status, counts: f.counts, category: f.category, due: f.due }
             })
             .collect();
         let s = course_grade(&notes);
@@ -1267,6 +1396,201 @@ mod tests {
         assert_eq!(Kind::parse("overall"), Some(Kind::Overall));
         assert_eq!(Kind::parse(Kind::Item.as_str()), Some(Kind::Item));
         assert_eq!(Kind::parse("x"), None);
+    }
+
+    // ---- reach: "Needed on the rest" (v0.4.3 note, D2) ----
+
+    /// The vault-local wall clock the reach tests read as now: noon on 2026-10-01.
+    fn now() -> jiff::civil::DateTime {
+        jiff::civil::date(2026, 10, 1).at(12, 0, 0, 0)
+    }
+
+    fn item(score: Option<f64>, possible: f64, status: Status, due: Option<&str>, category: Option<&str>) -> GradeNote {
+        GradeNote {
+            kind: Kind::Item,
+            score,
+            possible: Some(possible),
+            status,
+            counts: true,
+            category: category.map(str::to_string),
+            due: due.map(str::to_string),
+        }
+    }
+
+    fn reach_of(notes: &[GradeNote]) -> Option<Reach> {
+        reach(notes, course_grade(notes).basis, now())
+    }
+
+    fn needs(r: &Reach) -> Vec<(&'static str, f64)> {
+        r.letters.iter().map(|n| (n.letter, n.need)).collect()
+    }
+
+    #[test]
+    fn worked_example_1_lists_the_four_letters_within_reach() {
+        // E 80, P 100, R 100: the need is 2f - 80, so A (93) needs 106 and is not listed.
+        let notes = [
+            item(Some(80.0), 100.0, Status::Graded, Some("2026-09-20T23:59"), None),
+            item(None, 100.0, Status::NotSubmitted, None, None),
+        ];
+        let r = reach_of(&notes).expect("a points course with work left has a reach");
+        assert_eq!(needs(&r), [("A\u{2212}", 100.0), ("B+", 94.0), ("B", 86.0), ("B\u{2212}", 80.0)]);
+        assert_eq!((r.remaining, r.missed, r.secured), (1, 0, None));
+    }
+
+    #[test]
+    fn worked_example_2_counts_a_missed_item_as_zero_never_as_left() {
+        // 80 of 100 graded, 20 missed (due yesterday), 80 not yet due: P 120, R 80, need 2.5f - 100.
+        let notes = [
+            item(Some(80.0), 100.0, Status::Graded, None, None),
+            item(None, 20.0, Status::NotSubmitted, Some("2026-09-30T23:59"), None),
+            item(None, 80.0, Status::NotSubmitted, Some("2026-10-02T23:59"), None),
+        ];
+        let r = reach_of(&notes).unwrap();
+        assert_eq!(needs(&r), [("B\u{2212}", 100.0), ("C+", 92.5), ("C", 82.5), ("C\u{2212}", 75.0)]);
+        assert_eq!((r.remaining, r.missed), (1, 1));
+        // The same item due tomorrow is left, not missed: B+ then reads 94.0.
+        let mut later = notes.clone();
+        later[1].due = Some("2026-10-02T09:00".into());
+        let r = reach_of(&later).unwrap();
+        assert_eq!((r.remaining, r.missed), (2, 0));
+        assert_eq!(needs(&r)[1], ("B+", 94.0));
+    }
+
+    #[test]
+    fn turned_in_work_is_left_and_a_due_that_does_not_read_is_not_yet_due() {
+        let notes = [
+            item(Some(80.0), 100.0, Status::Graded, None, None),
+            item(None, 30.0, Status::NeedsGrading, Some("2026-09-01T23:59"), None),
+            item(None, 30.0, Status::InProgress, Some("2026-09-01T23:59"), None),
+            item(None, 40.0, Status::NotSubmitted, Some("not a date"), None),
+        ];
+        let r = reach_of(&notes).unwrap();
+        assert_eq!((r.remaining, r.missed), (3, 0));
+        assert_eq!(needs(&r)[0], ("A\u{2212}", 100.0));
+    }
+
+    #[test]
+    fn exempt_removed_uncounted_and_worthless_items_are_never_left() {
+        let mut uncounted = item(None, 50.0, Status::NotSubmitted, None, None);
+        uncounted.counts = false;
+        let notes = [
+            item(Some(80.0), 100.0, Status::Graded, None, None),
+            item(None, 100.0, Status::NotSubmitted, None, None),
+            item(None, 50.0, Status::Exempt, None, None),
+            item(None, 50.0, Status::Removed, None, None),
+            item(None, 0.0, Status::NotSubmitted, None, None),
+            uncounted,
+        ];
+        let r = reach_of(&notes).unwrap();
+        assert_eq!(r.remaining, 1);
+        assert_eq!(needs(&r)[1], ("B+", 94.0));
+    }
+
+    #[test]
+    fn secured_names_the_highest_letter_whose_need_is_zero_or_less() {
+        // E 90, P 100, R 10: the need is (1.1f - 90) x 10; B- (80) needs -20.
+        let notes = [
+            item(Some(90.0), 100.0, Status::Graded, None, None),
+            item(None, 10.0, Status::InProgress, None, None),
+        ];
+        let r = reach_of(&notes).unwrap();
+        assert_eq!(needs(&r), [("A\u{2212}", 90.0), ("B+", 57.0), ("B", 13.0)]);
+        assert_eq!(r.secured, Some("B\u{2212}"));
+    }
+
+    #[test]
+    fn a_need_that_rounds_to_zero_is_not_secured() {
+        // E 91.296, P 100, R 10: B (83) needs 0.04, which shows as 0.0 but is not secured; a zero
+        // on the rest gives 91.296 / 110 = 82.996%, a B-.
+        let notes = [
+            item(Some(91.296), 100.0, Status::Graded, None, None),
+            item(None, 10.0, Status::InProgress, None, None),
+        ];
+        let r = reach_of(&notes).unwrap();
+        assert_eq!(r.secured, Some("B\u{2212}"));
+        assert_eq!(needs(&r), [("A\u{2212}", 77.0), ("B+", 44.0), ("B", 0.0)]);
+    }
+
+    #[test]
+    fn no_reach_off_basis_points_with_nothing_graded_or_with_nothing_left() {
+        let left = item(None, 100.0, Status::NotSubmitted, None, None);
+        let graded = item(Some(80.0), 100.0, Status::Graded, None, None);
+        let overall = GradeNote { kind: Kind::Overall, ..item(Some(85.0), 100.0, Status::Graded, None, None) };
+        assert_eq!(reach_of(&[overall, graded.clone(), left.clone()]), None, "basis overall");
+        assert_eq!(reach_of(std::slice::from_ref(&left)), None, "basis none: nothing graded");
+        assert_eq!(reach_of(std::slice::from_ref(&graded)), None, "nothing left");
+        let missed_only = item(None, 20.0, Status::NotSubmitted, Some("2026-09-01T23:59"), None);
+        assert_eq!(reach_of(&[graded, missed_only]), None, "a missed item is not left");
+    }
+
+    // ---- category averages (v0.4.3 note, D3) ----
+
+    #[test]
+    fn category_averages_are_unweighted_points_over_graded_counting_items() {
+        let mut uncounted = item(Some(0.0), 10.0, Status::Graded, None, Some("Quizzes"));
+        uncounted.counts = false;
+        let mut practice = item(Some(7.0), 10.0, Status::Graded, None, Some("Practice"));
+        practice.counts = false;
+        let notes = [
+            practice,
+            item(Some(8.0), 10.0, Status::Graded, None, Some("Quizzes")),
+            item(Some(9.0), 10.0, Status::Graded, None, Some("Quizzes")),
+            uncounted,
+            item(None, 10.0, Status::Exempt, None, Some("Quizzes")),
+            item(None, 20.0, Status::NotSubmitted, Some("2026-09-01T23:59"), Some("Homework")),
+            item(None, 30.0, Status::NeedsGrading, None, Some("Labs")),
+            item(Some(5.0), 5.0, Status::Graded, None, None),
+            item(Some(5.0), 5.0, Status::Removed, None, Some("Gone")),
+        ];
+        let got: Vec<(String, f64, f64, Option<f64>)> =
+            category_averages(&notes).into_iter().map(|c| (c.category, c.earned, c.possible, c.pct)).collect();
+        assert_eq!(
+            got,
+            [
+                ("Homework".to_string(), 0.0, 0.0, None),
+                ("Labs".to_string(), 0.0, 0.0, None),
+                ("Quizzes".to_string(), 17.0, 20.0, Some(85.0)),
+            ],
+            "a missed item is in no average; no category, removed and uncounted items are left out, \
+             and a category whose items all do not count has no row"
+        );
+    }
+
+    /// A scratch vault with two made-up courses: `aa` with nothing left and no categories, `bb`
+    /// with a graded exam, a missed item due before [`now`] and an item not yet due.
+    fn reach_vault() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("knowlu-grades-reach-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let put = |rel: &str, text: &str| {
+            let path = dir.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        put("courses/aa.md", "---\nid: crs_0000000001\ntype: course\ntitle: Course A\n---\n");
+        put("courses/bb.md", "---\nid: crs_0000000002\ntype: course\ntitle: Course B\n---\n");
+        let note = |name: &str, course: &str, fields: &str| {
+            put(&format!("grades/{name}.md"), &format!("---\nid: grade_0000000000\ntype: grade\ncourse: {course}\nsource: blackboard\nkind: item\ncounts: true\n{fields}---\n"));
+        };
+        note("aa-1", "aa", "title: One\npossible: 10\nscore: 9\nstatus: graded\n");
+        note("bb-1", "bb", "title: Exam\npossible: 100\nscore: 80\nstatus: graded\ncategory: Exams\n");
+        note("bb-2", "bb", "title: Missed\npossible: 20\nstatus: not-submitted\ndue: 2026-09-30T23:59\n");
+        note("bb-3", "bb", "title: Final\npossible: 80\nstatus: not-submitted\ndue: 2026-10-02T23:59\n");
+        dir
+    }
+
+    #[test]
+    fn course_grades_carries_reach_and_categories_from_now_and_leaves_them_out_when_none() {
+        let vault = reach_vault();
+        let rows = serde_json::to_value(course_grades(&vault, now())).unwrap();
+        let _ = std::fs::remove_dir_all(&vault);
+        let (aa, bb) = (&rows[0], &rows[1]);
+        assert!(aa.get("reach").is_none() && aa.get("categories").is_none(), "{aa}");
+        assert_eq!(bb["reach"]["remaining"], 1);
+        assert_eq!(bb["reach"]["missed"], 1, "due before now, not turned in");
+        assert_eq!(bb["reach"]["letters"][0], json!({"letter": "B\u{2212}", "need": 100.0}));
+        assert!(bb["reach"].get("secured").is_none(), "no letter secured, no key");
+        assert_eq!(bb["categories"], json!([{"category": "Exams", "earned": 80.0, "possible": 100.0, "pct": 80.0}]));
+        assert_eq!(bb["pct"], 80.0, "the ring still counts graded items only");
     }
 
     #[test]

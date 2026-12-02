@@ -13,12 +13,16 @@ engine would show it:
     commitment's title, clamped to the window), plus one unconfirmed calendar event; the free blocks are the base's
     (the Calendar does not read them);
   - `coming_up`: two accepted events (one with the carry's provenance) and one that is not accepted;
-  - `dropped_events`: two events the engine dropped, each with its reason.
+  - `dropped_events`: two events the engine dropped, each with its reason;
+  - `calendar_events` (the `all` envelope only, F-08): three rows on Saturday, a timed one inside the campus job's
+    meeting with its title, a timed one that no commitment covers, and an all-day one.
 
 The check loads index.html?set=t11-calendar#calendar from serve.py (127.0.0.1, a port the OS picks) in headless Edge
 the envelopes' the_day as the engine draws it (no block overlaps another); and, at every size, theme and text size: no console or page error, no horizontal scroll, #center the only scroller;
 the page opens at 3 days below 1000 px of center, else the week; class blocks take their slot from `codes`; an
-unmatched commitment and today's unconfirmed event draw neutral; a commitment's own block draws once; only accepted
+unmatched commitment and today's unconfirmed event draw neutral; a commitment's own block draws once; a later day's
+calendar event draws neutral unless a commitment occurrence with its title covers it, an all-day one joins that day's
+Due lane and draws no block, and today's column draws the same with and without calendar_events; only accepted
 events draw; the Due lane and the day's load; T/J/K/G, Shift+arrows, 1-7, Ctrl+=/-/0 and the Due fold (stored);
 nothing drags, creates or deletes; Not shown lists the dropped events; check-off sends the shared check's write.
 Then base-courses (no your_week staged) and base-first-run (state null) mount without an error.
@@ -42,6 +46,7 @@ SIZES = [(820, 600), (1280, 800)]
 THEMES = ["light", "dark"]
 TEXTS = ["default", "larger"]
 TODAY = "2026-08-28"
+LATER_DAY = "2026-08-29"
 
 # ---- the derived envelopes --------------------------------------------------------------------------------------
 
@@ -172,8 +177,20 @@ def overlaps(blocks):
     return [(a["label"], b["label"]) for i, a in enumerate(xs) for b in xs[i + 1:] if mins(b["start"]) < mins(a["end"])]
 
 
-def derive(env):
-    """One base envelope with the Calendar's invented things added the engine's way (surface::the_day, coming_up)."""
+# F-08 (v0.4.3 D1): later days' calendar events, as the horizon views carry them (surface::calendar_events). On Saturday
+# one "Campus job" row sits inside that commitment's 10:00-14:00 meeting (not its exact span, which the engine leaves
+# out itself), so the page's covered() hides it; the next is covered by nothing and draws as unconfirmed; the all-day
+# one joins Saturday's Due lane.
+CALENDAR_EVENTS = [
+    {"all_day": False, "date": LATER_DAY, "end": "12:00", "start": "10:00", "title": "Campus job"},
+    {"all_day": False, "date": LATER_DAY, "end": "16:00", "start": "15:00", "title": "Haircut"},
+    {"all_day": True, "date": LATER_DAY, "end": "00:00", "start": "00:00", "title": "Club fair day"},
+]
+
+
+def derive(env, view):
+    """One base envelope with the Calendar's invented things added the engine's way (surface::the_day, coming_up, and on
+    the `all` view calendar_events, which the today view never carries)."""
     env = copy.deepcopy(env)
     st = env["state"]
     day = st["the_day"]
@@ -197,6 +214,8 @@ def derive(env):
     day["blocks"] = carve(blocks)
     day["open_hours"] = round(sum(b["hours"] for b in day["blocks"] if b["kind"] == "free"), 1)
     st["coming_up"] = copy.deepcopy(COMING_UP)
+    if view == "all":
+        st["calendar_events"] = copy.deepcopy(CALENDAR_EVENTS)
     return env
 
 
@@ -205,7 +224,7 @@ def make():
     for view in ["today", "all"]:
         base = json.loads((ENVELOPES / ("base-courses-%s.json" % view)).read_text(encoding="utf-8"))
         path = ENVELOPES / ("%s-%s.json" % (SET, view))
-        path.write_bytes((json.dumps(derive(base), ensure_ascii=False, indent=1) + "\n").encode("utf-8"))
+        path.write_bytes((json.dumps(derive(base, view), ensure_ascii=False, indent=1) + "\n").encode("utf-8"))
         out.append(path)
     answers = ENVELOPES / ("%s-answers.json" % SET)
     answers.write_bytes((json.dumps({"your_week": your_week(), "dropped_events": DROPPED}, ensure_ascii=False, indent=1) + "\n").encode("utf-8"))
@@ -308,6 +327,14 @@ def check_one(page, base, size, theme, text):
     old = sorted(b["date"] for b in p["blocks"] if b["name"] == "Summer seminar")
     need(old == ["2026-08-24", "2026-08-25"], "a commitment draws inside from/until only: %s" % old)
     need(not any(p["loads"].get(d) for d in ["2026-08-24", "2026-08-25", "2026-08-26", "2026-08-27"]), "no load before today: %s" % p["loads"])
+    # F-08 (v0.4.3 D1, T2): a later day's calendar_events row draws as unconfirmed; one a commitment occurrence with
+    # its title covers does not, and the commitment's own block still draws once
+    sat = [b["name"] for b in p["blocks"] if b["date"] == LATER_DAY and b["src"] == "busy"]
+    need(sat == ["Haircut"], "Saturday's unconfirmed blocks are the uncovered row only: %s" % sat)
+    need(all("cfix" in b["cls"] for b in p["blocks"] if b["date"] == LATER_DAY and b["src"] == "busy"), "a later day's unconfirmed block draws neutral")
+    need(len(by("Campus job", LATER_DAY)) == 1, "the covered row does not draw a second Campus job: %s" % by("Campus job", LATER_DAY))
+    need("Club fair day" in p["lanes"].get(LATER_DAY, ""), "the all-day row is in Saturday's Due lane: %r" % p["lanes"].get(LATER_DAY))
+    need(not any(b["name"] == "Club fair day" for b in p["blocks"]), "the all-day row draws no block")
 
     # navigation
     key(page, "1")
@@ -419,6 +446,44 @@ def envelope_faults():
     return out
 
 
+def today_unchanged(browser, base):
+    """F-08 (T2): today's column draws the same blocks whether the `all` envelope carries calendar_events or not (the
+    second load strips them from the staged envelope on its way to the page; nothing on disk changes)."""
+    def today_blocks(strip):
+        ctx = browser.new_context(viewport={"width": 1280, "height": 800}, color_scheme="light", service_workers="block")
+        page = ctx.new_page()
+        if strip:
+            def drop(route):
+                env = json.loads(route.fetch().text())
+                had = "calendar_events" in env["state"]
+                env["state"].pop("calendar_events", None)
+                route.fulfill(status=200, content_type="application/json; charset=utf-8", body=json.dumps(env), headers={"Cache-Control": "no-store"})
+                seen.append(had)
+            seen = []
+            page.route("**/__fixture__/envelopes/%s-all.json" % SET, drop)
+        try:
+            open_calendar(page, base, SET)
+            key(page, "7")
+            p = page.evaluate(PROBE)
+            out = [(b["name"], b["src"], b["cls"], b["s"]) for b in p["blocks"] if b["date"] == TODAY]
+            if strip and seen != [True]:
+                return None, "the stripped load did not see calendar_events in the staged envelope: %s" % seen
+            return out, None
+        finally:
+            ctx.close()
+
+    try:
+        with_rows, e1 = today_blocks(False)
+        without, e2 = today_blocks(True)
+    except Exception as e:
+        return ["%s: %s" % (type(e).__name__, str(e).splitlines()[0])]
+    if e1 or e2:
+        return [e for e in (e1, e2) if e]
+    if not with_rows:
+        return ["today's column drew no block"]
+    return [] if with_rows == without else ["with calendar_events %s, without %s" % (with_rows, without)]
+
+
 def mounts_quietly(browser, base, set_name):
     ctx = browser.new_context(viewport={"width": 1280, "height": 800}, color_scheme="light", service_workers="block")
     page = ctx.new_page()
@@ -475,6 +540,15 @@ def run():
                                 print("     " + f)
                         else:
                             print("ok   %s  %s" % (label, shot.relative_to(REPO).as_posix()))
+            total += 1
+            errs = today_unchanged(browser, base)
+            if errs:
+                failed += 1
+                print("FAIL %s today's column is the same with and without calendar_events" % SET)
+                for f in errs:
+                    print("     " + f)
+            else:
+                print("ok   %s today's column is the same with and without calendar_events" % SET)
             for other in ["base-courses", "base-first-run"]:
                 total += 1
                 errs = mounts_quietly(browser, base, other)

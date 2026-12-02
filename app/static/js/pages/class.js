@@ -11,6 +11,10 @@
      Grade       the class's S.grades entry as text through KnowluFmt.grade ("95.2% A", "No scores"), when it was read,
                  and Hide; a press on the figure (or Breakdown) opens the breakdown in the right panel: every entry in
                  the engine's order, read-only, and a foot that says where the number came from, with Refresh.
+                 Under the figure, before Breakdown: the entry's categories (F-13), each its average through
+                 KnowluFmt.grade or "Not graded", then "Needed on the rest" (F-12) when the entry carries a reach: a
+                 caption counting the items left and any missed ones, each letter's need as sent, and the secured
+                 letter. Nothing for either when the engine sends none.
                  With no entry while grades cannot be read (grades_status: not available at the school, or not
                  connected), the line is blank and the body is one line pointing to Settings > Sources: "No scores" is
                  said only of an entry, or of a source that is connected. A poll redraws the Grade only when the hidden
@@ -88,13 +92,42 @@
     var figHtml = (g ? '<button class="cp-gbig" type="button" data-det data-grades-open>' + h(fig) + "</button>" : '<p class="cp-gbig is-none">' + h(fig) + "</p>");
     return '<div class="cp-gcol">' + figHtml + (read ? '<p class="cp-gread">' + h(read) + "</p>" : "") + "</div>";
   }
+  function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
+  /* F-13 (v0.4.3 D3): one category's unweighted average as the engine sends it; the engine sends a percent exactly
+     when the category has points graded, so one with none reads "Not graded" */
+  function categoryHtml(c, hidden) {
+    return '<li class="gb-r"><span class="gb-nm">' + h(c.category) + "</span>" +
+      (c.possible > 0 ? '<span class="gb-sc">' + h(KnowluFmt.grade(c, hidden)) + "</span>" : '<span class="gb-sub">Not graded</span>') + "</li>";
+  }
+  function categoriesHtml(g, hidden) {
+    var list = Array.isArray(g.categories) ? g.categories : [];
+    if (!list.length) { return ""; }
+    return '<h3 class="cp-dh">Categories</h3><ul class="gb-list" aria-label="Categories">' +
+      list.map(function (c) { return categoryHtml(c, hidden); }).join("") + "</ul>";
+  }
+  /* F-12 (v0.4.3 D2): what the items left must average for each letter within reach, in the engine's order (highest
+     first), then the highest letter already secured. Only where the engine could work it out (basis points); with no
+     reach, or nothing to list, nothing is drawn */
+  function reachHtml(g, hidden) {
+    var r = g.reach;
+    if (!r) { return ""; }
+    var letters = Array.isArray(r.letters) ? r.letters : [];
+    if (!letters.length && !r.secured) { return ""; }
+    var say = "On the " + plural(r.remaining, "item", "items") + " not graded yet" +
+      (r.missed ? " · " + plural(r.missed, "missed item counts", "missed items count") + " as 0" : "");
+    return '<h3 class="cp-dh">Needed on the rest</h3><p class="cp-gnote">' + h(say) + "</p>" +
+      '<ul class="gb-list" aria-label="Needed on the rest">' +
+      letters.map(function (n) { return '<li class="gb-r"><span class="gb-nm">' + h(n.letter) + '</span><span class="gb-sc">' + h(KnowluFmt.grade({ pct: n.need }, hidden)) + "</span></li>"; }).join("") +
+      (r.secured ? '<li class="gb-r"><span class="gb-nm">' + h(r.secured) + '</span><span class="gb-sub">Secured</span></li>' : "") + "</ul>";
+  }
   function gradeBodyHtml(st) {
     var hidden = hiddenFlag();
     if (hidden === null) { return ""; }
     if (unread(st, SLUG)) { return sourcesHtml(); }
     if (hidden) { return SHOW_HTML; }
     var g = gradeOf(st, SLUG);
-    return '<div class="cp-gfig">' + gradeBigHtml(g) + HIDE_HTML + "</div>" + (g ? MORE_HTML : "") + noteHtml();
+    return '<div class="cp-gfig">' + gradeBigHtml(g) + HIDE_HTML + "</div>" +
+      (g ? categoriesHtml(g, hidden) + reachHtml(g, hidden) + MORE_HTML : "") + noteHtml();
   }
 
   /* Hide and Show: the app's one setting, then grades_status again. Never on an undo list. */

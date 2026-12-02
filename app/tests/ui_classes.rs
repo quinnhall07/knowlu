@@ -285,3 +285,35 @@ fn a_poll_redraws_only_what_changed() {
     assert!(rb.contains("if (breakdownSig(GRADES_OPEN) === BREAKDOWN_SIG) { return; }"), "an unchanged entry never reopens the breakdown: {rb}");
     assert!(fn_body(&page, "function breakdownSig(").contains("gradeOf("), "the breakdown's entry");
 }
+
+/// F-12 and F-13 (v0.4.3 D2, D3, T4): under the figure, the class's category averages, then "Needed on
+/// the rest", both the engine's (`S.grades[].categories`, `S.grades[].reach`) and both before
+/// Breakdown. A category says its percent through the one formatter, or "Not graded" when the engine
+/// sends none. The reach's caption counts the items left and, when there are any, the missed items
+/// that count as 0; each letter says its need through the one formatter, highest first as sent, and
+/// the secured letter closes the list. With no `reach` (any basis but points) nothing is drawn, and
+/// never "Add syllabus" (constraint 1). Hidden, the body is Show alone, so neither is drawn.
+#[test]
+fn class_page_shows_category_averages_and_needed_on_the_rest() {
+    let page = class_js();
+    let cats = fn_body(&page, "function categoriesHtml(");
+    assert!(cats.contains("g.categories"), "the engine's categories: {cats}");
+    assert!(cats.contains("if (!list.length) { return \"\"; }"), "no category, nothing drawn: {cats}");
+    assert!(cats.contains(">Categories<") && cats.contains("aria-label=\"Categories\""), "a named list: {cats}");
+    let cat = fn_body(&page, "function categoryHtml(");
+    assert!(cat.contains("h(c.category)") && cat.contains("KnowluFmt.grade(c, hidden)"), "its name through h(), its percent through the one formatter: {cat}");
+    assert!(cat.contains("Not graded"), "a category with no graded item reads Not graded: {cat}");
+    let reach = fn_body(&page, "function reachHtml(");
+    assert!(reach.contains("var r = g.reach;") && reach.contains("if (!r) { return \"\"; }"), "no reach, nothing drawn: {reach}");
+    assert!(reach.contains(">Needed on the rest<") && reach.contains("aria-label=\"Needed on the rest\""), "{reach}");
+    assert!(reach.contains("r.remaining") && reach.contains("\"item\", \"items\"") && reach.contains(" not graded yet"), "the caption counts what is left: {reach}");
+    assert!(reach.contains("r.missed ?") && reach.contains("\"missed item counts\", \"missed items count\"") && reach.contains(" as 0"), "and the missed items, when any: {reach}");
+    assert!(reach.contains("r.letters") && reach.contains("h(n.letter)") && reach.contains("KnowluFmt.grade({ pct: n.need }, hidden)"), "each letter and its need through the one formatter: {reach}");
+    assert!(!reach.contains(".sort(") && !reach.contains(".slice("), "the engine's letters, in its order: {reach}");
+    assert!(reach.contains("r.secured ?") && reach.contains("h(r.secured)") && reach.contains("Secured"), "the secured letter: {reach}");
+    assert!(!page.contains("Add syllabus") && !page.contains("syllabus"), "nothing shown as coming");
+    let body = fn_body(&page, "function gradeBodyHtml(");
+    let hidden = body.find("if (hidden) { return SHOW_HTML; }").expect("hidden: Show alone");
+    let (c, r, more) = (body.find("categoriesHtml(g, hidden)").expect("the body draws the categories"), body.find("reachHtml(g, hidden)").expect("the body draws the reach"), body.find("MORE_HTML").unwrap());
+    assert!(hidden < c && c < r && r < more, "after the hidden check, categories then the reach, then Breakdown: {body}");
+}
