@@ -3,7 +3,7 @@
 //! Tauri's IPC or spinning up a window (console plan 1, Task 10).
 pub mod account;
 pub mod commands;
-#[cfg(windows)] pub mod credentials;
+pub mod credentials;
 #[cfg(debug_assertions)] pub mod debug_port;
 pub mod grades;
 pub mod lms_link;

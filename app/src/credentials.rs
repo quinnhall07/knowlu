@@ -1,65 +1,63 @@
-//! Writing Windows Credential Manager entries the engine already reads (plan 4a, Task 3; spec §5).
-//! The engine's `src/wincred.rs` is the reader and does not change.
+//! The app's front door to the credential store (plan 4a, Task 3; spec §5; v0.4.4 T4a, spec D7.2).
+//! The Windows code that was here moved into the engine's `src/wincred.rs`, behind
+//! `knowlu_engine::credstore`, so the app and the engine share one implementation per system.
+//! `target_for`, `write`, `exists` and `delete` keep their names, signatures and messages, and this
+//! module no longer needs Windows to compile: off Windows the store is the engine's stub.
 //!
 //! **Rules, unchanged from every earlier document:** a secret is never logged, never in a run
 //! record, a backup, a fixture, a test name or a plan. Nothing here ever formats a secret — no
-//! `Debug`, no `Display`, no error message that carries one; `secret` is only ever read as bytes.
-#![cfg(windows)]
+//! `Debug`, no `Display`, no error message that carries one; `secret` is only ever passed through.
 
-use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::Security::Credentials::{
-    CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE,
-    CRED_TYPE_GENERIC,
-};
+use knowlu_engine::credstore;
 
 /// `knowlu/<profile_id>/<source>` (decision 6) — two profiles on one machine never share a login,
 /// and Quinn's existing `quinn-ops/zybooks` and `quinn-ops/vhl` are a different namespace entirely.
 pub fn target_for(profile_id: &str, source: &str) -> String { format!("knowlu/{profile_id}/{source}") }
 
-fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
-
-/// Creates or replaces the generic credential at `target`. The blob is UTF-16LE and
-/// `CredentialBlobSize` is a count of **bytes** — the trap `wincred.rs`'s
-/// `blob_size_is_bytes_not_code_units` pins from the reading side; getting it wrong here fails
-/// silently on the vendor login three layers away.
+/// Creates or replaces the login at `target` in this system's store.
 pub fn write(target: &str, user: &str, secret: &str) -> Result<(), String> {
-    let mut t = wide(target);
-    let mut u = wide(user);
-    let blob: Vec<u16> = secret.encode_utf16().collect();
-    let mut bytes: Vec<u8> = blob.iter().flat_map(|c| c.to_le_bytes()).collect();
-    let cred = CREDENTIALW {
-        Type: CRED_TYPE_GENERIC,
-        TargetName: PWSTR(t.as_mut_ptr()),
-        CredentialBlobSize: bytes.len() as u32,
-        CredentialBlob: bytes.as_mut_ptr(),
-        Persist: CRED_PERSIST_LOCAL_MACHINE,
-        UserName: PWSTR(u.as_mut_ptr()),
-        ..Default::default()
-    };
-    // SAFETY: every pointer in `cred` is to a local that outlives the call; the API copies.
-    unsafe { CredWriteW(&cred, 0) }.map_err(|e| format!("credential write failed for {target}: {}", e.code().0))
+    credstore::system().write(target, user, secret).map_err(|e| e.to_string())
 }
 
-/// True when a credential with this target exists. Never returns or logs its contents.
-pub fn exists(target: &str) -> bool {
-    let t = wide(target);
-    let mut ptr: *mut CREDENTIALW = std::ptr::null_mut();
-    // SAFETY: `t` is NUL-terminated and outlives the call; `ptr` is a valid out-parameter and is
-    // freed immediately, without ever being read.
-    unsafe {
-        if CredReadW(PCWSTR(t.as_ptr()), CRED_TYPE_GENERIC, Some(0), &mut ptr).is_err() || ptr.is_null() {
-            return false;
-        }
-        CredFree(ptr as *const std::ffi::c_void);
-    }
-    true
-}
+/// True when a login with this target exists. Never returns or logs its contents.
+pub fn exists(target: &str) -> bool { credstore::system().exists(target) }
 
-/// Removes the credential. A target that is not there is an error, not a silent success — a
-/// "cleared" login the user can still authenticate with is the worst possible outcome.
+/// Removes the login. A target that is not there is an error, not a silent success — a "cleared"
+/// login the user can still authenticate with is the worst possible outcome.
 pub fn delete(target: &str) -> Result<(), String> {
-    let t = wide(target);
-    // SAFETY: `t` is NUL-terminated and outlives the call.
-    unsafe { CredDeleteW(PCWSTR(t.as_ptr()), CRED_TYPE_GENERIC, None) }
-        .map_err(|e| format!("credential delete failed for {target}: {}", e.code().0))
+    credstore::system().delete(target).map_err(|e| e.to_string())
+}
+
+/// D3.3's guard, checked before any write or delete of a target a vault's config names (Sign in
+/// again, Add on an existing block, Delete my data's config-named deletes). A config can be copied,
+/// restored or hand-edited, so it can name any entry in the store: another app's login, or the
+/// account's own session.
+///
+/// > A target the config names is used only when it has exactly three `/`-separated parts; the
+/// > first is `knowlu`; the second passes `account::is_profile_id`; the third is the `id` of the
+/// > block it was read from; and it is not the vault's `session_credential_target`. Anything else
+/// > is refused with a reply that names the reason, and nothing is written or deleted.
+///
+/// A check, never a derivation: the caller still uses the target the config names. Another
+/// profile's id passes (a restored vault's config names the profile it was made under), so no
+/// vault the app made is refused: `target_for` over a profile id is the only writer of these.
+pub fn is_own_login_target(target: &str, id: &str, session_target: &str) -> Result<(), String> {
+    let refuse = |why: String| Err(format!("credential target '{target}' is not a Knowlu {id} login: {why}"));
+    let parts: Vec<&str> = target.split('/').collect();
+    let [first, middle, last] = parts[..] else {
+        return refuse(format!("it has {} parts separated by '/', not three", parts.len()));
+    };
+    if first != "knowlu" {
+        return refuse("it does not start with knowlu/".to_string());
+    }
+    if !crate::account::is_profile_id(middle) {
+        return refuse(format!("'{middle}' is not a profile id"));
+    }
+    if last != id {
+        return refuse(format!("it ends in '{last}', not '{id}'"));
+    }
+    if target == session_target {
+        return refuse("it is this vault's session target".to_string());
+    }
+    Ok(())
 }

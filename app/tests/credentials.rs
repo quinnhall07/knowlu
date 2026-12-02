@@ -74,6 +74,59 @@ fn the_front_doors_failure_messages_are_todays_byte_for_byte() {
     assert!(!exists(&target), "a refused write wrote nothing");
 }
 
+/// Write, read, exists and delete through the engine's interface (v0.4.4 T4a; spec D7): this
+/// system's store is Credential Manager, it is the store the app's front door uses, its misses are
+/// `NotFound` with 1168 (the code plan P10 reduces to a missing login), and its failures read as
+/// today's messages. The secret is compared without being printed.
+#[test]
+fn a_credential_round_trips_through_the_store_interface() {
+    use knowlu_engine::credstore::{self, CredError};
+    let _credman_guard = CREDMAN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let store = credstore::system();
+    let target = format!("knowlu/test/{}", knowlu_engine::ids::new_id("t"));
+    let _cleanup = Cleanup(target.clone());
+    let user = "knowlu-test@example.invalid";
+    let secret = knowlu_engine::ids::new_id("s");
+
+    assert!(!store.exists(&target), "the throwaway target must not already exist");
+    match store.read(&target) {
+        Err(CredError::NotFound { target: named, code }) => {
+            assert_eq!(named, target);
+            assert_eq!(code, 1168, "a missing login is ERROR_NOT_FOUND");
+        }
+        Err(other) => panic!("a missing target read as {other:?}, not NotFound"),
+        Ok(_) => panic!("a target that does not exist resolved"),
+    }
+
+    store.write(&target, user, &secret).expect("write");
+    assert!(store.exists(&target));
+    assert!(exists(&target), "the front door sees what the interface wrote");
+    let got = store.read(&target).expect("read");
+    assert_eq!(got.username, user);
+    assert!(got.password.expose() == secret, "the secret did not come back byte for byte");
+
+    store.write(&target, user, "second-value-then-overwritten").expect("a rewrite is an update");
+    assert!(
+        knowlu_engine::wincred::read_credential(&target).unwrap().password.expose() == "second-value-then-overwritten",
+        "the engine's reader sees the interface's rewrite"
+    );
+
+    store.delete(&target).expect("delete");
+    assert!(!store.exists(&target));
+    assert!(!exists(&target));
+    assert!(matches!(store.read(&target), Err(CredError::NotFound { .. })), "gone for every reader");
+
+    let missing = store.delete(&target).expect_err("deleting twice is an error, not a silent success");
+    assert_eq!(missing, CredError::Delete { target: target.clone(), code: -2147023728 });
+    assert_eq!(Err(missing.to_string()), delete(&target), "the interface and the front door say the same");
+
+    let over_the_cap = "x".repeat(1_281);
+    let refused = store.write(&target, user, &over_the_cap).expect_err("a blob over the cap is refused");
+    assert_eq!(refused, CredError::Write { target: target.clone(), code: -2147023113 });
+    assert_eq!(Err(refused.to_string()), write(&target, user, &over_the_cap));
+    assert!(!store.exists(&target), "a refused write wrote nothing");
+}
+
 #[test]
 fn targets_are_namespaced_per_profile_so_two_profiles_never_share_a_login() {
     assert_eq!(target_for("profile_0123456789", "zybooks"), "knowlu/profile_0123456789/zybooks");
