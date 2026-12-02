@@ -148,6 +148,7 @@ fn bad_hosts() -> Vec<String> {
         "localhost",
         "10.0.0.1",
         "blackboard.campus.123",
+        "blackboard.campus.0x1f",
         "blackboard.campus.example:443",
         "blackboard.campus.example/x",
         "user@blackboard.campus.example",
@@ -345,9 +346,23 @@ fn a_domain_ending_like_an_allowed_one_is_refused() {
     assert_other_host("https://evilzybooks.com/", "evilzybooks.com");
 }
 
+/// D5: never an IP literal. The browser's URL parser (WHATWG's "ends in a number") reads a host as
+/// an IPv4 address when its last label is all digits, or `0x` and hex digits (none at all counts),
+/// so `1.2.3.0x4` opens 1.2.3.4 and `0x7f.0x0.0x0.0x1` opens 127.0.0.1. `0X` is the same once
+/// lowercased.
 #[test]
 fn an_ip_literal_is_refused() {
-    for link in ["https://1.2.3.4/", "https://1.2.3.4:443/x", "https://2130706433/", "https://0x7f.0.0.1/", "https://127.1/"] {
+    for link in [
+        "https://1.2.3.4/",
+        "https://1.2.3.4:443/x",
+        "https://2130706433/",
+        "https://0x7f.0.0.1/",
+        "https://127.1/",
+        "https://1.2.3.0x4/",
+        "https://1.2.3.0X4/",
+        "https://0x7f.0x0.0x0.0x1/",
+        "https://learn.zybooks.0x/",
+    ] {
         assert_not_secure(link);
     }
 }
@@ -722,7 +737,15 @@ fn the_three_sentences_differ_and_the_first_names_the_host() {
 
 #[test]
 fn host_ok_is_the_host_rule_alone() {
-    for host in ["learn.zybooks.com", "m3a.vhlcentral.com", SCHOOL, "a.b", "x-1.campus.example", "123.campus.example"] {
+    for host in [
+        "learn.zybooks.com",
+        "m3a.vhlcentral.com",
+        SCHOOL,
+        "a.b",
+        "x-1.campus.example",
+        "123.campus.example",
+        "0x7f.campus.example",
+    ] {
         assert!(links::host_ok(host), "{host}");
     }
     assert!(links::host_ok(&long_host(253)));

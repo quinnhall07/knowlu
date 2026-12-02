@@ -96,10 +96,14 @@ pub fn form_ok(link: &str) -> bool {
 }
 
 /// D5's host rule alone, on a **lowercased** host: two or more labels of `[a-z0-9-]`, each 1 to 63
-/// characters, none starting or ending with `-`, at most 253 characters in all, and a last label that
-/// is not all digits. So never an IP literal, a trailing dot, a port, a path, a wildcard, userinfo,
-/// a percent-encoding or anything outside ASCII. An uppercase letter fails: every caller lowercases
-/// first ([`host_of`], [`school_host`], [`record_school_host`], [`verdict`]).
+/// characters, none starting or ending with `-`, at most 253 characters in all, and a last label the
+/// browser does not read as a number. So never an IP literal, a trailing dot, a port, a path, a
+/// wildcard, userinfo, a percent-encoding or anything outside ASCII. An uppercase letter fails: every
+/// caller lowercases first ([`host_of`], [`school_host`], [`record_school_host`], [`verdict`]).
+///
+/// "A number" is the WHATWG URL parser's "ends in a number", which Chromium and Edge apply: a last
+/// label that is all digits, or `0x` followed by zero or more hex digits. Such a host is parsed as
+/// an IPv4 address, so `1.2.3.0x4` opens 1.2.3.4 and `0x7f.0x0.0x0.0x1` opens 127.0.0.1.
 pub fn host_ok(host: &str) -> bool {
     if host.len() > HOST_MAX {
         return false;
@@ -113,7 +117,10 @@ pub fn host_ok(host: &str) -> bool {
     let labels: Vec<&str> = host.split('.').collect();
     labels.len() >= 2
         && labels.iter().all(|&label| label_ok(label))
-        && labels.last().is_some_and(|last| !last.bytes().all(|b| b.is_ascii_digit()))
+        && labels.last().is_some_and(|last| {
+            !last.bytes().all(|b| b.is_ascii_digit())
+                && !(last.starts_with("0x") && last[2..].bytes().all(|b| b.is_ascii_hexdigit()))
+        })
 }
 
 /// D5, whole: the lowercased host of a link that passes the form rule, and `None` for any other.
