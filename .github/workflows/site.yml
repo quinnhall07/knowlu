@@ -9,17 +9,25 @@
 #
 # The guards, in order, each a failed run rather than a skipped one:
 #   - from main only;
+#   - main's tip: the run publishes main's newest commit, never an older one;
 #   - ONE tag: the latest Release's tagName is read once, and both the restore and the privacy
 #     comparison use it;
 #   - never beside a release: no v* tag may sort after that tag (a release is in flight or failed -
 #     release.yml creates the Release only after its own deploy), and no release.yml run may be
 #     unfinished. The tags come from a full-history checkout, because depth 1 fetches none;
-#   - site/privacy.html must equal that tag's: the privacy version is compiled into the app, so the
-#     page changes only with a release.
+#   - site/privacy.html and the pilot statement, site/pilot-privacy.html, must equal that tag's:
+#     the privacy version is compiled into the app, so these pages change only with a release;
+#   - whole: the Release carries latest.json, and the installer it names is the one restored;
+#   - same as live: each file the updater reads (latest.json, Knowlu-setup.exe, the versioned
+#     installer) is either missing from knowlu.com, and restored, or there with the same bytes.
+#     Anything else stops the run for a person to look at.
+# After the live deploy, the read back fails the run unless knowlu.com serves those three files,
+# byte for byte, within about a minute.
 #
-# Recovery when knowlu.com has lost its installer or latest.json is another run of this file. Never
-# re-run a tag's publish job: it deploys that tag's site/, whose terms page may be older than the
-# catalog's TERMS_VERSION, and its artifact is kept 7 days only.
+# Recovery when knowlu.com has lost its installer or latest.json is another run of this file: same
+# as live lets a missing file through, and only a missing one. Never re-run a tag's publish job: it
+# deploys that tag's site/, whose terms page may be older than the catalog's TERMS_VERSION, and its
+# artifact is kept 7 days only.
 #
 # engine/tests/workflows.rs pins all of it (the site_yml_* tests).
 name: site
@@ -43,12 +51,12 @@ jobs:
   publish-site:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # As release.yml's publish job: a required reviewer added to the `release` environment gates
-    # this too, and the CLOUDFLARE_* secrets resolve whether or not they are scoped to it.
-    environment: release
-    # Read only, and never id-token: the `release` environment is the subject of the signing
-    # credential's OIDC trust (release.yml, azure/login). contents reads the Release and the tags;
-    # actions sees release.yml's runs.
+    # Its own `site` environment: it admits main only and waits for the required reviewer, so a run,
+    # preview included, publishes nothing until it is approved. Never `release`, and never id-token:
+    # the `release` environment is the subject of the signing credential's OIDC trust (release.yml,
+    # azure/login), and this job never mints a token.
+    environment: site
+    # Read only. contents reads the Release and the tags; actions sees release.yml's runs.
     permissions: { contents: read, actions: read }
     defaults:
       run:
@@ -72,6 +80,15 @@ jobs:
       # fetch-depth: 0 - the newer-tag check below needs every tag, and depth 1 fetches none.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: { fetch-depth: 0 , persist-credentials: false }
+      # A run started on an older commit of main (a form left open, a re-run) would publish that
+      # commit's site/ over a newer one. The full-history checkout fetches origin/main; a missing
+      # ref compares unequal, so the run fails rather than passes.
+      - name: mains tip
+        run: |
+          if [ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]; then
+            echo "this run's commit $GITHUB_SHA is not main's tip: start a new run from main"
+            exit 1
+          fi
       # The one place "latest" is decided. With no tag argument, gh names the latest Release
       # (drafts and prereleases excluded).
       - name: the release tag
@@ -108,7 +125,7 @@ jobs:
             echo "$open release.yml run(s) not completed: wait for the release to finish"
             exit 1
           fi
-      - name: privacy page unchanged since the release
+      - name: privacy pages unchanged since the release
         env:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
@@ -116,8 +133,13 @@ jobs:
             echo "site/privacy.html differs from $TAG's: the privacy version is compiled into the app, so this page ships with a release"
             exit 1
           fi
+          if ! git diff --quiet "$TAG" HEAD -- site/pilot-privacy.html; then
+            echo "site/pilot-privacy.html differs from $TAG's: the pilot statement ships with a release, as the privacy page does"
+            exit 1
+          fi
       # What release.yml's artifact put in site/releases/: the versioned installer, the stable
-      # Knowlu-setup.exe (release.ps1 copies it), and latest.json when the Release carries one.
+      # Knowlu-setup.exe (release.ps1 copies it), and latest.json. A Release without latest.json is
+      # refused: knowlu.com without it strands every installed copy.
       - name: restore the release files
         env:
           GH_TOKEN: ${{ github.token }}
@@ -131,8 +153,42 @@ jobs:
             echo "expected one installer among $TAG's assets, found ${#installers[@]}"
             exit 1
           fi
+          if [ ! -s site/releases/latest.json ]; then
+            echo "$TAG's Release carries no latest.json"
+            exit 1
+          fi
+          if [ "$(jq -r '.platforms["windows-x86_64"].url' site/releases/latest.json)" != "https://knowlu.com/releases/$(basename "${installers[0]}")" ]; then
+            echo "$TAG's latest.json names another installer than ${installers[0]}"
+            exit 1
+          fi
           cp "${installers[0]}" site/releases/Knowlu-setup.exe
           ls -l site/releases
+      # For each file the updater reads, what knowlu.com serves now against what this run is about to
+      # publish. Same bytes: go on. Not there - a 404, or a 200 whose body is HTML, the homepage Pages
+      # answers a missing path with - go on: it is being restored. Anything else (different bytes,
+      # another status, knowlu.com unreadable) is a hand deploy, an edited Release or a release this
+      # run does not know: a person looks at it, and a run never overwrites it.
+      - name: same as live
+        run: |
+          is_html() {
+            local start
+            start=$(head -c 14 "$1" | tr -d '\000' | tr '[:upper:]' '[:lower:]')
+            [[ "$start" == "<!doctype html"* || "$start" == "<html"* ]]
+          }
+          versioned=$(basename "$(jq -r '.platforms["windows-x86_64"].url' site/releases/latest.json)")
+          [ -n "$versioned" ] || exit 1
+          live=$(mktemp)
+          for f in latest.json Knowlu-setup.exe "$versioned"; do
+            code=$(curl -sS -o "$live" -w '%{http_code}' "https://knowlu.com/releases/$f") || exit 1
+            if [ "$code" = "404" ] || { [ "$code" = "200" ] && is_html "$live"; }; then
+              echo "not on knowlu.com, restoring: $f"
+            elif [ "$code" = "200" ] && cmp -s "$live" "site/releases/$f"; then
+              echo "same bytes: $f"
+            else
+              echo "knowlu.com's $f (HTTP $code) differs from this run's: a person looks at it, and no run overwrites it"
+              exit 1
+            fi
+          done
       # release.yml's deploy, line for line, once per choice.
       - name: deploy (main)
         if: inputs.deploy_branch == 'main'
@@ -148,3 +204,32 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy site --project-name knowlu --branch preview --commit-dirty=true
+      # After the live deploy, knowlu.com must serve the three files this run published, byte for
+      # byte: six tries ten seconds apart, about a minute, or the run fails. The preview alias is
+      # read by hand.
+      - name: read back
+        if: inputs.deploy_branch == 'main'
+        run: |
+          versioned=$(basename "$(jq -r '.platforms["windows-x86_64"].url' site/releases/latest.json)")
+          [ -n "$versioned" ] || exit 1
+          live=$(mktemp)
+          for attempt in 1 2 3 4 5 6; do
+            echo "read back: try $attempt of 6"
+            matched=0
+            for f in latest.json Knowlu-setup.exe "$versioned"; do
+              code=$(curl -sS -o "$live" -w '%{http_code}' "https://knowlu.com/releases/$f") || code=000
+              if [ "$code" = "200" ] && cmp -s "$live" "site/releases/$f"; then
+                matched=$((matched + 1))
+              else
+                echo "not yet: $f (HTTP $code)"
+              fi
+            done
+            if [ "$matched" = "3" ]; then
+              exit 0
+            fi
+            if [ "$attempt" != "6" ]; then
+              sleep 10
+            fi
+          done
+          echo "knowlu.com does not serve this run's three files after six tries"
+          exit 1
