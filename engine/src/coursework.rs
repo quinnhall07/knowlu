@@ -830,7 +830,9 @@ pub fn fetch_vhl(
 }
 
 /// [`fetch_vhl`], also reporting every bucket's completion figure into `sink` (stream J T8). The
-/// login is read through `store`, as [`fetch_zybooks_into`]'s is.
+/// login is read through `store`, as [`fetch_zybooks_into`]'s is. D2.1's check comes first, before
+/// the login is read and before any request; a refused base is `Failed`, so the run's line reads
+/// `vhl: fetch failed (base_url host not allowed); nothing changed`.
 pub fn fetch_vhl_into(
     cfg: &Mapping,
     tz: &TimeZone,
@@ -838,10 +840,14 @@ pub fn fetch_vhl_into(
     sink: &CompletionSink,
     store: &dyn CredStore,
 ) -> Result<Vec<Assignment>, SourceError> {
+    let row = crate::sites::site(reader_id(Reader::Vhl)).expect("reader_id names a row of the table");
+    if base_refused(row, Reader::Vhl, cfg) {
+        return Err(SourceError::Failed(BASE_REFUSED.to_string()));
+    }
     let credential = store
         .read(&cfg_str(cfg, "credential_target", ""))
         .map_err(|err| SourceError::Failed(format!("{err}")))?;
-    let base = cfg_str(cfg, "base_url", "https://www.vhlcentral.com");
+    let base = vhl_base(cfg);
     let html = crate::vhl::login_and_fetch_dashboard(
         &credential.username,
         credential.password.expose(),
@@ -5572,5 +5578,42 @@ mod tests {
             )
         );
         assert_eq!(store.reads(), [target]);
+    }
+
+    /// D2.1 on the local path (`fetch_vhl_into`): a `base_url` VHL's row does not allow is refused
+    /// before any request, in the run's `fetch failed` line (T3's option (a), decided 2026-12-03),
+    /// and nothing outside `state/` is written and nothing is journaled. The store holds a login at
+    /// the vault's target, so only the check stands between the run and the listener.
+    #[test]
+    fn the_local_path_refuses_a_vhl_base_url_its_row_does_not_allow() {
+        let tag = "t3x-local";
+        let server = counting(|_| http("500 X", "", ""));
+        let vault = vhl_vault_with_base(tag, &server.base);
+        let target = format!("knowlu/t3-{}-{tag}/vhl", std::process::id());
+        let store = FakeStore::holding(&target, "user-not-a-secret", "pw-not-a-secret");
+        let outside_state = |vault: &Path| -> Vec<(String, Vec<u8>)> {
+            snapshot(vault).into_iter().filter(|(rel, _)| !rel.starts_with("state/")).collect()
+        };
+        let before = outside_state(&vault);
+        assert_eq!(main_with_store(&vault, false, "local-runner", None, None, None, None, &store), 0);
+        assert_eq!(step_message(&vault, "vhl"), "vhl: fetch failed (base_url host not allowed); nothing changed");
+        assert_eq!(server.finish(), Vec::<String>::new(), "nothing may reach a refused base");
+        assert_eq!(outside_state(&vault), before, "a refused base writes no note");
+        assert!(!vault.join("state").join("journal").exists(), "a refused base journals nothing");
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// D2.1 on the local path, with a store that records reads (moved here from T3, owed by T4b): a
+    /// `base_url` VHL's row does not allow is refused before the login is read. The vault has no
+    /// account, so the run reads no session either, and the store sees no read at all.
+    #[test]
+    fn the_local_path_reads_no_login_for_a_base_url_its_row_refuses() {
+        let server = counting(|_| http("500 X", "", ""));
+        let vault = vhl_vault_with_base("t3x-local-reads", &server.base);
+        let store = FakeStore::empty();
+        assert_eq!(main_with_store(&vault, false, "local-runner", None, None, None, None, &store), 0);
+        assert_eq!(store.reads(), Vec::<String>::new(), "a refused base reads no login");
+        assert_eq!(server.finish(), Vec::<String>::new(), "nothing may reach a refused base");
+        let _ = std::fs::remove_dir_all(&vault);
     }
 }
