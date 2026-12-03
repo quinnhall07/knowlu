@@ -281,12 +281,14 @@ pub fn app_data_root_in(base: &Path) -> PathBuf {
     d
 }
 
-/// `%LOCALAPPDATA%\knowlu` (plan 4a decision 2 — the move plan 2 Task 12 was going to make).
-/// `None` only when `LOCALAPPDATA` is unset or empty; `main` then falls back to the temp dir. There
+/// `%LOCALAPPDATA%\knowlu` (plan 4a decision 2 — the move plan 2 Task 12 was going to make). The
+/// base is the engine's `entitle::app_data_base` (sources spec D8.1), so the app and the engine's
+/// gate read one rule: on Windows a non-empty `LOCALAPPDATA`, exactly as before.
+/// `None` only when this system has no base (on Windows, `LOCALAPPDATA` unset or empty); `main`
+/// then falls back to the temp dir. There
 /// is no `app_data_dir()` fallback any more — the shell resolves its root before Tauri exists.
 pub fn app_data_root() -> Option<PathBuf> {
-    let base = std::env::var("LOCALAPPDATA").ok().filter(|s| !s.is_empty())?;
-    let base = PathBuf::from(base);
+    let base = knowlu_engine::entitle::app_data_base()?;
     // Anything the move could not do is printed, never swallowed (review round 1, IMPORTANT 2).
     if let Some(m) = crate::profiles::migrate_flat_layout(&base, None) {
         for e in &m.errors { eprintln!("Knowlu: {e}"); }

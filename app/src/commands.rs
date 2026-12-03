@@ -690,7 +690,7 @@ pub fn switch_profile(cs: State<'_, ConsoleState>) -> Value {
 /// one version"), since an update is the same bundle whichever profile is open.
 ///
 /// **No temp fallback** (fix round 1, m4). `main.rs` does fall back to `%TEMP%\knowlu` for the app
-/// data root when `LOCALAPPDATA` is unset, and that is right for a settings file — losing settings is
+/// data root when the system has no app-data base (`entitle::app_data_base`), and that is right for a settings file — losing settings is
 /// an inconvenience. It is *not* right for an installer that will be run with this user's privileges:
 /// the system temp directory is writable by every account on the machine, so staging there would put
 /// the one file whose integrity the whole disk-hop argument rests on (see `updates::install_staged`)
@@ -702,7 +702,7 @@ pub fn switch_profile(cs: State<'_, ConsoleState>) -> Value {
 pub(crate) fn updates_dir() -> Result<std::path::PathBuf, String> {
     crate::state::app_data_root()
         .map(|r| crate::profiles::updates_dir(&r))
-        .ok_or_else(|| "LOCALAPPDATA is not set, so there is no private folder to stage an update in".to_string())
+        .ok_or_else(|| "this system has no app data folder, so there is no private folder to stage an update in".to_string())
 }
 
 /// `{ok, error, version, staged, held, last_check, last_error, action_error}` — the page renders it;

@@ -121,8 +121,8 @@ fn main() {
     // as the hint for the one-entry registry it writes. Whatever it
     // could not do is printed here rather than swallowed (review round 1, IMPORTANT 2) — the same
     // `Knowlu: <text>` shape `ConsoleState::open` uses for a settings file it could not read.
-    if let Some(base) = std::env::var("LOCALAPPDATA").ok().filter(|s| !s.is_empty()) {
-        if let Some(m) = profiles::migrate_flat_layout(std::path::Path::new(&base), vault_arg.as_deref().map(std::path::Path::new)) {
+    if let Some(base) = knowlu_engine::entitle::app_data_base() {
+        if let Some(m) = profiles::migrate_flat_layout(&base, vault_arg.as_deref().map(std::path::Path::new)) {
             for e in &m.errors { eprintln!("Knowlu: {e}"); }
         }
     }
