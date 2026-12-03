@@ -1504,6 +1504,28 @@ fn a_class_takes_only_active_or_archived_and_a_refusal_writes_nothing() {
     let _ = std::fs::remove_dir_all(&parent);
 }
 
+/// Review M1 (contract-reviewer): `decide` writes `status` too, so it asks the same check before it
+/// writes. A verdict on a class note, by its id or by its path, is refused with the class's words
+/// and the current state, and nothing is written: no `status:` word but `active` or `archived`, no
+/// `decision_note:` line, no record.
+#[test]
+fn a_verdict_on_a_class_note_is_refused_and_writes_nothing() {
+    let (parent, v, cs) = class_vault("decide");
+    let id = class_id(&cs, "abc-101");
+    for target in [id.as_str(), "courses/abc-101.md"] {
+        for (verdict, until) in [("approved", None), ("rejected", None), ("snoozed", Some("2099-01-01".to_string()))] {
+            let before = tree_bytes(&v);
+            let env = decide_inner(&cs, "today", target, verdict, "", until).unwrap();
+            assert_eq!(env["ok"], false, "{target} {verdict}: {env}");
+            assert_eq!(env["error"], json!(format!("status on a class can only be \"active\" or \"archived\", not \"{verdict}\"")), "{target}: {env}");
+            assert_eq!(env["state"]["schema"], 1, "a refusal carries the current state");
+            assert_eq!(tree_bytes(&v), before, "{target} {verdict}: nothing written");
+        }
+    }
+    assert_eq!(class_entry(&cs, "abc-101")["status"], "active");
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
 /// Test 8: an ended class never appears in Done, which lists tasks only; a task closed beside it
 /// does, so the list is being read.
 #[test]

@@ -414,7 +414,10 @@ pub fn decide_inner(cs: &ConsoleState, view: &str, id: &str, verdict: &str, note
 /// `decide_inner`'s body, shared with `answer_card_inner`. Returns the `decision` summary.
 fn decide_in(cs: &ConsoleState, journal: &mut Journal, id: &str, verdict: &str, note: &str, snooze_until: Option<&str>) -> Result<Value, String> {
     if !["approved", "rejected", "snoozed"].contains(&verdict) { return Err(format!("verdict must be approved, rejected or snoozed, not {verdict:?}")); }
-    let snooze = match (verdict, snooze_until) { ("snoozed", Some(d)) if d.len() == 10 => d.to_string(), ("snoozed", _) => return Err("snoozed needs snooze_until as YYYY-MM-DD".into()), _ => "null".into() };
+    // v0.4.3 D9: a verdict is a `status` write too, and a class note's status is `active` or
+    // `archived` only, so `decide` asks the same check `set_fields` does before anything is written.
+    knowlu_engine::commitments::check_course_status(&cs.vault, id, &json!(verdict))?;
+    let snooze =match (verdict, snooze_until) { ("snoozed", Some(d)) if d.len() == 10 => d.to_string(), ("snoozed", _) => return Err("snoozed needs snooze_until as YYYY-MM-DD".into()), _ => "null".into() };
     let literals = vec![
         ("status".to_string(), verdict.to_string()),
         ("decision_note".to_string(), write::to_literal(&serde_yaml_ng::Value::String(note.to_string()))),
