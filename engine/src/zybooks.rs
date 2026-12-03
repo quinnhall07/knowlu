@@ -734,7 +734,6 @@ pub fn fetch_assignments(
 ///
 /// **No parsing and no routing** — both moved server-side in C2 (§4.3). What stays here is exactly
 /// what needs the student's own credentials, which never leave the machine (D11).
-#[cfg(windows)]
 pub fn fetch_payloads(email: &str, password: &str) -> Result<Vec<(String, Json)>, SourceError> {
     let (token, user_id) = signin(email, password, None)?;
     let mut out = Vec::new();

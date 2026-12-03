@@ -16,6 +16,7 @@ use jiff::tz::TimeZone;
 use regex::Regex;
 use serde_yaml_ng::{Mapping, Value as Yaml};
 
+use crate::credstore::CredStore;
 use crate::ingest::{existing_by_uid, format_due, load_seen, record_seen, Due};
 use crate::journal::Journal;
 use crate::pystr::{self, yaml_str};
@@ -698,11 +699,9 @@ fn block_enabled(block: &Mapping, id: &str) -> bool {
 
 /// D2.1's refusal, as the run's warning (`vhl: <this>; nothing changed`) and discovery's error
 /// (`vhl: <this>`) say it.
-#[cfg_attr(not(windows), allow(dead_code))]
 const BASE_REFUSED: &str = "base_url host not allowed";
 
 /// Where VHL's reader posts the password: the block's `base_url`, or VHL's own default.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn vhl_base(cfg: &Mapping) -> String {
     cfg_str(cfg, "base_url", "https://www.vhlcentral.com")
 }
@@ -711,7 +710,6 @@ fn vhl_base(cfg: &Mapping) -> String {
 /// by the relay's rule for one URL (`sites::url_allowed`). Asked before the credential is read and
 /// before any request. Only VHL's host comes from the vault's config; zyBooks' are constants in its
 /// reader, which `engine/tests/site_table.rs` holds to its row.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn base_refused(row: &Site, reader: Reader, cfg: &Mapping) -> bool {
     match reader {
         Reader::Vhl => !crate::sites::url_allowed(row, &vhl_base(cfg)),
@@ -750,19 +748,22 @@ pub fn fetch_zybooks(
     tz: &TimeZone,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<Assignment>, SourceError> {
-    fetch_zybooks_into(cfg, tz, warnings, &CompletionSink::default())
+    fetch_zybooks_into(cfg, tz, warnings, &CompletionSink::default(), crate::credstore::system())
 }
 
 /// [`fetch_zybooks`], also reporting each mapped book's completion figures into `sink`
-/// (stream J T8) — read from the payload this fetch already holds.
-#[cfg(windows)]
+/// (stream J T8) — read from the payload this fetch already holds. The login is read through
+/// `store` (v0.4.4 spec D7 item 3); where there is no credential store, the store's own answer is
+/// the failure, never an empty semester.
 pub fn fetch_zybooks_into(
     cfg: &Mapping,
     tz: &TimeZone,
     warnings: &mut Vec<String>,
     sink: &CompletionSink,
+    store: &dyn CredStore,
 ) -> Result<Vec<Assignment>, SourceError> {
-    let credential = crate::wincred::read_credential(&cfg_str(cfg, "credential_target", ""))
+    let credential = store
+        .read(&cfg_str(cfg, "credential_target", ""))
         .map_err(|err| SourceError::Failed(format!("{err}")))?;
     let (token, user_id) = crate::zybooks::signin(
         &credential.username,
@@ -798,7 +799,6 @@ pub fn fetch_zybooks_into(
 
 /// One fetched zyBooks book: its assignments, and — only once they parsed — its completion figures
 /// into `sink`.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn absorb_zybooks_book(
     payload: &serde_json::Value,
     mapping: &Mapping,
@@ -826,18 +826,20 @@ pub fn fetch_vhl(
     tz: &TimeZone,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<Assignment>, SourceError> {
-    fetch_vhl_into(cfg, tz, warnings, &CompletionSink::default())
+    fetch_vhl_into(cfg, tz, warnings, &CompletionSink::default(), crate::credstore::system())
 }
 
-/// [`fetch_vhl`], also reporting every bucket's completion figure into `sink` (stream J T8).
-#[cfg(windows)]
+/// [`fetch_vhl`], also reporting every bucket's completion figure into `sink` (stream J T8). The
+/// login is read through `store`, as [`fetch_zybooks_into`]'s is.
 pub fn fetch_vhl_into(
     cfg: &Mapping,
     tz: &TimeZone,
     warnings: &mut Vec<String>,
     sink: &CompletionSink,
+    store: &dyn CredStore,
 ) -> Result<Vec<Assignment>, SourceError> {
-    let credential = crate::wincred::read_credential(&cfg_str(cfg, "credential_target", ""))
+    let credential = store
+        .read(&cfg_str(cfg, "credential_target", ""))
         .map_err(|err| SourceError::Failed(format!("{err}")))?;
     let base = cfg_str(cfg, "base_url", "https://www.vhlcentral.com");
     let html = crate::vhl::login_and_fetch_dashboard(
@@ -849,33 +851,6 @@ pub fn fetch_vhl_into(
     let items = crate::vhl::parse_dashboard(&html, cfg, tz, warnings)?;
     sink.borrow_mut().extend(crate::vhl::completions(&html));
     Ok(items)
-}
-
-/// The credential store is Windows-only (spec §6.5), so the live fetchers are too. A cloud build
-/// still compiles; it simply has no way to authenticate, and says so rather than pretending the
-/// semester is empty.
-#[cfg(not(windows))]
-pub fn fetch_zybooks_into(
-    _cfg: &Mapping,
-    _tz: &TimeZone,
-    _warnings: &mut Vec<String>,
-    _sink: &CompletionSink,
-) -> Result<Vec<Assignment>, SourceError> {
-    Err(SourceError::Failed(
-        "credential store unavailable on this platform".to_string(),
-    ))
-}
-
-#[cfg(not(windows))]
-pub fn fetch_vhl_into(
-    _cfg: &Mapping,
-    _tz: &TimeZone,
-    _warnings: &mut Vec<String>,
-    _sink: &CompletionSink,
-) -> Result<Vec<Assignment>, SourceError> {
-    Err(SourceError::Failed(
-        "credential store unavailable on this platform".to_string(),
-    ))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1093,7 +1068,6 @@ pub struct MapProposal {
 /// half — `collect`'s local path doesn't either), but the card-minting step below does not.
 /// Stream J T8 widens it with `completions`: the vendors' completion figures, read from the raw
 /// payloads before they are posted (see [`completions_from_sources`]).
-#[cfg(windows)]
 pub fn collect_cloud(
     vault: &Path,
     config: &Mapping,
@@ -1103,6 +1077,24 @@ pub fn collect_cloud(
     dry_run: bool,
     client: &crate::cloudmodel::CloudClient,
     completions: &mut Vec<crate::completion::VendorCompletion>,
+) -> Vec<Assignment> {
+    collect_cloud_with(vault, config, warnings, ctx, today, dry_run, client, completions, crate::credstore::system())
+}
+
+/// [`collect_cloud`] with the credential store each site's login is read from exposed (v0.4.4 spec
+/// D7 item 3). `collect_cloud` passes this system's store; the run passes the store it was handed.
+/// Where there is no credential store, each enabled site fails at its read with the store's own
+/// words, in the same `fetch failed` line any other read failure gets.
+fn collect_cloud_with(
+    vault: &Path,
+    config: &Mapping,
+    warnings: &mut Vec<String>,
+    ctx: &crate::write::WriteContext,
+    today: Date,
+    dry_run: bool,
+    client: &crate::cloudmodel::CloudClient,
+    completions: &mut Vec<crate::completion::VendorCompletion>,
+    store: &dyn CredStore,
 ) -> Vec<Assignment> {
     let block = match crate::yaml::get(config, "coursework") {
         Some(Yaml::Mapping(map)) => map.clone(),
@@ -1128,7 +1120,7 @@ pub fn collect_cloud(
             warnings.push(format!("{name}: {BASE_REFUSED}; nothing changed"));
             continue;
         }
-        let credential = match crate::wincred::read_credential(&cfg_str(&cfg, "credential_target", "")) {
+        let credential = match store.read(&cfg_str(&cfg, "credential_target", "")) {
             Ok(c) => c,
             Err(err) => {
                 warnings.push(format!("{name}: fetch failed ({err}); nothing changed"));
@@ -1161,11 +1153,10 @@ pub fn collect_cloud(
 /// D1.4: the one place the account's path picks a row's reader, by the row's `reader`. Each reader
 /// signs in with the student's own credential and keeps its own payload (`books`, `html`); only the
 /// redacted `config` travels beside it. VHL's base has already passed D2.1's check.
-#[cfg(windows)]
 fn fetch_for_request(
     reader: Reader,
     cfg: &Mapping,
-    credential: &crate::wincred::Credential,
+    credential: &crate::credstore::Credential,
     config: serde_json::Value,
 ) -> Result<FetchedSource, SourceError> {
     let (username, password) = (credential.username.as_str(), credential.password.expose());
@@ -1235,24 +1226,6 @@ fn propose_map_cards(
             Err(e) => warnings.push(format!("{}: proposal not written ({e})", proposal.source)),
         }
     }
-}
-
-/// The credential store is Windows-only (spec §6.5), so the credentialed fetch is too. A cloud
-/// build still compiles; it simply has no way to authenticate, and says so rather than pretending
-/// the semester is empty — the same shape `fetch_zybooks` and `fetch_vhl` already have.
-#[cfg(not(windows))]
-pub fn collect_cloud(
-    _vault: &Path,
-    _config: &Mapping,
-    warnings: &mut Vec<String>,
-    _ctx: &crate::write::WriteContext,
-    _today: Date,
-    _dry_run: bool,
-    _client: &crate::cloudmodel::CloudClient,
-    _completions: &mut Vec<crate::completion::VendorCompletion>,
-) -> Vec<Assignment> {
-    warnings.push("coursework: credential store unavailable on this platform".to_string());
-    Vec::new()
 }
 
 /// The card the deck renders. `kind: coursework-map` is a kind `approvals.rs` leaves alone
@@ -1658,11 +1631,23 @@ fn vhl_rows(pairs: &[(String, String)], vhlcfg: &Mapping) -> Vec<serde_json::Val
 /// malformed `config/ingest.yaml` — bad YAML or non-UTF-8 bytes — reports `config: <reason>` and
 /// falls back to an empty config *for shaping only*; it does not stop a source a target flag
 /// still names from being queried, because losing the codes is worse than losing the mapping.
-#[cfg(windows)]
 pub fn discover_json(
     vault: Option<&Path>,
     zybooks_target: Option<&str>,
     vhl_target: Option<&str>,
+) -> String {
+    discover_json_with(vault, zybooks_target, vhl_target, crate::credstore::system())
+}
+
+/// [`discover_json`] with the credential store each login is read from exposed (v0.4.4 spec D7
+/// item 3, plan P8). `discover_json` passes this system's store. Where there is no credential
+/// store, each site that has a target reports `<id>: credential store unavailable on this
+/// platform`, the shape any other failure has (D7.4), and a site with no target is still skipped.
+fn discover_json_with(
+    vault: Option<&Path>,
+    zybooks_target: Option<&str>,
+    vhl_target: Option<&str>,
+    store: &dyn CredStore,
 ) -> String {
     use serde_json::json;
     let mut errors: Vec<String> = Vec::new();
@@ -1699,7 +1684,7 @@ pub fn discover_json(
         let target = flag.map(str::to_string).unwrap_or_else(|| cfg_str(&cfg, "credential_target", ""));
         let mut rows: Vec<serde_json::Value> = Vec::new();
         if !target.is_empty() {
-            match discover_rows(row, reader, &target, &cfg) {
+            match discover_rows(row, reader, &target, &cfg, store) {
                 Ok(found) => rows = found,
                 Err(err) => errors.push(format!("{}: {err}", row.id)),
             }
@@ -1712,12 +1697,17 @@ pub fn discover_json(
 
 /// One reader row's half of [`discover_json`]: D2.1's check, then the credential, then the sign-in,
 /// shaped by [`zybooks_rows`] or [`vhl_rows`].
-#[cfg(windows)]
-fn discover_rows(row: &Site, reader: Reader, target: &str, cfg: &Mapping) -> Result<Vec<serde_json::Value>, SourceError> {
+fn discover_rows(
+    row: &Site,
+    reader: Reader,
+    target: &str,
+    cfg: &Mapping,
+    store: &dyn CredStore,
+) -> Result<Vec<serde_json::Value>, SourceError> {
     if base_refused(row, reader, cfg) {
         return Err(SourceError::Failed(BASE_REFUSED.to_string()));
     }
-    let cred = crate::wincred::read_credential(target).map_err(|err| SourceError::Failed(format!("{err}")))?;
+    let cred = store.read(target).map_err(|err| SourceError::Failed(format!("{err}")))?;
     match reader {
         Reader::Zybooks => {
             let (token, user_id) = crate::zybooks::signin(&cred.username, cred.password.expose(), None)?;
@@ -1728,21 +1718,6 @@ fn discover_rows(row: &Site, reader: Reader, target: &str, cfg: &Mapping) -> Res
             Ok(vhl_rows(&crate::vhl::discover_sections(&html), cfg))
         }
     }
-}
-
-/// The credential store is Windows-only, so discovery is too — and it says so rather than
-/// reporting an empty semester, which is the same rule [`fetch_zybooks`] follows.
-#[cfg(not(windows))]
-pub fn discover_json(
-    _vault: Option<&Path>,
-    _zybooks_target: Option<&str>,
-    _vhl_target: Option<&str>,
-) -> String {
-    use serde_json::json;
-    crate::ledger::dumps_value(&json!({
-        "zybooks": [], "vhl": [],
-        "errors": ["credential store unavailable on this platform"],
-    }))
 }
 
 /// Run every enabled source. **One source's failure never stops another.**
@@ -1939,13 +1914,31 @@ fn main_with_sources_on(
     completions: Option<&CompletionSink>,
     sync_today: Option<Date>,
 ) -> i32 {
+    main_with_store(vault, dry_run, via, run_id, fetchers, completions, sync_today, crate::credstore::system())
+}
+
+/// [`main_with_sources_on`] with the credential store the run reads exposed (v0.4.4 spec D7 item
+/// 3, plan P8). This system's store is the only one production passes; a test passes its own.
+/// The run reads the account's session and each site's login through it, on both paths, so the
+/// store decides whether the run has an account ([`crate::cloudmodel::resolve_with`]) and what
+/// each site's read answers.
+fn main_with_store(
+    vault: &Path,
+    dry_run: bool,
+    via: &str,
+    run_id: Option<&str>,
+    fetchers: Option<&[(&str, Fetcher)]>,
+    completions: Option<&CompletionSink>,
+    sync_today: Option<Date>,
+    store: &dyn CredStore,
+) -> i32 {
     let own_sink = CompletionSink::default();
     let sink = completions.unwrap_or(&own_sink);
     let zybooks_into = |cfg: &Mapping, tz: &TimeZone, warnings: &mut Vec<String>| {
-        fetch_zybooks_into(cfg, tz, warnings, sink)
+        fetch_zybooks_into(cfg, tz, warnings, sink, store)
     };
     let vhl_into = |cfg: &Mapping, tz: &TimeZone, warnings: &mut Vec<String>| {
-        fetch_vhl_into(cfg, tz, warnings, sink)
+        fetch_vhl_into(cfg, tz, warnings, sink, store)
     };
     let defaults: Vec<(&str, Fetcher)> = reader_rows()
         .map(|(row, reader)| {
@@ -2004,10 +1997,10 @@ fn main_with_sources_on(
         if let Some(Yaml::Mapping(block)) = crate::yaml::get(&config, "coursework") {
             coursework_block = block.clone();
         }
-        assignments = match (fetchers, crate::cloudmodel::resolve(vault).ok()) {
+        assignments = match (fetchers, crate::cloudmodel::resolve_with(vault, store).ok()) {
             // `fetchers` is the test seam and always wins; a vault with an account parses on the
             // server (§4.3); everything else is plan-3a's local path, unchanged until C4.
-            (None, Some(client)) => collect_cloud(
+            (None, Some(client)) => collect_cloud_with(
                 vault,
                 &config,
                 &mut warnings,
@@ -2016,6 +2009,7 @@ fn main_with_sources_on(
                 dry_run,
                 &client,
                 &mut sink.borrow_mut(),
+                store,
             ),
             _ => collect(vault, &config, &mut warnings, Some(local_fetchers)),
         };
@@ -4103,8 +4097,8 @@ mod tests {
     // --- fetch on device, think in the cloud (C2 Task 7) --------------------------------------
     //
     // C2 Task 7 fix 1 (R-C2-E17 / I1): `collect_cloud` itself is not exercised here — it reads a
-    // real Credential Manager entry inline (`wincred::read_credential`) before it ever builds a
-    // request, and this suite does not touch the real credential store (CLAUDE.md). What IS
+    // real Credential Manager entry (this system's store) before it ever builds a request, and
+    // this suite does not touch the real credential store (CLAUDE.md). What IS
     // exercised, end to end over a real loopback socket, is the seam `collect_cloud` hands off
     // to once the credentialed fetch is done: `coursework_request` (pure) and `post_coursework`
     // (the wire). That is where the credential-free guarantee and the reply-decoding paths
@@ -5210,7 +5204,6 @@ mod tests {
     /// D2.1 on the account's path: a `base_url` VHL's row does not allow is refused before the
     /// credential is read and before any request, with the run's named line, and the listener it
     /// names (which is also the account's `api_base`) sees no connection.
-    #[cfg(windows)]
     #[test]
     fn the_account_path_refuses_a_vhl_base_url_its_row_does_not_allow() {
         let server = counting(|_| http("500 X", "", ""));
@@ -5238,7 +5231,6 @@ mod tests {
 
     /// D2.1 in discovery with `--vault`: the refusal is `vhl: base_url host not allowed`, the rest
     /// of the bytes are today's shape, and the listener sees no connection.
-    #[cfg(windows)]
     #[test]
     fn discovery_refuses_a_vhl_base_url_its_row_does_not_allow() {
         let server = counting(|_| http("500 X", "", ""));
@@ -5308,5 +5300,277 @@ mod tests {
             Err("unknown coursework source \"moodle\"".to_string())
         );
         let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    // --- v0.4.4 T4b: the engine's callers read logins through the store they are handed ---------
+
+    /// A credential store for a test: it holds the logins it is given, answers "not found" (1168,
+    /// the ordinary missing login) for any other target, and records every read. Nothing here
+    /// touches the real Credential Manager, and a run or a discovery that tried to write or delete
+    /// a login would panic.
+    struct FakeStore {
+        held: Vec<(String, String, String)>,
+        reads: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl FakeStore {
+        fn empty() -> FakeStore {
+            FakeStore { held: Vec::new(), reads: std::sync::Mutex::new(Vec::new()) }
+        }
+
+        fn holding(target: &str, user: &str, secret: &str) -> FakeStore {
+            FakeStore { held: vec![(target.to_string(), user.to_string(), secret.to_string())], ..FakeStore::empty() }
+        }
+
+        /// The targets read, in order.
+        fn reads(&self) -> Vec<String> {
+            self.reads.lock().unwrap().clone()
+        }
+    }
+
+    impl crate::credstore::CredStore for FakeStore {
+        fn read(&self, target: &str) -> Result<crate::credstore::Credential, crate::credstore::CredError> {
+            self.reads.lock().unwrap().push(target.to_string());
+            match self.held.iter().find(|(held, _, _)| held == target) {
+                Some((_, user, secret)) => Ok(crate::credstore::Credential {
+                    username: user.clone(),
+                    password: crate::credstore::Secret::new(secret.clone()),
+                }),
+                None => Err(crate::credstore::CredError::NotFound { target: target.to_string(), code: 1168 }),
+            }
+        }
+        fn write(&self, _target: &str, _user: &str, _secret: &str) -> Result<(), crate::credstore::CredError> {
+            panic!("a coursework run or a discovery never writes a login")
+        }
+        fn exists(&self, target: &str) -> bool {
+            self.held.iter().any(|(held, _, _)| held == target)
+        }
+        fn delete(&self, _target: &str) -> Result<(), crate::credstore::CredError> {
+            panic!("a coursework run or a discovery never deletes a login")
+        }
+    }
+
+    /// The text every off-Windows stub used before T4b, now the credential interface's (D7.4).
+    const NO_STORE: &str = "credential store unavailable on this platform";
+
+    /// The blob the app keeps at a vault's session target, with nothing secret in it.
+    const FAKE_SESSION: &str = r#"{"access_token":"jwt-not-a-secret","refresh_token":"refresh-not-a-secret","expires_at":0,"email":"student@example.invalid"}"#;
+
+    /// The target [`two_site_vault`] names for `id`: generated, so no store on any machine holds it.
+    fn t4b_target(tag: &str, id: &str) -> String {
+        format!("knowlu/t4b-{}-{tag}/{id}", std::process::id())
+    }
+
+    /// A runnable vault with both sites enabled, each at its own generated target, and no `base_url`.
+    fn two_site_vault(tag: &str) -> PathBuf {
+        runnable_vault(
+            tag,
+            &format!(
+                "timezone: America/Chicago\ncoursework:\n  zybooks:\n    enabled: true\n    credential_target: '{}'\n  vhl:\n    enabled: true\n    credential_target: '{}'\n",
+                t4b_target(tag, "zybooks"),
+                t4b_target(tag, "vhl")
+            ),
+        )
+    }
+
+    /// A `config/cloud.yaml` naming `session` as the vault's session target and `base` as its service.
+    fn write_cloud_config(vault: &Path, base: &str, session: &str) {
+        write_note(
+            &vault.join("config").join("cloud.yaml"),
+            &format!(
+                "api_base: {base}/functions/v1\nanon_key: anon-not-a-secret\nsession_credential_target: {session}\naccount_id: acct-1\n"
+            ),
+        );
+    }
+
+    /// The message of `name`'s step in the vault's coursework run: that site's warnings, as the run
+    /// recorded them.
+    fn step_message(vault: &Path, name: &str) -> String {
+        let cw = coursework_run(vault);
+        let step = cw
+            .iter()
+            .find(|r| r["phase"] == "step" && r["name"] == name)
+            .unwrap_or_else(|| panic!("the run has no {name} step: {cw:?}"));
+        step["message"].as_str().unwrap_or_default().to_string()
+    }
+
+    /// A loopback address nothing listens on: a request sent there is refused at once.
+    fn closed_port_base() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        drop(listener);
+        format!("http://127.0.0.1:{port}")
+    }
+
+    /// D7.4, the run: with no credential store (the answer off Windows) a run takes the local path,
+    /// an account on the vault included, because the session cannot be read either; and each enabled
+    /// site says so in the line the off-Windows stubs gave. Run with the stub handed in, so the line
+    /// is held on every system. Nothing is requested: every read fails before a sign-in.
+    #[test]
+    fn a_run_with_no_credential_store_warns_fetch_failed_for_each_enabled_site() {
+        let vault = two_site_vault("t4b-nostore-run");
+        write_cloud_config(&vault, &closed_port_base(), "knowlu/t4b-test/session");
+        assert_eq!(
+            main_with_store(&vault, false, "local-runner", None, None, None, None, &crate::credstore::Unavailable),
+            0
+        );
+        for id in ["zybooks", "vhl"] {
+            assert_eq!(step_message(&vault, id), format!("{id}: fetch failed ({NO_STORE}); nothing changed"));
+        }
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// The same run off Windows, through this system's own store, which is the stub there.
+    #[cfg(not(windows))]
+    #[test]
+    fn off_windows_a_run_warns_fetch_failed_for_each_enabled_site() {
+        let vault = two_site_vault("t4b-offwin-run");
+        assert_eq!(main(&vault, false, "local-runner", None), 0);
+        for id in ["zybooks", "vhl"] {
+            assert_eq!(step_message(&vault, id), format!("{id}: fetch failed ({NO_STORE}); nothing changed"));
+        }
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// D7.4, discovery: it runs its one loop on every system, so with no credential store each site
+    /// that has a target reports `<id>: credential store unavailable on this platform`, the shape a
+    /// Windows failure has, and a site with no target is skipped as before (plan P17). Run with the
+    /// stub handed in, so the bytes are held on every system.
+    #[test]
+    fn discovery_with_no_credential_store_names_each_site_that_has_a_target() {
+        let stub = crate::credstore::Unavailable;
+        let (zybooks, vhl) = (t4b_target("discover", "zybooks"), t4b_target("discover", "vhl"));
+        assert_eq!(
+            discover_json_with(None, Some(&zybooks), None, &stub),
+            "{\"errors\": [\"zybooks: credential store unavailable on this platform\"], \"vhl\": [], \"zybooks\": []}"
+        );
+        assert_eq!(
+            discover_json_with(None, Some(&zybooks), Some(&vhl), &stub),
+            "{\"errors\": [\"zybooks: credential store unavailable on this platform\", \"vhl: credential store unavailable on this platform\"], \"vhl\": [], \"zybooks\": []}"
+        );
+        assert_eq!(discover_json_with(None, None, None, &stub), "{\"errors\": [], \"vhl\": [], \"zybooks\": []}");
+    }
+
+    /// The off-Windows pin of discovery with one target, in D7.4's bytes. This is the one off-Windows
+    /// wording change of v0.4.4: before T4b the stub answered `"errors": ["credential store
+    /// unavailable on this platform"]` whatever it was asked, and now discovery names the site, as a
+    /// Windows failure does.
+    #[cfg(not(windows))]
+    #[test]
+    fn off_windows_discovery_with_a_zybooks_target_names_the_site_and_no_store() {
+        assert_eq!(
+            discover_json(None, Some(&t4b_target("discover-offwin", "zybooks")), None),
+            "{\"errors\": [\"zybooks: credential store unavailable on this platform\"], \"vhl\": [], \"zybooks\": []}"
+        );
+    }
+
+    /// D7 item 3 on the local path: each enabled site's login is read through the store the run is
+    /// handed, at the target the vault names, and a store with no login there answers in today's
+    /// line with the store's own error inside it. A vault with no account reads no session. Nothing
+    /// is requested: each read fails before a sign-in.
+    #[test]
+    fn the_local_path_reads_each_enabled_sites_login_through_the_store() {
+        let tag = "t4b-local-reads";
+        let vault = two_site_vault(tag);
+        let store = FakeStore::empty();
+        assert_eq!(main_with_store(&vault, false, "local-runner", None, None, None, None, &store), 0);
+        assert_eq!(store.reads(), [t4b_target(tag, "zybooks"), t4b_target(tag, "vhl")]);
+        for id in ["zybooks", "vhl"] {
+            assert_eq!(
+                step_message(&vault, id),
+                format!(
+                    "{id}: fetch failed (no credential '{}' in Credential Manager (error 1168)); nothing changed",
+                    t4b_target(tag, id)
+                )
+            );
+        }
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// D7 item 3 on the account's path, and the control for the refusal test below: with a base its
+    /// row allows, each enabled site's login is read through the store, at the target the vault
+    /// names, and a store with no login there answers in today's line. Nothing is requested: each
+    /// read fails before a sign-in, and the client points at a closed port.
+    #[test]
+    fn the_account_path_reads_each_enabled_sites_login_through_the_store() {
+        let tag = "t4b-cloud-reads";
+        let vault = two_site_vault(tag);
+        let (config, _) = load_coursework_config(&vault).unwrap();
+        let client = crate::cloudmodel::CloudClient::new(
+            &cloud_test_config(&format!("{}/functions/v1", closed_port_base())),
+            "jwt-not-a-secret",
+        );
+        let ctx = WriteContext::new("agent:coursework", "local-runner");
+        let store = FakeStore::empty();
+        let mut warnings = Vec::new();
+        let mut completions = Vec::new();
+        let items = collect_cloud_with(
+            &vault,
+            &config,
+            &mut warnings,
+            &ctx,
+            date(2026, 9, 1),
+            false,
+            &client,
+            &mut completions,
+            &store,
+        );
+        assert!(items.is_empty());
+        assert_eq!(store.reads(), [t4b_target(tag, "zybooks"), t4b_target(tag, "vhl")]);
+        assert_eq!(
+            warnings,
+            ["zybooks", "vhl"].map(|id| format!(
+                "{id}: fetch failed (no credential '{}' in Credential Manager (error 1168)); nothing changed",
+                t4b_target(tag, id)
+            ))
+        );
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// D2.1 on the account's path, with a store that records reads (moved here from T3): a
+    /// `base_url` VHL's row does not allow is refused before the login is read. The run reads the
+    /// session through the store it is handed, which is what puts it on the account's path (plan
+    /// P7), and reads nothing else; the listener the base names, which is also the account's
+    /// `api_base`, sees no connection. On the local path this run would read the VHL login and say
+    /// `fetch failed`.
+    #[test]
+    fn the_account_path_reads_no_login_for_a_base_url_its_row_refuses() {
+        let server = counting(|_| http("500 X", "", ""));
+        let vault = vhl_vault_with_base("t4b-cloud", &server.base);
+        let session = format!("knowlu/t4b-{}/session", std::process::id());
+        write_cloud_config(&vault, &server.base, &session);
+        let store = FakeStore::holding(&session, "acct-1", FAKE_SESSION);
+        assert_eq!(main_with_store(&vault, false, "local-runner", None, None, None, None, &store), 0);
+        assert_eq!(step_message(&vault, "vhl"), "vhl: base_url host not allowed; nothing changed");
+        assert_eq!(store.reads(), [session], "the session, and never the VHL login");
+        assert_eq!(server.finish(), Vec::<String>::new(), "nothing may reach a refused base");
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// D2.1 in discovery, with a store that records reads (moved here from T3): a `base_url` VHL's
+    /// row does not allow is refused before the login is read, and the listener sees no connection.
+    /// The control: a site whose host is allowed is read through the store, at the target it was
+    /// given, and a store with no login there answers in today's bytes.
+    #[test]
+    fn discovery_reads_no_login_for_a_base_url_its_row_refuses() {
+        let server = counting(|_| http("500 X", "", ""));
+        let vault = vhl_vault_with_base("t4b-discover", &server.base);
+        let store = FakeStore::empty();
+        assert_eq!(
+            discover_json_with(Some(&vault), None, None, &store),
+            "{\"errors\": [\"vhl: base_url host not allowed\"], \"vhl\": [], \"zybooks\": []}"
+        );
+        assert_eq!(store.reads(), Vec::<String>::new(), "a refused base reads no login");
+        assert_eq!(server.finish(), Vec::<String>::new(), "nothing may reach a refused base");
+        let _ = std::fs::remove_dir_all(&vault);
+
+        let target = t4b_target("discover-control", "zybooks");
+        assert_eq!(
+            discover_json_with(None, Some(&target), None, &store),
+            format!(
+                "{{\"errors\": [\"zybooks: no credential '{target}' in Credential Manager (error 1168)\"], \"vhl\": [], \"zybooks\": []}}"
+            )
+        );
+        assert_eq!(store.reads(), [target]);
     }
 }
