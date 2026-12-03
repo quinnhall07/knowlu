@@ -697,8 +697,8 @@ fn block_enabled(block: &Mapping, id: &str) -> bool {
     }
 }
 
-/// D2.1's refusal, as the run's warning (`vhl: <this>; nothing changed`) and discovery's error
-/// (`vhl: <this>`) say it.
+/// D2.1's refusal, as the account path's warning (`vhl: <this>; nothing changed`), the local path's
+/// (`vhl: fetch failed (<this>); nothing changed`) and discovery's error (`vhl: <this>`) say it.
 const BASE_REFUSED: &str = "base_url host not allowed";
 
 /// Where VHL's reader posts the password: the block's `base_url`, or VHL's own default.
@@ -5552,8 +5552,8 @@ mod tests {
     /// `base_url` VHL's row does not allow is refused before the login is read. The run reads the
     /// session through the store it is handed, which is what puts it on the account's path (plan
     /// P7), and reads nothing else; the listener the base names, which is also the account's
-    /// `api_base`, sees no connection. On the local path this run would read the VHL login and say
-    /// `fetch failed`.
+    /// `api_base`, sees no connection. On the local path this run would say
+    /// `vhl: fetch failed (base_url host not allowed); nothing changed`, so the line names the path.
     #[test]
     fn the_account_path_reads_no_login_for_a_base_url_its_row_refuses() {
         let server = counting(|_| http("500 X", "", ""));

@@ -222,7 +222,8 @@ off the chain.
 - `app/tests/account.rs`: T8, T10c.
 - `app/tests/onboarding.rs`: T6 (two tests), T10b (the engine path line), T10c (`cfg` gates).
 - `app/tests/scheduler.rs`: T10b (engine path lines), T10c (`cfg` gates).
-- `app/tests/bundle_config.rs`: T10b (one new test), T10c (one `cfg`).
+- `app/tests/bundle_config.rs`: T10c (one `cfg`).
+- `app/tests/build_suffix.rs`: T10b (new; `ui_swap.rs` pins `bundle_config.rs` to six tests).
 - `app/tests/sources.rs`: T7, T10c (checked; edited only if the first macOS run finds a gap).
 - `app/tests/ui_shell.rs`: T7 (the count), T9b step 2 (the guard); v0.4.3's T12 at the rebase.
 - `app/tests/ui_settings.rs`: v0.4.3's T13, T9b step 1.
@@ -404,6 +405,9 @@ The spec's §7 items 17 and 18 (`:1427-1438`), run before T5 is dispatched.
   - **D2.1:** before any request and before the credential is read, VHL's `base_url` (`:795`, `:1096`, `:1664`) passes
     `sites::url_allowed`, or the run warns `vhl: base_url host not allowed; nothing changed` and discovery reports
     `vhl: base_url host not allowed`. `vhl.rs` is not edited.
+    - D2.1's run line: account path `vhl: base_url host not allowed; nothing changed`; local path
+      `vhl: fetch failed (base_url host not allowed); nothing changed` (main session, 2026-12-03, T3's option (a));
+      discovery `vhl: base_url host not allowed`.
   - `engine/src/mailreconcile/rules.rs`' test module: one test, `FEEDS` (`:87`) equals `blackboard` followed by the rows
     with `feed_owns_notes`, in table order.
 - **Test first** (`coursework.rs`' test module), each with a listener on `127.0.0.1:0` that counts its connections:
@@ -730,8 +734,9 @@ Off the proof's path (§2): T11, the live proof and the tag do not wait for it.
 ### T11. The reference docs — `docs-keeper` (Sonnet 5.5, high); `reviewer`
 
 - `docs/reference/app.md`: the three console commands and the recounted lists (`:7-10`; by script).
-- `docs/reference/engine-commands.md`: `coursework`'s `login:` items, its refused `base_url` line, and
-  `coursework-discover`'s off-Windows line (`:81`).
+- `docs/reference/engine-commands.md`: `coursework`'s `login:` items, its two refused `base_url` lines (the account
+  path's `vhl: base_url host not allowed; nothing changed` and the local path's
+  `vhl: fetch failed (base_url host not allowed); nothing changed`), and `coursework-discover`'s off-Windows line (`:81`).
 - `HANDOFF.md`: v0.4.4's state, and a pointer to §9 of this plan.
 - The reference lines that copy CLAUDE.md's two (§11 Q2), which an agent follows as readily as CLAUDE.md:
   `docs/reference/app.md:230-236` (`state::app_data_root()` as "the one place the path is decided", and the engine as
@@ -757,7 +762,7 @@ Anything the plan changes from the spec is in the last column, with the decision
 | T1 | §4 "The pins"; D9.2's pin | — | Tests only; pass on `main`; run steps by injected readers | The discovery no-target pin already exists (P17); `FEEDS` is pinned in T3 |
 | T2a | D2 | Q1 | Every check D2 lists | Split from T2 and given to `contract-engineer`, because Q1 put the file on the list |
 | T2b | D1, D1.3, D2.1's matcher, D9.2's words | Q5 | The fields, the two rows, `config_block` byte-pinned, `yamlemit` the one emitter | `implementer` at high (P11); the API's names and types are fixed in the row, so T2a and T2b build in parallel |
-| T3 | D1.2, D1.4, D2.1 | Q5 | The loop, defaults, names, `FEEDS` test, the refusal on all three calls, the 307 test | The "credential not read" test moves to T4b, which has the fake store |
+| T3 | D1.2, D1.4, D2.1 | Q5 | The loop, defaults, names, `FEEDS` test, the refusal on all three calls, the 307 test | The "credential not read" test moves to T4b, which has the fake store; D2.1's run line: account path `vhl: base_url host not allowed; nothing changed`; local path `vhl: fetch failed (base_url host not allowed); nothing changed` (main session, 2026-12-03, T3's option (a)); discovery `vhl: base_url host not allowed` |
 | T4a | D7 items 1, 2, 4, 5; D3.3 | Q1, Q2 | The trait, the stub's own kind, the guard in `credentials.rs` | Starts now (Q2, P1); Windows bodies move into `wincred.rs` (P9); `credentials.rs` test file gets its lock (P14) |
 | T4b | D7 item 3, D7.4 | Q2 | The store passed as an argument, the run's session read at `coursework.rs:1923` included; the stubs gone; D7.4's off-Windows line | `resolve` keeps its signature beside `resolve_with` (P7); wrappers keep test calls (P8) |
 | T5 | D4.2, D4.3, D5, D6.1 | Q6, Q8 | One `RowOutcome`, one `apply_login_signal`, the key, the zyBooks branch, read-only `status`; the account path proved through the "One function" seam; the item carries no target, username or site error text (D5.4) | Store error codes other than 1168 are `Failed` (P10); `status` sorts the other computers |
