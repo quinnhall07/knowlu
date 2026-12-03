@@ -13,7 +13,8 @@
 //! branch would never trigger a rebuild.
 //!
 //! **The sidecar placeholder** (ruling R-P4a-26). `bundle.externalBin` makes `tauri_build::build()`
-//! copy `binaries/knowlu-engine-<target triple>.exe` next to the built exe (`tauri-build` 2.6.3,
+//! copy `binaries/knowlu-engine-<target triple>` plus the target's executable suffix (`.exe` for
+//! Windows, none elsewhere) next to the built exe (`tauri-build` 2.6.3,
 //! `copy_binaries`), and a missing file is a hard error - `resource path ... doesn't exist` -
 //! raised before a single test compiles. `app/binaries/` is git-ignored build output, so a fresh
 //! clone, a fresh worktree, `cargo test` and the local runner's `cargo build --release` would all
@@ -61,7 +62,8 @@ fn main() {
 
 
 /// See the module docs: keeps `cargo build` and `cargo test` working on a checkout that has never
-/// staged the real engine. `TARGET` is set by cargo for every build script.
+/// staged the real engine. `TARGET` and `CARGO_CFG_TARGET_OS` are set by cargo for every build
+/// script.
 fn stage_sidecar_placeholder() {
     // Watched so that staging the real engine later re-runs this script - and `tauri-build` copies
     // the new bytes - instead of reusing a cached run that only ever saw the placeholder.
@@ -71,7 +73,12 @@ fn stage_sidecar_placeholder() {
     // The third and last spelling of the sidecar stem. `scripts/release.ps1` cross-checks its own
     // against `bundle.externalBin`, and `app/tests/bundle_config.rs` checks this one against the
     // same config, so the three cannot drift apart unnoticed.
-    let path = format!("binaries/knowlu-engine-{target}.exe");
+    // The suffix is the TARGET's (sources spec D9.1), never the building machine's: this script is
+    // compiled for the machine that runs the build, so its own compile-time view of the system
+    // would name the wrong one in a cross build.
+    let Ok(target_os) = std::env::var("CARGO_CFG_TARGET_OS") else { return };
+    let suffix = if target_os == "windows" { ".exe" } else { "" };
+    let path = format!("binaries/knowlu-engine-{target}{suffix}");
     if std::path::Path::new(&path).exists() {
         return;
     }
