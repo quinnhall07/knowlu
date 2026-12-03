@@ -13,6 +13,11 @@
  * Before either, every Checkout Session the customer still has open is expired (T1b), so of the pages
  * one account opens at most one can ever be paid.
  *
+ * The second-subscription guard (`docs/specs/2026-12-01-second-subscription-guard-design.md`): a stored
+ * customer's subscriptions are listed at Stripe first, and a live one there is refused as D5 refuses
+ * the row's (G2); a customer is stored only where the account holds none, so two presses at once keep
+ * one customer (G3). The webhook cancels whatever still gets through.
+ *
  * Every amount, price variable and terms version comes from the price catalog
  * (`_shared/price_catalog.ts`, note D13), handed in resolved through `Deps`.
  */
@@ -55,6 +60,57 @@ export const OPEN_ROUND_BOUND = 5;
  * id is encoded, so it cannot add a parameter of its own. */
 export function openCheckoutsPath(customer: string): string {
   return `/v1/checkout/sessions?customer=${encodeURIComponent(customer)}&status=open&limit=${OPEN_PAGE_SIZE}`;
+}
+
+/** G2 (the second-subscription guard): the most subscriptions asked for in one list call. */
+export const SUBSCRIPTION_PAGE_SIZE = 100;
+
+/** G2: the list call's path, this customer's subscriptions, the account deletion's own list. Stripe's
+ * default list leaves ended subscriptions out. The id is encoded, so it cannot add a parameter. */
+export function subscriptionsPath(customer: string): string {
+  return `/v1/subscriptions?customer=${encodeURIComponent(customer)}&limit=${SUBSCRIPTION_PAGE_SIZE}`;
+}
+
+/** G2's refusal when the list fails or is not whole, and G3's when the store reads back no customer. */
+const SUBSCRIPTIONS_REFUSED = "the payment provider did not list this account's subscriptions";
+const CUSTOMER_NOT_SAVED = "the account's payment customer was not saved";
+
+/** D5's refusal, which G2 gives word for word. */
+const ALREADY_SUBSCRIBED = "This account already has a subscription. Manage it in Settings, then Membership.";
+
+/** G2: the shape of a subscription id. */
+const SUBSCRIPTION_ID = /^sub_[A-Za-z0-9_]+$/;
+
+/** G2: a listed item it can read, a subscription-shaped id and a string status. */
+function isListedSubscription(item: unknown): item is { id: string; status: string } {
+  const s = (item ?? {}) as Record<string, unknown>;
+  return typeof s.id === "string" && SUBSCRIPTION_ID.test(s.id) && typeof s.status === "string";
+}
+
+/**
+ * G2: refuse a second subscription when Stripe lists a live one for this customer, whatever the
+ * account's row says (the webhook may not have written it yet). The list is checked whole before it is
+ * read: a refusal, a body without a `data` array, a `has_more` that is not `false`, or an item without a
+ * subscription-shaped id and a string status is a 502, logged as one fixed line, with nothing written.
+ * A subscription in D5's `LIVE_STATUSES` is D5's 409; no account id is asked of it, because the stored
+ * customer is this account's alone and a refusal moves no money. Nothing about the customer, a
+ * subscription or the account is logged or returned, and a dependency's error message is never read.
+ */
+async function refuseALiveSubscription(deps: Deps, customer: string): Promise<void> {
+  let list: Record<string, unknown> | null;
+  try {
+    list = await deps.listSubscriptions(customer);
+  } catch {
+    list = null;
+  }
+  const items: unknown[] | null = list && Array.isArray(list.data) && list.has_more === false
+    ? list.data
+    : null;
+  if (!items || !items.every(isListedSubscription)) {
+    console.error("billing-checkout: the account's subscriptions could not be listed");
+    throw fail(502, SUBSCRIPTIONS_REFUSED);
+  }
+  if (items.some((s) => LIVE_STATUSES.includes(s.status))) throw fail(409, ALREADY_SUBSCRIBED);
 }
 
 /** T1b's three refusals: the payment provider's 502, in the shape of `_shared/stripe.ts`'s own. */
@@ -185,7 +241,12 @@ export interface Deps {
   listOpenCheckouts: (customerId: string) => Promise<Record<string, unknown> | null>;
   /** T1b: expire one open Checkout Session, through `stripePostFrom`; throws when Stripe refuses. */
   expireCheckout: (sessionId: string) => Promise<unknown>;
-  saveCustomerId: (accountId: string, customerId: string) => Promise<void>;
+  /** G2: this customer's subscriptions, one page of them, read through `stripeGetFrom`; `null` when
+   * Stripe answered anything but a 2xx. */
+  listSubscriptions: (customerId: string) => Promise<Record<string, unknown> | null>;
+  /** G3: store the customer only where the account holds none, then read back the one it holds; `null`
+   * when it holds none after the store. */
+  saveCustomerId: (accountId: string, customerId: string) => Promise<string | null>;
   recordConsent: (c: ConsentRecord) => Promise<void>;
   stripe: StripePost;
   /** The price catalog, resolved from this project's environment. */
@@ -313,9 +374,13 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
   const state = await deps.subscriptionState(user.id);
   const hadSubscription = !!state?.stripe_subscription_id;
   if (hadSubscription && LIVE_STATUSES.includes(String(state?.status))) {
-    throw fail(409, "This account already has a subscription. Manage it in Settings, then Membership.");
+    throw fail(409, ALREADY_SUBSCRIBED);
   }
   const trial = !hadSubscription;
+
+  // G2: Stripe may hold a live subscription the row does not show yet. Asked only of a stored customer;
+  // a customer this request makes below has none.
+  if (account.stripe_customer_id) await refuseALiveSubscription(deps, account.stripe_customer_id);
 
   // D4: the price this plan sells, read from Stripe and checked, before anything is written.
   if (entry.priceId === null) {
@@ -341,8 +406,20 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
       "metadata[account_id]": user.id,
     });
     if (typeof created.id !== "string") throw fail(502, "the payment provider returned no customer id");
-    customer = created.id;
-    await deps.saveCustomerId(user.id, customer);
+    // G3: stored only where the account holds none, so two requests at once keep one customer.
+    const held = await deps.saveCustomerId(user.id, created.id);
+    if (!held) {
+      console.error("billing-checkout: the account's customer could not be read back after the store");
+      throw fail(502, CUSTOMER_NOT_SAVED);
+    }
+    customer = held;
+    if (held !== created.id) {
+      // G3: another request stored its customer first, so this one is unused and stays in Stripe (no
+      // customer is ever deleted). The stored one is any existing customer's: G2's list, then T1b's
+      // expiry, after this request's own customer, the one exception to "every refusal before it".
+      await refuseALiveSubscription(deps, held);
+      await expireOpenCheckouts(deps, held);
+    }
   } else {
     // T1b: after every refusal above, before the consent row and the session. A customer made just
     // now has no pages, so it is never listed.
