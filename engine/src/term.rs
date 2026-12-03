@@ -1236,6 +1236,24 @@ mod tests {
         date(DAY.0, DAY.1, DAY.2)
     }
 
+    /// The journal orders records by `ts`, to the millisecond. Let one pass, so the next write
+    /// sorts after the last whatever else the two records carry.
+    fn tick() {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+
+    /// Put the card at `from` at `to` with `status`, as a decision and its move leave it.
+    fn restamp(v: &Path, from: &str, to: &str, status: &str) {
+        let text = read(v, from);
+        let line = text.lines().find(|l| l.starts_with("status: ")).unwrap().to_string();
+        let text = text.replacen(&line, &format!("status: {status}"), 1);
+        if from != to {
+            std::fs::remove_file(v.join(from)).unwrap();
+        }
+        std::fs::create_dir_all(v.join(to).parent().unwrap()).unwrap();
+        pystr::write_text(&v.join(to), &text).unwrap();
+    }
+
     #[test]
     fn each_card_is_pinned_byte_for_byte_and_named_by_its_own_id() {
         let v = vault("card-bytes");
@@ -1288,6 +1306,18 @@ mod tests {
         let mut journal = seasoned(&v);
         let mut rec = archived_record("2026-12-12T15:00:00.000Z", "course_00000000c3", "status", serde_json::json!("active"));
         journal.append(&mut rec).unwrap();
+        // A wizard-made class: its `create` record carries `status: active` as the student. That is
+        // not a hand edit (D4.2 reads `human_edited`, not `human_set`), so the class is still listed.
+        let mut made = serde_json::json!({
+            "ts": "2026-11-02T15:00:00.000Z", "op": "create", "id": "course_00000000a1", "path": "courses/qx-101.md",
+            "field": null, "old": null, "new": {"title": "QX 101", "slug": "qx-101", "status": "active"},
+            "actor": crate::journal::HUMAN_ACTOR, "via": "dashboard",
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        journal.append(&mut made).unwrap();
+        assert!(journal.human_set("course_00000000a1", "status").is_some(), "the create record reads as a hand set");
         let (_, set, codes) = loaded(&v);
 
         let passes = run_passes(&v, &set, &codes, day(), 15, &agent_ctx(), &mut journal);
@@ -1484,11 +1514,22 @@ mod tests {
         course(&v, "qx-101.md", "id: course_00000000a1\ntitle: \"QX 101\"\nslug: qx-101\nstatus: archived\n");
         meeting(&v, "qx-lec.md", "class", "Invented lecture", "id: cmt_00000000a1\ncourse: qx-101\n");
         meeting(&v, "qx-lab.md", "lab", "Invented lab", "id: cmt_00000000a2\ncourse: qx-101\nuntil: 2026-12-20\n");
+        meeting(&v, "qx-rev.md", "class", "Invented review", "id: cmt_00000000a3\ncourse: qx-101\n");
         let mut journal = seasoned(&v);
         let (_, set, codes) = loaded(&v);
         end_meetings(&v, &set, &codes, day(), None, &agent_ctx(), &mut journal);
         assert!(read(&v, "commitments/qx-lec.md").contains("\nuntil: 2026-12-13\n"));
         assert!(read(&v, "commitments/qx-lab.md").contains("\nuntil: 2026-12-13\n"));
+        assert!(read(&v, "commitments/qx-rev.md").contains("\nuntil: 2026-12-13\n"));
+
+        // The student moved qx-rev's end by hand after Knowlu ended it: its latest `until` record
+        // is theirs, so D4.7 leaves it alone.
+        crate::journal::create_actor_file(&v, crate::journal::HUMAN_ACTOR).unwrap();
+        let student = WriteContext::new(crate::journal::HUMAN_ACTOR, "dashboard");
+        let by_hand = [("until".to_string(), "2026-12-18".to_string())];
+        tick();
+        write_literals(&v, "commitments/qx-rev.md", &by_hand, &student, &mut journal, &WriteOpts::default()).unwrap();
+        tick();
 
         // "Make current".
         course(&v, "qx-101.md", "id: course_00000000a1\ntitle: \"QX 101\"\nslug: qx-101\nstatus: active\n");
@@ -1497,6 +1538,13 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!(read(&v, "commitments/qx-lec.md").contains("\nuntil: null\n"), "{}", read(&v, "commitments/qx-lec.md"));
         assert!(read(&v, "commitments/qx-lab.md").contains("\nuntil: 2026-12-20\n"));
+        assert!(read(&v, "commitments/qx-rev.md").contains("\nuntil: 2026-12-18\n"), "edited by hand since: left alone");
+        let rev_actors: Vec<String> = journal
+            .records_for("cmt_00000000a3", Some("until"))
+            .iter()
+            .map(|r| r["actor"].as_str().unwrap_or_default().to_string())
+            .collect();
+        assert_eq!(rev_actors, [ACTOR, crate::journal::HUMAN_ACTOR], "no restore record for qx-rev");
         let last = journal.read(None, None).pop().unwrap();
         assert_eq!(last["actor"].as_str(), Some(RESTORE_ACTOR));
 
@@ -1517,6 +1565,8 @@ mod tests {
         task(&v, "c.md", "task_00000000a3", "qx-101", "2026-12-20", "active");
         task(&v, "d.md", "task_00000000a4", "qx-101", "2026-12-01", "done");
         task(&v, "e.md", "task_00000000b1", "zz-210", "2026-12-01", "active");
+        // Listed, then marked done before the card is answered.
+        task(&v, "f.md", "task_00000000a5", "qx-101", "2026-12-09", "active");
         let mut journal = seasoned(&v);
         let (_, set, codes) = loaded(&v);
 
@@ -1526,7 +1576,7 @@ mod tests {
         assert!(cards.len() == 1 && cards[0].starts_with("term-leftovers-appr_"), "{cards:?}");
         let rel = format!("approvals/{}", cards[0]);
         let meta = meta_of(&v, &rel);
-        assert_eq!(list_of(&meta, "tasks"), ["task_00000000a1", "task_00000000a2"]);
+        assert_eq!(list_of(&meta, "tasks"), ["task_00000000a1", "task_00000000a2", "task_00000000a5"]);
         assert_eq!(commitments::field_text(&meta, "title").as_deref(), Some("Last term's leftovers"));
         assert!(read(&v, &rel).contains("Invented task task_00000000a1"));
         assert_eq!(run_passes(&v, &set, &codes, day(), 15, &agent_ctx(), &mut journal).filed, 0);
@@ -1542,13 +1592,53 @@ mod tests {
         assert!(matches!(settle_leftovers(&v, &meta, day(), &agent_ctx(), &mut journal).unwrap(), Settled::Returned(_)));
         assert!(v.join("tasks").join("a.md").exists());
 
+        // The student marked a listed task done meanwhile: it is skipped, not moved (D6.3).
+        task(&v, "f.md", "task_00000000a5", "qx-101", "2026-12-09", "done");
         let mut answered = meta.clone();
         answered.insert("keep".into(), crate::write::parse_literal(&keep));
         let settled = settle_leftovers(&v, &answered, day(), &agent_ctx(), &mut journal).unwrap();
         assert_eq!(settled, Settled::Executed { warnings: Vec::new() });
         assert!(!v.join("tasks").join("a.md").exists() && v.join("archive").join("a.md").exists());
         assert!(v.join("tasks").join("b.md").exists(), "a kept task stays");
+        assert!(v.join("tasks").join("f.md").exists() && !v.join("archive").join("f.md").exists(), "a done task stays");
         let last = journal.read(None, None).pop().unwrap();
         assert_eq!((last["op"].as_str(), last["actor"].as_str()), (Some("delete"), Some(ACTOR)));
+        let deletes = journal.read(None, None).iter().filter(|r| r["op"].as_str() == Some("delete")).count();
+        assert_eq!(deletes, 1, "one record per task moved");
+
+        // The card's own rules (D6.2). Rejected and archived: its tasks are never offered again,
+        // though task a2 is still active and due inside its class's term.
+        let first = format!("archive/{}", cards[0]);
+        restamp(&v, &rel, &first, "rejected");
+        let passes = run_passes(&v, &set, &codes, day(), 15, &agent_ctx(), &mut journal);
+        assert_eq!((passes.filed, passes.withdrawn_pending), (0, 0), "{passes:?}");
+        assert!(names_in(&v, "approvals").is_empty());
+
+        // Withdrawn (`superseded`) instead: its tasks can be offered again.
+        restamp(&v, &first, &first, "superseded");
+        let passes = run_passes(&v, &set, &codes, day(), 15, &agent_ctx(), &mut journal);
+        assert_eq!((passes.filed, passes.withdrawn_pending), (1, 0), "{passes:?}");
+        let cards = names_in(&v, "approvals");
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        let second = format!("approvals/{}", cards[0]);
+        assert_eq!(list_of(&meta_of(&v, &second), "tasks"), ["task_00000000a2"]);
+
+        // Snoozed, the card still holds a second one back (Q6), even for a task it does not list.
+        restamp(&v, &second, &second, "snoozed");
+        task(&v, "g.md", "task_00000000a6", "qx-101", "2026-12-07", "active");
+        let passes = run_passes(&v, &set, &codes, day(), 15, &agent_ctx(), &mut journal);
+        assert_eq!((passes.filed, passes.withdrawn_pending), (0, 0), "{passes:?}");
+        assert_eq!(names_in(&v, "approvals"), [cards[0].clone()]);
+
+        // Pending again, and none of its tasks is still active: it is withdrawn, and comes back
+        // out of the run's pending count.
+        restamp(&v, &second, &second, "pending");
+        task(&v, "b.md", "task_00000000a2", "qx-101", "2026-12-10", "done");
+        task(&v, "g.md", "task_00000000a6", "qx-101", "2026-12-07", "done");
+        let passes = run_passes(&v, &set, &codes, day(), 15, &agent_ctx(), &mut journal);
+        assert_eq!((passes.filed, passes.withdrawn_pending), (0, 1), "{passes:?}");
+        assert!(names_in(&v, "approvals").is_empty());
+        let gone = meta_of(&v, &format!("archive/{}", cards[0]));
+        assert_eq!(commitments::field_text(&gone, "status").as_deref(), Some("superseded"));
     }
 }
