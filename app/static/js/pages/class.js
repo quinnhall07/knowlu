@@ -331,7 +331,8 @@
      said. A press (say) gets a toast with Undo, the other word written the same way and quietly; a write of the word
      already there is a no-op (no record, no byte), seen as the entry's status in the state the call returns against
      the one on screen before it, and then no Undo is offered. The answer can wait behind Sync now, so it puts focus on
-     the control only when nothing holds it (the held redraw drops the pressed button's focus to the body). */
+     the control only when nothing holds it (the held redraw drops the pressed button's focus to the body), and only
+     when it is the written class's own (a sidebar move while the call is out shows another class's page). */
   function writeStatus(id, fields, say, undo) {
     var was = statusOf(KnowluData.state(), id);
     BUSY = true;
@@ -341,7 +342,7 @@
       drawStatus();
       var held = document.activeElement;
       var next = say && ROOT && (!held || held === document.body) ? ROOT.querySelector("[data-course-id]") : null;
-      if (next) { next.focus(); }
+      if (next && next.getAttribute("data-course-id") === id) { next.focus(); }
       if (!env || !env.ok) { KnowluKit.toast(KnowluKit.refusal(env), null, null, true); return; }
       if (!say) { return; }
       var now = statusOf(env.state, id);

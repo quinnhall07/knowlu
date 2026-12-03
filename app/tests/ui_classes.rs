@@ -383,8 +383,13 @@ fn class_page_ends_a_class_and_makes_it_current() {
     // from a field the student has moved to since.
     assert!(set.contains("var held = document.activeElement;"), "the answer reads what holds focus: {set}");
     assert!(set.contains("var next = say && ROOT && (!held || held === document.body) ? ROOT.querySelector(\"[data-course-id]\") : null;"), "and moves it only from nowhere: {set}");
+    // T15c (the re-check's residual of M3): a sidebar move while the call is out can leave focus on the
+    // body (the shell rebuilds the class list), so the answer moves focus only to the control of the
+    // class it wrote, never to another class's page's control.
+    assert!(set.contains("if (next && next.getAttribute(\"data-course-id\") === id) { next.focus(); }"), "and only to the written class's own control: {set}");
     assert_eq!(set.matches(".focus()").count(), 1, "one focus move, the guarded one: {set}");
     assert!(!set.contains("var next = say && ROOT ? "), "no unguarded focus move: {set}");
+    assert!(!set.contains("if (next) { next.focus(); }"), "no focus move to another class's control: {set}");
     assert!(!set.contains("ev("), "a class's id reaches no ui_event: {set}");
     let of = fn_body(&page, "function statusOf(");
     assert!(of.contains("st.courses") && of.contains("list[i].id === id"), "the entry by its id, in S.courses: {of}");
