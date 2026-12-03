@@ -378,6 +378,13 @@ fn class_page_ends_a_class_and_makes_it_current() {
     let noop = set.find("if (now === null || now === was) { KnowluKit.toast(say); return; }").expect("an unchanged status offers no Undo");
     let undo = set.find("KnowluKit.toast(say, \"Undo\", function () { writeStatus(id, undo); });").expect("the toast offers Undo");
     assert!(noop < undo, "the no-op is told apart before Undo is offered: {set}");
+    // Review M3: the answer can wait seconds behind Sync now, so it moves focus only when nothing else
+    // holds it (the held redraw drops the pressed button's focus to the body); it never takes focus
+    // from a field the student has moved to since.
+    assert!(set.contains("var held = document.activeElement;"), "the answer reads what holds focus: {set}");
+    assert!(set.contains("var next = say && ROOT && (!held || held === document.body) ? ROOT.querySelector(\"[data-course-id]\") : null;"), "and moves it only from nowhere: {set}");
+    assert_eq!(set.matches(".focus()").count(), 1, "one focus move, the guarded one: {set}");
+    assert!(!set.contains("var next = say && ROOT ? "), "no unguarded focus move: {set}");
     assert!(!set.contains("ev("), "a class's id reaches no ui_event: {set}");
     let of = fn_body(&page, "function statusOf(");
     assert!(of.contains("st.courses") && of.contains("list[i].id === id"), "the entry by its id, in S.courses: {of}");
