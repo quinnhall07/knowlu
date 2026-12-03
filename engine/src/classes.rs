@@ -164,7 +164,7 @@ pub fn course_map(vault: &Path) -> EffectiveMap {
         if current.iter().any(|c| c.slug == slug) {
             return None;
         }
-        all.iter().find(|c| c.slug == slug)
+        all.iter().find(|c| c.slug == slug && c.is_ended())
     };
     let exempt: BTreeSet<String> = all.iter().filter_map(|c| c.code.as_deref()).map(commitments::compact).collect();
     let mut lines: Vec<(String, String)> = Vec::new();
@@ -333,7 +333,7 @@ fn attach(vault: &Path, made: &[(String, Vec<String>)], ctx: &WriteContext, jour
         let eligible = match task.course.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
             None => true,
             Some(course) => {
-                let ended = all.iter().find(|c| c.slug == course && !c.is_current());
+                let ended = all.iter().find(|c| c.slug == course && c.is_ended());
                 let bound = ended.and_then(|c| term::end_bound(vault, c, &all, &set, &codes, journal));
                 matches!((task.due.map(|d| d.date()), bound), (Some(due), Some(bound)) if due > bound)
             }
@@ -693,6 +693,24 @@ id: {id}
         assert_eq!(map.lines_for(None), both);
         assert_eq!(map.lines_for(Some(date(2026, 12, 15))), both);
         assert_eq!(map.lines_for(Some(date(2026, 12, 16))), pairs(&[("ZZ 200", "zz-200")]));
+    }
+
+    #[test]
+    fn a_class_that_is_neither_current_nor_archived_keeps_its_line_and_its_tasks() {
+        // Spec §2: an ended class is one whose status is `archived`. D5.3's step 2 and step 4 and
+        // D5.4 read no other word, so a `dropped` class's line and tasks stay as they were.
+        let v = vault("map-dropped");
+        config(&v, "  QX 101: qx-101\n");
+        course(&v, "qx-101.md", "id: course_00000000a1\ntitle: QX 101\nslug: qx-101\ncode: QX 101\nstatus: dropped\nends: 2026-12-15\n");
+        task(&v, "a-next-term", "task_00000000a1", "QX 101 Reading", "qx-101", "2027-01-20");
+        let mut journal = Journal::new(v.to_path_buf());
+        let added = add(&v, &[], &[typed("QX 101")], today(), &student(), &mut journal).unwrap();
+        assert_eq!(added.created, ["qx-101-2027-01"], "{added:?}");
+        assert!(added.attached.is_empty(), "{added:?}");
+        assert!(read(&v, "tasks/a-next-term.md").contains("\ncourse: qx-101\n"));
+        let map = course_map(&v);
+        assert_eq!(map.lines(), pairs(&[("QX 101", "qx-101")]).as_slice());
+        assert_eq!(map.lines_for(Some(date(2027, 6, 1))), map.lines().to_vec(), "no end bound: it is not an ended class");
     }
 
     #[test]

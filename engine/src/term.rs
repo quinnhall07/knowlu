@@ -53,6 +53,13 @@ impl ClassNote {
     pub fn is_current(&self) -> bool {
         self.status.is_empty() || self.status == "active"
     }
+
+    /// An ended class: `status: archived`, the one word (spec §2). A class with any other status
+    /// (`dropped`, or `Active` typed by hand) is neither current nor ended, and nothing here ends
+    /// its meetings, offers its tasks or moves its lines.
+    pub fn is_ended(&self) -> bool {
+        self.status == "archived"
+    }
 }
 
 /// A dated class with its end date (D1.1).
@@ -431,7 +438,7 @@ fn end_meetings_counted(
     let all = classes(vault);
     let mut warnings = Vec::new();
     let mut wrote = 0;
-    for class in all.iter().filter(|c| !c.is_current()).filter(|c| only.is_none_or(|ids| ids.contains(&c.id))) {
+    for class in all.iter().filter(|c| c.is_ended()).filter(|c| only.is_none_or(|ids| ids.contains(&c.id))) {
         let ends = end_date(class, &all, set, codes);
         for meeting in meetings_of(class, &all, set, codes) {
             match end_one(vault, meeting, ends, today, ctx, journal, &mut warnings) {
@@ -728,7 +735,7 @@ fn file_leftovers(
         .collect();
     let all = classes(vault);
     let mut picked: Vec<(&ClassNote, &OpenTask)> = Vec::new();
-    for class in all.iter().filter(|c| !c.is_current()) {
+    for class in all.iter().filter(|c| c.is_ended()) {
         let bound = end_bound(vault, class, &all, set, codes, journal);
         let key = commitments::course_key(&class.slug, codes);
         for task in &tasks {
@@ -815,6 +822,8 @@ pub fn settle_end(vault: &Path, meta: &Mapping, today: Date, ctx: &WriteContext,
                 continue;
             }
             archive.push(class);
+        } else if !class.is_ended() {
+            continue;
         }
         let ends = end_date(class, &all, &set, &codes);
         meetings.extend(meetings_of(class, &all, &set, &codes).into_iter().map(|m| (m, ends)));
@@ -1439,6 +1448,34 @@ mod tests {
         let (_, set, codes) = loaded(&v);
         end_meetings(&v, &set, &codes, day(), None, &agent_ctx(), &mut journal);
         assert_eq!(journal.read(None, None).len(), count, "an ended meeting is no longer in play");
+    }
+
+    #[test]
+    fn a_class_that_is_neither_current_nor_archived_is_not_an_ended_class() {
+        // Spec §2: an ended class is one whose status is `archived`. Any other word is not one.
+        let v = vault("not-ended");
+        course(&v, "qx-101.md", "id: course_00000000a1\ntitle: \"QX 101\"\nslug: qx-101\nstatus: dropped\n");
+        meeting(&v, "qx-lec.md", "class", "Invented lecture", "id: cmt_00000000a1\ncourse: qx-101\n");
+        task(&v, "a.md", "task_00000000a1", "qx-101", "2026-12-08", "active");
+        let mut journal = seasoned(&v);
+        let (all, set, codes) = loaded(&v);
+        let class = by_slug(&all, "qx-101");
+        assert!(!class.is_current() && !class.is_ended(), "{class:?}");
+        let count = journal.read(None, None).len();
+
+        let passes = run_passes(&v, &set, &codes, day(), 15, &agent_ctx(), &mut journal);
+        assert_eq!(passes, Passes::default());
+        assert!(!read(&v, "commitments/qx-lec.md").contains("until:"), "its meeting is not ended");
+        assert!(names_in(&v, "approvals").is_empty(), "its past-due task is on no leftovers card");
+
+        // Listed on an approved term-end card, it is neither archived nor "found already ended".
+        let mut meta = Mapping::new();
+        meta.insert("classes".into(), crate::write::parse_literal("[course_00000000a1]"));
+        let settled = settle_end(&v, &meta, day(), &agent_ctx(), &mut journal).unwrap();
+        assert_eq!(settled, Settled::Executed { warnings: Vec::new() });
+        assert!(!read(&v, "commitments/qx-lec.md").contains("until:"));
+        assert!(read(&v, "courses/qx-101.md").contains("\nstatus: dropped\n"));
+        assert_eq!(journal.read(None, None).len(), count, "nothing was written");
     }
 
     #[test]
