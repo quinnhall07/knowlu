@@ -69,7 +69,9 @@ Moved verbatim out of `CLAUDE.md` on 2026-09-29 so the file every session loads 
     Undo included. Tasks, Done asks for it from **Show earlier**, never on the poll.
   - `set_fields` gained a check, not a command: on a class note (a file directly in `courses/`) the
     field `status` takes only `active` or `archived` (`commitments::check_course_status`); any other
-    value is refused by name before the engine is asked.
+    value is refused by name before the engine is asked. `decide` makes the same check on its verdict,
+    so a class note is never approved, rejected or snoozed. The class page's "End this class" and
+    "Make current" are the one place that sends it.
 - **The UA registrar (commitment model phase 3; spec `docs/specs/2026-09-26-commitment-model-phase3-design.md`).**
   Three console commands in `app/src/registrar.rs`, none in the wizard's list. `open_registrar_window`
   opens `lms_link`'s incognito, capability-less sign-in window on the school's registrar

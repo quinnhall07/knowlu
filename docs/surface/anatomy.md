@@ -584,11 +584,14 @@ fact. The settings panel is an **overlay** over a running console, and nothing i
   - `id` (v0.4.3): the note's own `id:` when it is an opaque id (`ids::is_id`), the object id the page
     calls `set_fields` with to end a class or make it current. The key is skipped when the note has none
     (a note made by hand has none until `rank`'s id pass stamps one), so such an entry keeps the older
-    key set. A slug is never an object id;
+    key set. It is also skipped on every entry whose id another class entry carries (a note copied by
+    hand keeps the original's id until `rank` re-ids the later one): a write resolves an id to the first
+    note by path, so neither page draws the control until each note has its own. A slug is never an
+    object id;
   - `slug`: `slug:`, else the file stem (the key a task's `course:` names);
   - `title`: `title:`, else the slug (the code, "ABC 101");
   - `name`: `name:`, the school's own name, or `null`;
-  - `status`: `status:` trimmed, or `null` (absent or blank reads as active, as `commitments::active_courses` reads it). On a class note `set_fields` takes only `active` or `archived` (v0.4.3 D9, "End this class": unquoted, one `set` record; any other word is refused by name and nothing is written, `commitments::check_course_status`). The page has no control that sends it yet;
+  - `status`: `status:` trimmed, or `null` (absent or blank reads as active, as `commitments::active_courses` reads it). On a class note `set_fields` takes only `active` or `archived` (v0.4.3 D9, "End this class": unquoted, one `set` record; any other word is refused by name and nothing is written, `commitments::check_course_status`). The class page sends it, from "End this class" on a current class and "Make current" on one that is not (`app/static/js/pages/class.js`), only for an entry that carries `id`. `decide` makes the same check, so a verdict's `approved`, `rejected` or `snoozed` never lands on a class note;
   - `slot`: `c1` to `c16`, the colour the class first had, by the rule below, so up to sixteen classes get distinct colours, and the page's `--c1` to `--c16` follow it;
   - `standing`: the vault-wide status word's rule over this course's open tasks alone, or `null` with none;
   - `codes`: the compact codes `commitments::code_table` maps to this slug, in its sorted order. The table's warnings (a code two courses claim) stay where `code_table`'s other callers put them.
