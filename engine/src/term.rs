@@ -791,9 +791,11 @@ pub fn run_passes(
 }
 
 /// D4.4: settle an approved term-end card, as [`ACTOR`]. Each listed class still current and
-/// still ended (re-checked) gets `status: archived`, one line; then the meetings of every listed
-/// class archived here or found already ended are ended ([`end_one`]), which meetings belong being
-/// decided before the first write. Always `Executed`, with any meeting warnings.
+/// still ended (re-checked) gets `status: archived`, one line, unless the journal shows the
+/// student set its status by hand (`human_edited`, as [`file_end`] reads it; D4.5): that class
+/// and its meetings are left alone. Then the meetings of every listed class archived here or
+/// found already ended are ended ([`end_one`]), which meetings belong being decided before the
+/// first write. Always `Executed`, with any meeting warnings.
 pub fn settle_end(vault: &Path, meta: &Mapping, today: Date, ctx: &WriteContext, journal: &mut Journal) -> Result<Settled, WriteError> {
     let listed = list_field(meta, "classes").unwrap_or_default();
     let set = commitments::load(vault);
@@ -806,6 +808,10 @@ pub fn settle_end(vault: &Path, meta: &Mapping, today: Date, ctx: &WriteContext,
     for class in all.iter().filter(|c| !c.id.is_empty() && listed.contains(&c.id)) {
         if class.is_current() {
             if !state.ended.iter().any(|d| d.class.rel_path == class.rel_path) {
+                continue;
+            }
+            // Judge once (D4.5): a status the student set by hand after the card was filed.
+            if journal.human_edited(&class.id, "status").is_some() {
                 continue;
             }
             archive.push(class);
@@ -1351,32 +1357,45 @@ mod tests {
         course(&v, "zz-210.md", "id: course_00000000b2\ntitle: \"ZZ 210\"\nslug: zz-210\nstatus: archived\nends: 2026-12-11\n");
         // Listed, but running again by the day of the approval: left alone.
         course(&v, "ww-300.md", "id: course_00000000c3\ntitle: \"WW 300\"\nslug: ww-300\nstatus: active\nends: 2027-01-30\n");
+        // Listed, current and still ended, but the student set its status by hand after the card
+        // was filed (ended it, then "Make current"): judge once, it is left alone (D4.5).
+        course(&v, "vv-400.md", "id: course_00000000d4\ntitle: \"VV 400\"\nslug: vv-400\nstatus: active\nends: 2026-12-09\n");
         meeting(&v, "qx-lec.md", "class", "Invented lecture", "id: cmt_00000000a1\ncourse: qx-101\n");
         meeting(&v, "qx-late.md", "class", "Invented review", "id: cmt_00000000a2\ncourse: qx-101\nfrom: 2026-12-12\n");
         meeting(&v, "zz-lec.md", "class", "Invented lecture", "id: cmt_00000000b1\ncourse: zz-210\n");
         meeting(&v, "zz-lab.md", "lab", "Invented lab", "id: cmt_00000000b2\ncourse: zz-210\n");
         meeting(&v, "ww-lec.md", "class", "Invented lecture", "id: cmt_00000000c1\ncourse: ww-300\n");
+        meeting(&v, "vv-lec.md", "class", "Invented lecture", "id: cmt_00000000d1\ncourse: vv-400\n");
         let mut journal = seasoned(&v);
         // The student once edited zz-lec's `until:` by hand: never touched.
         let mut rec = archived_record("2026-12-02T15:00:00.000Z", "cmt_00000000b1", "until", serde_json::json!(null));
         journal.append(&mut rec).unwrap();
-        let before: Vec<String> = ["qx-101", "zz-210", "ww-300"].iter().map(|s| read(&v, &format!("courses/{s}.md"))).collect();
+        let mut rec = archived_record("2026-12-13T15:00:00.000Z", "course_00000000d4", "status", serde_json::json!("active"));
+        journal.append(&mut rec).unwrap();
+        let notes = ["qx-101", "zz-210", "ww-300", "vv-400"];
+        let before: Vec<String> = notes.iter().map(|s| read(&v, &format!("courses/{s}.md"))).collect();
         let mut meta = Mapping::new();
-        meta.insert("classes".into(), crate::write::parse_literal("[course_00000000a1, course_00000000b2, course_00000000c3]"));
+        meta.insert(
+            "classes".into(),
+            crate::write::parse_literal("[course_00000000a1, course_00000000b2, course_00000000c3, course_00000000d4]"),
+        );
 
         let settled = settle_end(&v, &meta, day(), &agent_ctx(), &mut journal).unwrap();
         let Settled::Executed { warnings } = settled else { panic!("{settled:?}") };
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].contains("commitments/qx-late.md"), "{warnings:?}");
 
-        let after: Vec<String> = ["qx-101", "zz-210", "ww-300"].iter().map(|s| read(&v, &format!("courses/{s}.md"))).collect();
+        let after: Vec<String> = notes.iter().map(|s| read(&v, &format!("courses/{s}.md"))).collect();
         assert_eq!(changed_lines(&before[0], &after[0]), 1);
         assert!(after[0].contains("\nstatus: archived\n"), "{}", after[0]);
         assert_eq!((&before[1], &before[2]), (&after[1], &after[2]));
+        assert_eq!(before[3], after[3], "a status the student set by hand is never written over");
+        // Every agent's write to a class note (the student's own record on vv-400 is not one).
         let class_records: Vec<_> = journal
             .read(None, None)
             .into_iter()
             .filter(|r| r["id"].as_str().is_some_and(|id| id.starts_with("course_")))
+            .filter(|r| r["actor"].as_str().is_some_and(crate::provenance::is_agent))
             .collect();
         assert_eq!(class_records.len(), 1, "{class_records:?}");
         assert_eq!(
@@ -1386,7 +1405,7 @@ mod tests {
 
         assert!(read(&v, "commitments/qx-lec.md").contains("\nuntil: 2026-12-10\n"));
         assert!(read(&v, "commitments/zz-lab.md").contains("\nuntil: 2026-12-11\n"));
-        for untouched in ["qx-late", "zz-lec", "ww-lec"] {
+        for untouched in ["qx-late", "zz-lec", "ww-lec", "vv-lec"] {
             assert!(!read(&v, &format!("commitments/{untouched}.md")).contains("until:"), "{untouched}");
         }
     }
