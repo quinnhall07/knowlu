@@ -1478,14 +1478,19 @@ fn a_class_note_with_no_status_line_ends_and_undoes_to_status_active() {
 
 /// Test 4: on a class note, any status but `active` or `archived` is refused with the engine's
 /// words, the current state, and nothing written, to the note or the journal: by id, by path on a
-/// note with no `id:`, and through `tasks/../courses/`. `null` keeps its own error. A task still
-/// takes `done`.
+/// note with no `id:`, through `tasks/../courses/`, and (Windows) by a path in another case. `null`
+/// keeps its own error. A status sent with another field writes neither (review M4: the shape
+/// `KnowluKit.check` sends). A task still takes `done`.
 #[test]
 fn a_class_takes_only_active_or_archived_and_a_refusal_writes_nothing() {
     let (parent, v, cs) = class_vault("refuse");
     std::fs::write(v.join("courses/ghi-303.md"), "---\ntitle: \"GHI 303\"\nslug: ghi-303\nstatus: active\n---\n\nInvented.\n").unwrap();
     let id = class_id(&cs, "abc-101");
-    for target in [id.as_str(), "courses/ghi-303.md", "tasks/../courses/ghi-303.md", "tasks/../courses/abc-101.md"] {
+    let mut targets = vec![id.as_str(), "courses/ghi-303.md", "tasks/../courses/ghi-303.md", "tasks/../courses/abc-101.md"];
+    if cfg!(windows) {
+        targets.push("COURSES/GHI-303.MD");
+    }
+    for target in targets {
         for (value, shown) in [(json!("done"), "\"done\""), (json!(""), "\"\""), (json!(3), "3")] {
             let before = tree_bytes(&v);
             let env = set_status(&cs, target, value.clone());
@@ -1497,6 +1502,14 @@ fn a_class_takes_only_active_or_archived_and_a_refusal_writes_nothing() {
         let env = set_status(&cs, target, serde_json::Value::Null);
         assert_eq!(env["error"], "status cannot be empty", "{target}: null keeps its own error");
     }
+    let before = tree_bytes(&v);
+    let mut f = serde_json::Map::new();
+    f.insert("progress".into(), json!(100));
+    f.insert("status".into(), json!("done"));
+    let env = set_fields_inner(&cs, "today", &id, f).unwrap();
+    assert_eq!(env["ok"], false, "progress with status: {env}");
+    assert_eq!(env["error"], json!("status on a class can only be \"active\" or \"archived\", not \"done\""), "{env}");
+    assert_eq!(tree_bytes(&v), before, "progress with status: neither is written");
     assert_eq!(class_entry(&cs, "abc-101")["status"], "active");
     assert_eq!(class_entry(&cs, "ghi-303")["status"], "active");
     let env = set_status(&cs, "tasks/get-to-know-knowlu.md", json!("done"));
