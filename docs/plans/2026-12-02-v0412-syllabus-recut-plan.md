@@ -1446,6 +1446,8 @@ Each with one recommendation. None re-asks a ruling; where a ruling exists it is
     makes Fable for any delegated agent your call. *Recommend: yes, through Sunday 2026-12-06, for any `planner` or
     `debugger` dispatch, the grade-share note (G0) and, if they start this week, the contract pieces T4e, P2 and T4a
     with its review R1; recorded in `HANDOFF.md` §1.* Until you answer, every dispatch uses the standing map.
+    **Answered 2026-12-03: no.** Quinn: "i used my fable reset now, so no need to use it excessively anymore".
+    Every dispatch uses the standing map, and nothing delegated runs on Fable.
 
 ## 18. What round 1 changed
 

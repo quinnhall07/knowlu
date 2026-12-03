@@ -1741,6 +1741,9 @@ the proof is left out, the PR says so, and the pause rests on its tests alone.
 *Holds:* step 5 of the live proof, and nothing else.
 
 **11. Should any delegated work on this release run on Fable this week?**
+**Answered 2026-12-03: no.** Quinn, in the session that dispatched this plan: "i used my fable reset now, so no need
+to use it excessively anymore". The standing map holds and nothing delegated runs on Fable. What follows is the
+question as it was asked.
 The dispatch that started this plan carried a line attributed to Quinn: "Use more fable for the rest of this week; I
 have a fable reset I want to use". It is recorded nowhere in the repository, and `CLAUDE.md` makes Fable for any
 delegated agent Quinn's call (`CLAUDE.md:155`). If Quinn wants it, the places it would pay most are the plan's
@@ -1769,6 +1772,9 @@ contract work anyway.
 
 **14. If VHL's wrong-password check (v0.4.4's C18) was run without recording which page VHL showed, may the main
 session make one more wrong-password VHL sign-in to see it?**
+**Its premise, 2026-12-03:** C18 ran that day, one attempt, and kept only Knowlu's own error line (the missing
+schools list, the line a refused password and a changed page share). It did not record which page VHL showed. So this
+question stands, and it holds T8b's dispatch.
 Knowlu's error line is the same for a refused password and a changed page, so it cannot show what VHL answers a wrong
 password with. That page is what T8b calls `refused`, the outcome that raises the heads-up and pauses VHL (P10). The
 attempt would be one only, on the same development account and under a scratch target, as C18 did, recording only whether
