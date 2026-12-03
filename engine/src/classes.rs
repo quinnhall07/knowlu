@@ -403,7 +403,8 @@ mod tests {
         }
     }
 
-    /// A made-up vault in the Chicago zone, whose human is `student`, with the folders `add` reads.
+    /// A made-up vault in the Chicago zone, whose human is `journal::HUMAN_ACTOR`, with the folders
+    /// `add` reads.
     fn vault(name: &str) -> Scratch {
         let dir = std::env::temp_dir().join(format!("knowlu-classes-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -411,7 +412,7 @@ mod tests {
             std::fs::create_dir_all(dir.join(folder)).unwrap();
         }
         std::fs::write(dir.join("config").join("ingest.yaml"), "timezone: America/Chicago\n").unwrap();
-        std::fs::write(dir.join("config").join("actor.yaml"), "human_actor: student\n").unwrap();
+        crate::journal::create_actor_file(&dir, crate::journal::HUMAN_ACTOR).unwrap();
         Scratch(dir)
     }
 
@@ -550,7 +551,7 @@ mod tests {
     }
 
     fn student() -> WriteContext {
-        WriteContext::new("student", "dashboard")
+        WriteContext::new(crate::journal::HUMAN_ACTOR, "dashboard")
     }
 
     fn typed(code: &str) -> NewClass {
@@ -649,16 +650,11 @@ mod tests {
         let id = text_of(&all[0], "id");
         assert!(crate::ids::is_id(id) && id.starts_with("course_"), "{id}");
         let want = note_text("QX 101", "Invented Studies", "qx-101", "_55501_1", "2027-01", Some(date(2027, 5, 14)))
-            .replacen("ends: 2027-05-14
----
-", &format!("ends: 2027-05-14
-id: {id}
----
-"), 1);
+            .replacen("ends: 2027-05-14\n---\n", &format!("ends: 2027-05-14\nid: {id}\n---\n"), 1);
         assert_eq!(read(&v, "courses/qx-101.md"), want);
         assert_eq!(
             (text_of(&all[0], "op"), text_of(&all[0], "actor"), text_of(&all[0], "via"), text_of(&all[0], "path")),
-            ("create", "student", "dashboard", "courses/qx-101.md")
+            ("create", crate::journal::HUMAN_ACTOR, "dashboard", "courses/qx-101.md")
         );
     }
 
@@ -804,7 +800,7 @@ id: {id}
             ops,
             [
                 ("set", "commitments/qx-lecture.md", crate::term::ACTOR),
-                ("create", "courses/qx-101-2027-01.md", "student"),
+                ("create", "courses/qx-101-2027-01.md", crate::journal::HUMAN_ACTOR),
             ]
         );
         // Ended, the meeting covers neither class.
@@ -829,7 +825,7 @@ id: {id}
         let mut journal = Journal::new(v.to_path_buf());
         let mut hand = serde_json::json!({
             "ts": "2026-11-02T15:00:00.000Z", "op": "set", "id": "task_00000000b2", "path": "tasks/b-hand.md",
-            "field": "course", "old": "qx-101", "new": null, "actor": "student", "via": "dashboard",
+            "field": "course", "old": "qx-101", "new": null, "actor": crate::journal::HUMAN_ACTOR, "via": "dashboard",
         })
         .as_object()
         .unwrap()
@@ -842,7 +838,7 @@ id: {id}
         assert!(added.warnings.is_empty(), "{added:?}");
         for file in ["a-empty", "c-next-term", "f-past-due"] {
             let text = read(&v, &format!("tasks/{file}.md"));
-            assert!(text.contains("\ncourse: \"qx-101-2027-01\"\n") || text.contains("\ncourse: qx-101-2027-01\n"), "{file}: {text}");
+            assert!(text.contains("\ncourse: \"qx-101-2027-01\"\n"), "{file}: {text}");
             assert!(text.contains("\nstatus: active\n"), "{file} stays on the list (Q5)");
         }
         assert!(read(&v, "tasks/b-hand.md").contains("\ncourse: \n"), "set by hand: left alone");
