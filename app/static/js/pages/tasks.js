@@ -5,7 +5,10 @@
            student picks another. S.list.unreadable is a line above the list, whatever the tab (I1).
    Done    S.closed_this_week as the engine sends it (closed tasks only, in the order of each latest close; S-02):
            the title, the class as an open row draws it (F-19), when and who, and Undo only on a row whose undo the
-           engine set (set_fields status active).
+           engine set (set_fields status active). "Show earlier" at the foot of Done (F-20, v0.4.3 D5) asks
+           closed_tasks, the last 120 days in the same row shape, only when pressed and never on the poll; Done then
+           lists that answer as it comes (the week is its tail), asks again when the week's closes change or after an
+           Undo (once: not when the week's change already asked), and forgets it when the page unmounts.
    All     both, Done last.
    Columns check, Task, Class, Due, Estimate. No Priority column (ruling 7) and no Type: no row carries a type.
    Sort    priority (the engine's order, the default), due date, name, class, estimate.
@@ -23,6 +26,8 @@
   var PLUS = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3.5v11M3.5 9h11"/></svg>';
   var LOUPE = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M7.8 13.1a5.3 5.3 0 1 0 0-10.6 5.3 5.3 0 0 0 0 10.6zM11.6 11.6l3.9 3.9"/></svg>';
   var NO_DATE_HTML = '<span class="tk-due tk-none">No date</span>';
+  var EARLIER_HTML = '<button class="tbtn" type="button" data-tk-earlier>Show earlier</button>';
+  var NONE_EARLIER_HTML = '<p class="tk-foot-h">Nothing closed earlier.</p>';
   var CLEAR_HTML = '<button class="tbtn" type="button" data-tk-clear>Clear filters</button>';
   var HEAD_HTML = '<li class="tk-cols" aria-hidden="true"><span></span><span>Task</span><span>Class</span><span>Due</span><span class="tk-num">Estimate</span></li>';
   var SORT_HTML = '<option value="rank">Sort by priority</option><option value="due">Sort by due date</option><option value="name">Sort by name</option><option value="class">Sort by class</option><option value="estimate">Sort by estimate</option>';
@@ -44,7 +49,8 @@
     '<p class="tk-count" data-tk-count aria-live="polite"></p></div>' +
     '<div class="tk-unread" data-tk-unread hidden></div>' +
     '<ul class="tk-list" data-rows aria-label="Tasks"></ul>' +
-    '<div class="tk-empty" data-tk-empty hidden></div></div>';
+    '<div class="tk-empty" data-tk-empty hidden></div>' +
+    '<div class="tk-foot" data-tk-foot hidden></div></div>';
 
   var TAB = "open";
   var Q = "";
@@ -56,7 +62,11 @@
   var UNREAD = null;
   var EMPTY = null;
   var COUNT = null;
+  var FOOT = null;
   var COURSE_KEY = null;
+  var EARLIER = null;        /* closed_tasks's rows once the student pressed "Show earlier", else null */
+  var EARLIER_WEEK = null;   /* the week's closes (weekKey) those rows were asked against */
+  var EARLIER_SEQ = 0;
 
   /* ---- the one date rule, by the day: whole days from S.now's day to a due ---- */
   function day0(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
@@ -186,6 +196,7 @@
       UNREAD.hidden = true;
       EMPTY.hidden = true;
       COUNT.textContent = "";
+      FOOT.hidden = true;
       return;
     }
     drawClasses();
@@ -194,6 +205,11 @@
     UNREAD.innerHTML = bad.length ? unreadHtml(bad) : "";
     var all = Array.isArray(st.list.rows) ? st.list.rows : [];
     var closedAll = Array.isArray(st.closed_this_week) ? st.closed_this_week : [];
+    var week = closedAll;
+    if (EARLIER) {
+      if (weekKey(st) !== EARLIER_WEEK) { loadEarlier(null, weekKey(st)); }
+      closedAll = EARLIER;
+    }
     var open = TAB === "done" ? [] : sorted(all.filter(keep));
     var closed = TAB === "open" ? [] : closedAll.filter(keepClosed);
     var filtered = !!(Q || CLS || DUE);
@@ -214,16 +230,42 @@
     }
     EMPTY.hidden = !empty;
     EMPTY.innerHTML = empty ? emptyHtml(empty, filtered && empty === "No tasks match.") : "";
+    var footHtml = TAB !== "done" ? "" : !EARLIER ? EARLIER_HTML : EARLIER.length <= week.length ? NONE_EARLIER_HTML : "";
+    FOOT.hidden = !footHtml;
+    FOOT.innerHTML = footHtml;
     KnowluKit.watchSeen();
   }
   function redraw() { draw(KnowluData.state()); }
 
+  /* ---- Show earlier: the term's closes, read only when asked ---- */
+  function weekKey(st) {
+    return JSON.stringify(st && Array.isArray(st.closed_this_week) ? st.closed_this_week : []);
+  }
+  function loadEarlier(btn, week) {
+    var seq = ++EARLIER_SEQ;
+    EARLIER_WEEK = week;   /* asked for this week: a refusal is said once, not on every draw */
+    if (btn) { btn.disabled = true; }
+    KnowluData.call("closed_tasks", {}).then(function (env) {
+      if (seq !== EARLIER_SEQ || !ROOT_EL) { return; }
+      if (env && env.ok && Array.isArray(env.closed)) {
+        EARLIER = env.closed;
+        EARLIER_WEEK = week;
+        redraw();
+        return;
+      }
+      if (btn) { btn.disabled = false; }
+      KnowluKit.toast(KnowluKit.refusal(env), null, null, true);
+    });
+  }
+
   /* ---- writes ---- */
   function undoClose(id, btn) {
+    var asked = EARLIER_SEQ;   /* set_fields is viewed: draw() may re-ask before .then, and then this does not */
     btn.disabled = true;
     KnowluData.call("set_fields", { id: id, fields: { status: "active" } }).then(function (env) {
       if (env && env.ok) {
         KnowluKit.toast("Back on your list");
+        if (EARLIER && EARLIER_SEQ === asked) { loadEarlier(null, weekKey(KnowluData.state())); }
         return;
       }
       btn.disabled = false;
@@ -275,6 +317,8 @@
       if (tab) { TAB = tab.getAttribute("data-tab"); redraw(); return; }
       var undo = t.closest("[data-undo-close]");
       if (undo) { undoClose(undo.getAttribute("data-undo-close"), undo); return; }
+      var more = t.closest("[data-tk-earlier]");
+      if (more) { loadEarlier(more, weekKey(KnowluData.state())); return; }
       if (t.closest("[data-tk-new]")) { showForm(root.querySelector("[data-tk-form]").hidden); return; }
       if (t.closest("[data-tk-cancel]")) { showForm(false); return; }
       if (t.closest("[data-tk-clear]")) { clearFilters(); return; }
@@ -310,7 +354,10 @@
       UNREAD = ROOT_EL.querySelector("[data-tk-unread]");
       EMPTY = ROOT_EL.querySelector("[data-tk-empty]");
       COUNT = ROOT_EL.querySelector("[data-tk-count]");
+      FOOT = ROOT_EL.querySelector("[data-tk-foot]");
       COURSE_KEY = null;
+      EARLIER = null;
+      EARLIER_WEEK = null;
       DUE = ctx && DUE_ARGS.indexOf(ctx.arg) >= 0 ? ctx.arg : "";   /* a due link filters this visit only */
       ROOT_EL.querySelector("[data-tk-q]").value = Q ? Q : "";
       ROOT_EL.querySelector("[data-tk-due]").value = DUE;
@@ -325,6 +372,10 @@
       UNREAD = null;
       EMPTY = null;
       COUNT = null;
+      FOOT = null;
+      EARLIER = null;
+      EARLIER_WEEK = null;
+      EARLIER_SEQ += 1;   /* an answer still out is dropped */
     }
   });
 })();

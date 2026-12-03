@@ -139,6 +139,50 @@ fn a_closed_row_carries_its_class() {
     assert!(!tasks_css().contains("a close names no class"), "tasks.css still says a close names no class");
 }
 
+/// v0.4.3 F-20 (note D5, T14): "Show earlier" sits at the foot of Done, and Done only (review M1: on All, under open
+/// rows, it would read as earlier open tasks), outside the list, so it shows on an empty week too. It asks `closed_tasks` (120 days, `State`'s row shape) only when the
+/// student presses it, never on the poll: data.js never names it. Once loaded, Done lists that answer as it comes (the
+/// week is its tail), with Undo where the engine set it; a change to the week's closes, or an Undo, asks again, so the
+/// term never goes stale, and an Undo whose week change already asked again does not ask a second time (review M2). With nothing older than the week the foot says so. Leaving Tasks forgets the term.
+#[test]
+fn show_earlier_loads_the_term_on_request_and_undo_works_on_it() {
+    let js = tasks_js();
+    assert!(js.contains("var EARLIER_HTML = '<button class=\"tbtn\" type=\"button\" data-tk-earlier>Show earlier</button>';"), "the control");
+    assert!(js.contains("var NONE_EARLIER_HTML = '<p class=\"tk-foot-h\">Nothing closed earlier.</p>';"), "the foot when nothing is older");
+    let page = &js[js.find("var PAGE_HTML = ").expect("PAGE_HTML")..js.find("var TAB = ").expect("TAB")];
+    let foot = page.find("<div class=\"tk-foot\" data-tk-foot hidden></div>").expect("the foot is in the page");
+    assert!(foot > page.find("data-tk-empty").expect("the empty line"), "the foot comes after the list and its empty line: {page}");
+
+    assert_eq!(js.matches("KnowluData.call(\"closed_tasks\", {})").count(), 1, "one read of closed_tasks");
+    let load = fn_body(&js, "function loadEarlier(");
+    assert!(load.contains("KnowluData.call(\"closed_tasks\", {})"), "loadEarlier asks closed_tasks: {load}");
+    assert!(load.contains("EARLIER = env.closed;"), "the answer's rows, as they come: {load}");
+    assert!(load.contains("EARLIER_WEEK = week;") && load.contains("seq !== EARLIER_SEQ"), "read against the week it was asked for; a late answer is dropped: {load}");
+    assert!(load.contains("btn.disabled = true;") && load.contains("btn.disabled = false;") && load.contains("KnowluKit.refusal(env)"), "held while out, given back and said on a refusal: {load}");
+    assert!(js.contains("var more = t.closest(\"[data-tk-earlier]\");") && js.contains("loadEarlier(more, weekKey(KnowluData.state()));"), "the press asks");
+    assert!(commands_sent(&read("js/pages/tasks.js")).contains(&"closed_tasks".to_string()), "Tasks sends closed_tasks");
+    assert!(console_commands().contains(&"closed_tasks".to_string()), "the console registers it");
+    assert!(!read("js/data.js").contains("closed_tasks"), "never on the poll: data.js never asks for the term");
+    assert!(js.contains("update: function (st) { draw(st); },"), "the route's update only draws");
+
+    let draw = fn_body(&js, "function draw(");
+    let term = draw.find("if (EARLIER) {").expect("draw reads the term only once asked");
+    assert!(draw[term..].starts_with("if (EARLIER) {\n      if (weekKey(st) !== EARLIER_WEEK) { loadEarlier(null, weekKey(st)); }\n      closedAll = EARLIER;"), "a changed week asks again; Done lists the term: {draw}");
+    assert!(!draw.contains("EARLIER.sort(") && !draw.contains("sorted(EARLIER"), "the term keeps the engine's order: {draw}");
+    assert!(draw.contains("FOOT.hidden = !footHtml;") && draw.contains("FOOT.innerHTML = footHtml;"), "the foot hides when it has nothing to say: {draw}");
+    assert!(draw.contains("var footHtml = TAB !== \"done\" ? \"\" : !EARLIER ? EARLIER_HTML : EARLIER.length <= week.length ? NONE_EARLIER_HTML : \"\";"), "Done only; the button until asked, then a line only when nothing is older: {draw}");
+    let undo = fn_body(&js, "function undoClose(");
+    assert!(undo.contains("var asked = EARLIER_SEQ;"), "the ask in hand before the write: {undo}");
+    assert!(undo.find("var asked = EARLIER_SEQ;") < undo.find("KnowluData.call(\"set_fields\""), "recorded before set_fields is sent: {undo}");
+    assert!(undo.contains("if (EARLIER && EARLIER_SEQ === asked) { loadEarlier(null, weekKey(KnowluData.state())); }"), "an Undo on an older close asks again, once; one draw() already re-asked for does not: {undo}");
+    let row = fn_body(&js, "function closedHtml(");
+    assert!(row.contains("k.undo && k.id ?"), "an older close offers Undo where the engine set it: {row}");
+    let unmount = &js[js.find("unmount: function (").expect("unmount")..];
+    assert!(unmount.contains("EARLIER = null;") && unmount.contains("EARLIER_SEQ += 1;"), "leaving Tasks forgets the term and drops an answer in flight");
+    let css = tasks_css();
+    assert!(css.contains(".tk-foot[hidden] { display: none; }"), "the foot hides");
+}
+
 /// Note §4: New task is `create_task {fields: {title, course, due, effort_hours}}`; data.js adds the
 /// view and adopts the answer, so the page passes neither.
 #[test]

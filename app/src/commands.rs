@@ -221,6 +221,9 @@ pub fn set_fields_inner(cs: &ConsoleState, view: &str, id: &str, fields: serde_j
             // field as a cancel — this is the server-side half of that rule, refused by name rather
             // than written and regretted (final fix wave, B8).
             if k == "status" && v.is_null() { return Err("status cannot be empty".to_string()); }
+            // v0.4.3 D9 ("End this class"): on a class note `status` is vault format, `active` or
+            // `archived` only. The engine says which notes are class notes and refuses any other word.
+            if k == "status" { knowlu_engine::commitments::check_course_status(&cs.vault, id, v)?; }
             if knowlu_engine::commitments::CONSOLE_FIELDS.contains(&k.as_str()) {
                 knowlu_engine::commitments::check_console_edit(&cs.vault, id, k, v)?;
             }
@@ -284,6 +287,57 @@ pub fn set_preferences_inner(cs: &ConsoleState, view: &str, expected: &str, text
 pub fn dropped_events_inner(cs: &ConsoleState) -> Result<Value, String> {
     let _g = cs.lock.lock().map_err(|_| "console lock poisoned".to_string())?;
     Ok(envelope(serde_json::to_value(knowlu_engine::eventroster::read_dropped(&cs.vault)).map_err(|e| e.to_string()), "dropped"))
+}
+
+/// v0.4.3 (F-17, note D4): `runs::source_reads` on the console's clock, under `cs.lock` as
+/// `note_inner` does; it writes nothing. Settings asks for it when it opens, never on the poll.
+pub fn source_reads_inner(cs: &ConsoleState) -> Result<Value, String> {
+    let _g = cs.lock.lock().map_err(|_| "console lock poisoned".to_string())?;
+    let reads = knowlu_engine::runs::source_reads_at(&cs.vault, now_in(cs).timestamp());
+    Ok(envelope(serde_json::to_value(reads).map_err(|e| e.to_string()), "sources"))
+}
+
+/// v0.4.3 (F-23 plan, step 4): the `local` runner's times as `config/runners.yaml` holds them,
+/// even ones a save would refuse — the scheduler's own reader (`scheduler::local_runner`). No
+/// file, or no `local` entry, is no times.
+pub fn update_times_inner(cs: &ConsoleState) -> Result<Value, String> {
+    let _g = cs.lock.lock().map_err(|_| "console lock poisoned".to_string())?;
+    let times = crate::scheduler::local_runner(&cs.vault).map(|r| r.times).unwrap_or_default();
+    Ok(json!({ "ok": true, "error": Value::Null, "times": times }))
+}
+
+/// v0.4.3 (F-23 plan, step 4): `runs::set_local_times` under the console's locks, in `mutate`'s
+/// order (`vault_io`, then `cs.lock`). It checks, writes the marker and the file, and refuses by
+/// name having written nothing; this returns the times as the file now holds them, or the refusal.
+/// No journal record and no `note_write`: the file is not a note and never syncs (note §0, fact 2).
+pub fn set_update_times_inner(cs: &ConsoleState, times: Vec<String>) -> Result<Value, String> {
+    let _io = cs.vault_io.lock().map_err(|_| "vault lock poisoned".to_string())?;
+    let _g = cs.lock.lock().map_err(|_| "console lock poisoned".to_string())?;
+    Ok(match knowlu_engine::runs::set_local_times(&cs.vault, &times, Some(now_in(cs).timestamp())) {
+        Ok(()) => json!({ "ok": true, "error": Value::Null, "times": crate::scheduler::local_runner(&cs.vault).map(|r| r.times).unwrap_or_default() }),
+        Err(e) => json!({ "ok": false, "error": e, "times": Value::Null }),
+    })
+}
+
+/// v0.4.3 (F-25, note D7): `backup::export` into the folder the page picked (`onboarding::pick_folder`),
+/// dated on the console's clock. A folder that is empty or not absolute is refused by name, so a
+/// zip never lands in the process's working folder. Holds `vault_io` as `backup_now_inner` does: an
+/// export reads the note folders a sync can write under.
+pub fn export_vault_inner(cs: &ConsoleState, dest: &str) -> Result<Value, String> {
+    let dest = std::path::Path::new(dest);
+    if !dest.is_absolute() {
+        return Ok(json!({ "ok": false, "error": "Choose a folder to export to.", "path": Value::Null }));
+    }
+    let _io = cs.vault_io.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(envelope(knowlu_engine::backup::export(&cs.vault, dest, now_in(cs).date()).map(|p| json!(p.to_string_lossy())), "path"))
+}
+
+/// v0.4.3 (F-20, note D5): `surface::closed_tasks` on the console's clock, under `cs.lock` as
+/// `note_inner` does; it writes nothing. Tasks, Done asks for it from "Show earlier", never on the poll.
+pub fn closed_tasks_inner(cs: &ConsoleState) -> Result<Value, String> {
+    let _g = cs.lock.lock().map_err(|_| "console lock poisoned".to_string())?;
+    let closed = knowlu_engine::surface::closed_tasks(&cs.vault, &now_in(cs));
+    Ok(envelope(serde_json::to_value(closed).map_err(|e| e.to_string()), "closed"))
 }
 
 pub fn set_interests_inner(cs: &ConsoleState, view: &str, strong: Vec<String>, mild: Vec<String>, never: Vec<String>, clubs: Vec<String>) -> Result<Value, String> {
@@ -360,6 +414,9 @@ pub fn decide_inner(cs: &ConsoleState, view: &str, id: &str, verdict: &str, note
 /// `decide_inner`'s body, shared with `answer_card_inner`. Returns the `decision` summary.
 fn decide_in(cs: &ConsoleState, journal: &mut Journal, id: &str, verdict: &str, note: &str, snooze_until: Option<&str>) -> Result<Value, String> {
     if !["approved", "rejected", "snoozed"].contains(&verdict) { return Err(format!("verdict must be approved, rejected or snoozed, not {verdict:?}")); }
+    // v0.4.3 D9: a verdict is a `status` write too, and a class note's status is `active` or
+    // `archived` only, so `decide` asks the same check `set_fields` does before anything is written.
+    knowlu_engine::commitments::check_course_status(&cs.vault, id, &json!(verdict))?;
     let snooze = match (verdict, snooze_until) { ("snoozed", Some(d)) if d.len() == 10 => d.to_string(), ("snoozed", _) => return Err("snoozed needs snooze_until as YYYY-MM-DD".into()), _ => "null".into() };
     let literals = vec![
         ("status".to_string(), verdict.to_string()),
@@ -549,6 +606,11 @@ pub fn state_envelope(cs: &ConsoleState, sch: &Scheduler, view: &str) -> Value {
 #[tauri::command(async)] pub fn set_body(cs: State<'_, ConsoleState>, sch: State<'_, Scheduler>, view: String, id: String, expected: String, body: String) -> Value { let mut env = set_body_inner(&cs, &view, &id, &expected, &body).unwrap_or_else(|e| json!({ "ok": false, "error": e, "state": Value::Null })); let _ = attach_scheduler(&mut env, &sch); env }
 #[tauri::command] pub fn profile(cs: State<'_, ConsoleState>) -> Value { profile_inner(&cs).unwrap_or_else(|e| json!({ "ok": false, "error": e, "profile": Value::Null })) }
 #[tauri::command] pub fn dropped_events(cs: State<'_, ConsoleState>) -> Value { dropped_events_inner(&cs).unwrap_or_else(|e| json!({ "ok": false, "error": e, "dropped": Value::Null })) }
+#[tauri::command] pub fn source_reads(cs: State<'_, ConsoleState>) -> Value { source_reads_inner(&cs).unwrap_or_else(|e| json!({ "ok": false, "error": e, "sources": Value::Null })) }
+#[tauri::command] pub fn update_times(cs: State<'_, ConsoleState>) -> Value { update_times_inner(&cs).unwrap_or_else(|e| json!({ "ok": false, "error": e, "times": Value::Null })) }
+#[tauri::command(async)] pub fn set_update_times(cs: State<'_, ConsoleState>, times: Vec<String>) -> Value { set_update_times_inner(&cs, times).unwrap_or_else(|e| json!({ "ok": false, "error": e, "times": Value::Null })) }
+#[tauri::command(async)] pub fn export_vault(cs: State<'_, ConsoleState>, dest: String) -> Value { export_vault_inner(&cs, &dest).unwrap_or_else(|e| json!({ "ok": false, "error": e, "path": Value::Null })) }
+#[tauri::command] pub fn closed_tasks(cs: State<'_, ConsoleState>) -> Value { closed_tasks_inner(&cs).unwrap_or_else(|e| json!({ "ok": false, "error": e, "closed": Value::Null })) }
 #[tauri::command(async)] pub fn set_preferences(cs: State<'_, ConsoleState>, sch: State<'_, Scheduler>, view: String, expected: String, text: String) -> Value { let mut env = set_preferences_inner(&cs, &view, &expected, &text).unwrap_or_else(|e| json!({ "ok": false, "error": e, "state": Value::Null })); let _ = attach_scheduler(&mut env, &sch); env }
 #[tauri::command(async)] pub fn set_interests(cs: State<'_, ConsoleState>, sch: State<'_, Scheduler>, view: String, strong: Vec<String>, mild: Vec<String>, never: Vec<String>, clubs: Vec<String>) -> Value { let mut env = set_interests_inner(&cs, &view, strong, mild, never, clubs).unwrap_or_else(|e| json!({ "ok": false, "error": e, "state": Value::Null })); let _ = attach_scheduler(&mut env, &sch); env }
 #[tauri::command(async)] pub fn sync(cs: State<'_, ConsoleState>, sch: State<'_, Scheduler>, view: String) -> Value { let mut env = sync_inner(&cs, &view).unwrap_or_else(|e| json!({ "ok": false, "error": e, "state": Value::Null })); let _ = attach_scheduler(&mut env, &sch); env }

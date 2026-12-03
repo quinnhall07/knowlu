@@ -123,11 +123,17 @@ fn the_breakdown_drawer_is_read_only_and_the_footer_says_where_the_number_came_f
     for banned in ["set_fields", "data-field", "contenteditable", "<input", "<textarea", "create_task", "delete_note"] {
         assert!(!drawer.contains(banned), "the breakdown contains {banned}: it is read-only");
     }
+    // Changed by v0.4.3 T15 (D9): a class's page now has one note write, the class's own status
+    // (`writeStatus`, pinned by `class_page_ends_a_class_and_makes_it_current`), so `set_fields` is
+    // allowed there and nowhere else on the page; the list still writes nothing.
     for (f, js) in [("class.js", &page), ("classes.js", &classes_js())] {
-        for w in ["set_fields", "create_task", "delete_note", "set_body"] {
+        for w in ["create_task", "delete_note", "set_body"] {
             assert!(!js.contains(w), "{f} writes a note ({w})");
         }
     }
+    assert!(!classes_js().contains("set_fields"), "classes.js writes a note (set_fields)");
+    assert_eq!(page.matches("set_fields").count(), 1, "class.js names set_fields once");
+    assert!(fn_body(&page, "function writeStatus(").contains("\"set_fields\""), "and that once is the class's status");
     let footer = fn_body(&page, "function breakdownFootHtml(");
     assert!(footer.contains("From Blackboard") && footer.contains("Overall Grade") && footer.contains("points so far"), "{footer}");
     assert!(footer.contains("g.basis === \"overall\"") && footer.contains("g.earned") && footer.contains("g.possible"),
@@ -219,7 +225,7 @@ fn class_due_rows_use_the_one_check_and_open_details() {
 /// "Due with its done list"). The rows are `S.closed_this_week`'s whose `course` matches this class
 /// the engine's way (`KnowluCourses.match`, as Due's own rows), in the engine's order; each is a done
 /// mark in the class's colour, the note's title through `h()` and when it closed by the one date rule.
-/// The list is read-only: Undo stays on Tasks > Done, so the page still writes nothing of its own.
+/// The list is read-only: Undo stays on Tasks > Done, so the list writes nothing of its own.
 /// With no close for the class, nothing is drawn.
 #[test]
 fn class_page_lists_its_own_done_rows() {
@@ -284,4 +290,114 @@ fn a_poll_redraws_only_what_changed() {
     let rb = fn_body(&page, "function refreshBreakdown(");
     assert!(rb.contains("if (breakdownSig(GRADES_OPEN) === BREAKDOWN_SIG) { return; }"), "an unchanged entry never reopens the breakdown: {rb}");
     assert!(fn_body(&page, "function breakdownSig(").contains("gradeOf("), "the breakdown's entry");
+}
+
+/// F-12 and F-13 (v0.4.3 D2, D3, T4): under the figure, the class's category averages, then "Needed on
+/// the rest", both the engine's (`S.grades[].categories`, `S.grades[].reach`) and both before
+/// Breakdown. A category says its percent through the one formatter, or "Not graded" when the engine
+/// sends none. The reach's caption counts the items left and, when there are any, the missed items
+/// that count as 0; each letter says its need through the one formatter, highest first as sent, and
+/// the secured letter closes the list. With no `reach` (any basis but points) nothing is drawn, and
+/// never "Add syllabus" (constraint 1). Hidden, the body is Show alone, so neither is drawn.
+#[test]
+fn class_page_shows_category_averages_and_needed_on_the_rest() {
+    let page = class_js();
+    let cats = fn_body(&page, "function categoriesHtml(");
+    assert!(cats.contains("g.categories"), "the engine's categories: {cats}");
+    assert!(cats.contains("if (!list.length) { return \"\"; }"), "no category, nothing drawn: {cats}");
+    assert!(cats.contains(">Categories<") && cats.contains("aria-label=\"Categories\""), "a named list: {cats}");
+    let cat = fn_body(&page, "function categoryHtml(");
+    assert!(cat.contains("h(c.category)") && cat.contains("KnowluFmt.grade(c, hidden)"), "its name through h(), its percent through the one formatter: {cat}");
+    assert!(cat.contains("Not graded"), "a category with no graded item reads Not graded: {cat}");
+    let reach = fn_body(&page, "function reachHtml(");
+    assert!(reach.contains("var r = g.reach;") && reach.contains("if (!r) { return \"\"; }"), "no reach, nothing drawn: {reach}");
+    assert!(reach.contains(">Needed on the rest<") && reach.contains("aria-label=\"Needed on the rest\""), "{reach}");
+    assert!(reach.contains("r.remaining") && reach.contains("\"item\", \"items\"") && reach.contains(" not graded yet"), "the caption counts what is left: {reach}");
+    assert!(reach.contains("r.missed ?") && reach.contains("\"missed item counts\", \"missed items count\"") && reach.contains(" as 0"), "and the missed items, when any: {reach}");
+    assert!(reach.contains("r.letters") && reach.contains("h(n.letter)") && reach.contains("KnowluFmt.grade({ pct: n.need }, hidden)"), "each letter and its need through the one formatter: {reach}");
+    assert!(!reach.contains(".sort(") && !reach.contains(".slice("), "the engine's letters, in its order: {reach}");
+    assert!(reach.contains("r.secured ?") && reach.contains("h(r.secured)") && reach.contains("Secured"), "the secured letter: {reach}");
+    assert!(!page.contains("Add syllabus") && !page.contains("syllabus"), "nothing shown as coming");
+    let body = fn_body(&page, "function gradeBodyHtml(");
+    let hidden = body.find("if (hidden) { return SHOW_HTML; }").expect("hidden: Show alone");
+    let (c, r, more) = (body.find("categoriesHtml(g, hidden)").expect("the body draws the categories"), body.find("reachHtml(g, hidden)").expect("the body draws the reach"), body.find("MORE_HTML").unwrap());
+    assert!(hidden < c && c < r && r < more, "after the hidden check, categories then the reach, then Breakdown: {body}");
+}
+
+/// T15 (v0.4.3 D9, "End this class"; the T-04 plan's step 5 and its test 7). A class's page draws one
+/// control, and only for an entry that carries an `id` (a note made by hand has none until the next
+/// `rank`): "End this class" on a current class (`KnowluCourses.active`), "Make current" alone on one
+/// that is not. The id rides `data-course-id`, never `data-id`, so `KnowluKit.watchSeen` observes no
+/// class. End asks first, in one line that says what stays: the count is the rows Due already lists
+/// (`dueRows`), with no sentence for none. End is `set_fields {status: "archived"}` and Make current
+/// `set_fields {status: "active"}`, both on that id through the one write, which holds the control
+/// while its call is out and says a refusal. Each toast offers Undo (the other word), unless the state
+/// the call returns shows the entry's status unchanged. "Listed under Not current after ending" is the
+/// live proof's: this file pins source text.
+#[test]
+fn class_page_ends_a_class_and_makes_it_current() {
+    let page = class_js();
+    let html = fn_body(&page, "function statusHtml(");
+    assert!(html.contains("if (!k || !k.id) { return \"\"; }"), "no entry or no id, no control: {html}");
+    assert!(html.contains("KnowluCourses.active(k)"), "current as the engine reads it: {html}");
+    assert!(html.contains("data-course-id=\"' + h(k.id) + '\""), "the id rides data-course-id, through h(): {html}");
+    assert!(!html.contains("data-id") && !html.contains("data-kind"), "never data-id: a class is not an observed object: {html}");
+    assert_eq!(page.matches("data-id=").count(), 1, "the page's one data-id is a Due row's task id");
+    assert!(html.contains("(on ? \" data-course-end>End this class\" : \" data-course-current>Make current\")"), "one or the other, in the plan's words: {html}");
+    assert_eq!(html.matches("<button").count(), 1, "one control, never both: {html}");
+    assert!(html.contains("(BUSY ? \" disabled\" : \"\")"), "held while a call is out: {html}");
+    assert!(html.contains("class=\"obtn\""), "the quiet control, no style of its own: {html}");
+    let show = fn_body(&page, "function drawStatus(");
+    assert!(show.contains("statusHtml(KnowluCourses.of(SLUG))"), "the class's own entry: {show}");
+    assert!(page.contains("id=\"cp-status\"") && fn_body(&page, "function draw(").contains("drawStatus();"), "the page draws it");
+
+    let stays = fn_body(&page, "function staysText(");
+    assert!(stays.contains("if (!n) { return \"\"; }"), "no open task, no sentence: {stays}");
+    assert!(stays.contains("\"Its 1 open task stays on your list.\""), "one: {stays}");
+    assert!(stays.contains("\"Its \" + n + \" open tasks stay on your list.\""), "more: {stays}");
+
+    let end = fn_body(&page, "function endClass(");
+    assert!(end.contains("var stays = staysText(ST ? dueRows(ST).length : 0);"), "the count is the rows Due lists: {end}");
+    let ask = end.find("if (!window.confirm(\"End this class?\" + (stays ? \" \" + stays : \"\"))) { return; }").expect("End asks first, and the question carries what stays");
+    let write = end.find("writeStatus(id, { status: \"archived\" }, \"Ended\", { status: \"active\" });").expect("End is status archived, its Undo status active");
+    assert!(ask < write, "the confirm comes before the write: {end}");
+    let current = fn_body(&page, "function makeCurrent(");
+    assert!(current.contains("writeStatus(id, { status: \"active\" }, \"Made current\", { status: \"archived\" });"), "Make current is status active, its Undo status archived: {current}");
+    assert!(!current.contains("confirm("), "Make current asks nothing: {current}");
+
+    let set = fn_body(&page, "function writeStatus(");
+    assert!(set.contains("KnowluData.call(\"set_fields\", { id: id, fields: fields })"), "through set_fields, on the class's id: {set}");
+    assert_eq!(page.matches("\"set_fields\"").count(), 1, "the page's one note write");
+    let (held, sent, freed) = (set.find("BUSY = true;").expect("held"), set.find("KnowluData.call(").unwrap(), set.find("BUSY = false;").expect("freed"));
+    assert!(held < sent && sent < freed, "the control is held from before the call until it answers: {set}");
+    assert!(set[held..sent].contains("drawStatus();"), "the held control is drawn before the call goes out: {set}");
+    assert!(set[freed..].contains("drawStatus();"), "and drawn free when the call answers: {set}");
+    assert!(set.contains("KnowluKit.toast(KnowluKit.refusal(env), null, null, true)"), "a refusal is said: {set}");
+    assert!(set.contains("var was = statusOf(KnowluData.state(), id);") && set.find("var was = ").unwrap() < sent, "the status on screen, read before the call: {set}");
+    assert!(set.contains("var now = statusOf(env.state, id);"), "the status in the state the call returns: {set}");
+    let noop = set.find("if (now === null || now === was) { KnowluKit.toast(say); return; }").expect("an unchanged status offers no Undo");
+    let undo = set.find("KnowluKit.toast(say, \"Undo\", function () { writeStatus(id, undo); });").expect("the toast offers Undo");
+    assert!(noop < undo, "the no-op is told apart before Undo is offered: {set}");
+    // Review M3: the answer can wait seconds behind Sync now, so it moves focus only when nothing else
+    // holds it (the held redraw drops the pressed button's focus to the body); it never takes focus
+    // from a field the student has moved to since.
+    assert!(set.contains("var held = document.activeElement;"), "the answer reads what holds focus: {set}");
+    assert!(set.contains("var next = say && ROOT && (!held || held === document.body) ? ROOT.querySelector(\"[data-course-id]\") : null;"), "and moves it only from nowhere: {set}");
+    // T15c (the re-check's residual of M3): a sidebar move while the call is out can leave focus on the
+    // body (the shell rebuilds the class list), so the answer moves focus only to the control of the
+    // class it wrote, never to another class's page's control.
+    assert!(set.contains("if (next && next.getAttribute(\"data-course-id\") === id) { next.focus(); }"), "and only to the written class's own control: {set}");
+    assert_eq!(set.matches(".focus()").count(), 1, "one focus move, the guarded one: {set}");
+    assert!(!set.contains("var next = say && ROOT ? "), "no unguarded focus move: {set}");
+    assert!(!set.contains("if (next) { next.focus(); }"), "no focus move to another class's control: {set}");
+    assert!(!set.contains("ev("), "a class's id reaches no ui_event: {set}");
+    let of = fn_body(&page, "function statusOf(");
+    assert!(of.contains("st.courses") && of.contains("list[i].id === id"), "the entry by its id, in S.courses: {of}");
+
+    let click = fn_body(&page, "function onClick(");
+    assert!(click.contains("closest(\"[data-course-end]\")") && click.contains("endClass(end.getAttribute(\"data-course-id\"))"), "End is bound, by the attribute's id: {click}");
+    assert!(click.contains("closest(\"[data-course-current]\")") && click.contains("makeCurrent(current.getAttribute(\"data-course-id\"))"), "Make current is bound, by the attribute's id: {click}");
+    // The list still sends nothing: ending a class is the class page's.
+    let list = classes_js();
+    assert!(!list.contains("data-course-id") && !list.contains("archived"), "the Classes list has no control");
 }

@@ -33,7 +33,12 @@ Moved verbatim out of `CLAUDE.md` on 2026-09-29 so the file every session loads 
   (P15); a moved lane date gets one more such line (PQ5 (b2), PQ7 (c)). The carry runs before
   inheritance (P16), so inheritance skips every date the carry answered. A date the student removed
   (`eventcarry::remove_lane_date`, P17) holds a `declined` line, which the carry, never-ask-twice
-  and `relevant_events` all respect. `rank` still never calls a model.
+  and `relevant_events` all respect. `rank` still never calls a model. **The class order**
+  (v0.4.3, D8): from the whole-journal read it already makes at the end of a run, `rank` writes the
+  generated `state/course-order.json` (`surface::write_course_order`: each course slug with the
+  vault-local date of its note's first `create` record, through `ledger::dumps_value`, beside and
+  renamed over), so `surface` never reads the journal to colour a class. It writes nothing when
+  `courses/` holds no note, and a failed write costs the run nothing (`docs/surface/anatomy.md` §3.17).
 - `coursework --vault <v> [--dry-run] [--via <via>] [--run-id <id>]` — zyBooks + VHL into `tasks/`.
   Always exits 0. An empty parse is a failure, never an empty semester. A vendor figure at 100%
   (zyBooks points, VHL `percentage_complete`) is **applied, not proposed** (lane O1):
@@ -99,6 +104,19 @@ Moved verbatim out of `CLAUDE.md` on 2026-09-29 so the file every session loads 
   first sight an active task so joined is marked done through `completion::apply_done` and logs
   `marked done: <stem> (gradebook)`, in feed order; the card rule above applies. With no `grades/` notes
   (grades not connected) nothing joins and nothing changes.
+  **Its run record** (v0.4.3, F-17; Python writes none). Once its fetch has returned `ingest` writes a
+  record under its own runner name, `ingest`, with a run id of its own (`ingest-…`; the journal still
+  keeps the caller's `--run-id`): a `start`, one step named `lms` (it names no school) and an `end`,
+  through `runs.rs`'s existing functions, so no key of any record is new. A parsed feed is `ok`, the
+  summary being the run's last printed line. A failed fetch, or a cloud failure with no local address, is
+  `WARN`: the step's message and the summary are the printed line, and the exit code is 1 as before.
+  Nothing is written when there was nothing to read: an unreadable or missing config, no address and no
+  account, or the named 404 no-LMS-feed skip (exit 0). The start time is a few seconds after the
+  command's own start, because the run opens after the fetch. `journal_records` is 0 and there is no
+  `runner-log.md` line. Exit codes and printed lines do not change. Nothing in `config/runners.yaml`
+  names `ingest`, so `runs status` never lists it as missing; the console's Runs list shows it, a `WARN`
+  run is an amber row there, and `runs::source_reads` reads its newest `ok` `lms` step as the LMS feed's
+  last read.
 - `judge --vault <v> [--via <via>] [--run-id <id>]
   [--log-dir <dir>] [--limit N]` — enriches tasks flagged `needs_enrichment: true` in three tiers
   (heuristics, promoted rules, the judgment service). **Always exits 0**: no account, session,
@@ -133,7 +151,7 @@ Moved verbatim out of `CLAUDE.md` on 2026-09-29 so the file every session loads 
   moment, when it falls on the day (`surface::load_at`); the note drawer (`note_detail`) keeps `load`.
   Never writes. `--window` (today view only) previews a planning-day `window:` edit — invalid input
   exits 2 — and reports `moved` against the current window without writing one.
-  Since v0.4.0 the payload also carries a top-level `courses` array (slot `c1`-`c16`, standing, codes per class), omitted when the vault has no course notes: `docs/surface/anatomy.md` §3.17.
+  Since v0.4.0 the payload also carries a top-level `courses` array (slot `c1`-`c16`, standing, codes per class), omitted when the vault has no course notes: `docs/surface/anatomy.md` §3.17. Since v0.4.3 a class entry also carries the note's opaque `id` (skipped when it has none) and its slot follows the colour-it-first-had rule; the four horizon views (`overdue`, `week`, `later`, `all`) carry a `calendar_events` array of every later day's calendar events (§3.18), skipped when empty and so never on `today`; and a `grades` entry may carry `reach` ("Needed on the rest") and `categories` (§3.16). The three references are all of the `today` view, which never carries `calendar_events`, and no fixture vault holds a `courses/` or `grades/` note, so none of them moves.
 - `commitments --vault <v> [--today YYYY-MM-DD] [--json] [--confirm <file> [--actor quinn] [--via dashboard]]`
   — without `--confirm`, it fetches the configured calendar feeds, refreshes
   `state/calendar-series.json`, and prints the current commitment proposals as of today
@@ -243,7 +261,14 @@ Moved verbatim out of `CLAUDE.md` on 2026-09-29 so the file every session loads 
   field already exists, or the student rejected a card proposing this same value. Every other field the
   feed changed is written as before.
 - `runs`, `info`, `issues`, `write` (`--actor`, `--via` from `journal::VIAS`) — run records, info
-  items, issue notes, journaled note edits. A human `--actor` (and `--opened-by`/`--closed-by`)
+  items, issue notes, journaled note edits. `runs step` records one step against an open run; `runs
+  status` prints `runs::expected_status`, for each runner and each due time in the last 24 hours `seen`,
+  `late`, `missing` or `crashed`. Since v0.4.3 `expected_status` also reads the optional generated
+  `state/schedule-changed.json`, `{"local": {"at": <UTC ts>, "was": [...]}}`, which the app writes when the
+  student saves new update times (`runs::set_local_times`; no CLI flag): a due time before `at` is dropped
+  unless its `HH:MM` is in `was`, so moving a time does not read as a missed run. With no file the output
+  is what it was. `runs::source_reads_at` (each source's last read, from the last 14 days of records; `source_reads` is the same at the wall clock) is the
+  library function the app's `source_reads` command calls, and writes nothing. A human `--actor` (and `--opened-by`/`--closed-by`)
   defaults to the vault's token (`config/actor.yaml`; absent means `quinn`); `write` refuses a human
   actor that differs from it, and a bad file exits 2 writing nothing.
 

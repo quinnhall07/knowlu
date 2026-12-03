@@ -5,7 +5,9 @@
 //! * **Never writes.** Not `today.md`, not a run record, not a journal record. `build_state` is
 //!   byte-compared before/after on every fixture. So nothing here calls `process_approvals`,
 //!   `defer_over_budget`, `emit_digest`, `write_roster`, `info_pass`, `load_calendar_events` or
-//!   `ensure_ids` — every one of those writes or fetches.
+//!   `ensure_ids` — every one of those writes or fetches. The one writer kept beside its reader is
+//!   `write_course_order`, the generated `state/course-order.json` cache that `rank` calls; nothing
+//!   `build_state` reaches calls it.
 //! * **Shared logic has one implementation.** The status word, the capacity sentence and
 //!   `due_move` come from `render`; the ranking from `ranking`; nothing is re-derived here.
 
@@ -1287,6 +1289,46 @@ pub fn the_day(l: &Loaded, today: Date) -> TheDay {
     TheDay { all_day, all_day_uids, commitments, commitments_hours: committed, blocks, open_hours: nz(open_hours.max(0.0)), empty_text }
 }
 
+/// One calendar event on a day after today (F-08, v0.4.3 D1): `date` is the day it is listed on,
+/// `start`/`end` its `"HH:MM"` as [`the_day`]'s busy blocks carry them (`"00:00"` for all-day).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CalendarEventRow {
+    pub date: String,
+    pub start: String,
+    pub end: String,
+    pub title: String,
+    pub all_day: bool,
+}
+
+/// The snapshot's events on each day after `today`, to the snapshot's end: an event starts before
+/// its fetch day plus `calfeed::HORIZON_DAYS`, and the fetch is never after today, so
+/// `today+1 ..= today+HORIZON_DAYS-1` holds every later day that has one. Each day *d* keeps
+/// [`the_day`]'s rule: `events_on(d)` (an all-day event on every day it covers), less a timed
+/// event with exactly the unclamped span of a commitment active on *d* whose span reaches into
+/// `window(d)`; a commitment wholly outside the window hides nothing (NEW-1).
+pub fn calendar_events(l: &Loaded, today: Date) -> Vec<CalendarEventRow> {
+    let mut rows = Vec::new();
+    for offset in 1..crate::calfeed::HORIZON_DAYS {
+        let day = add_days(today, offset);
+        let (window_start, window_end) = l.cal.window(day);
+        let (day_start, day_end) = (day.to_datetime(window_start), day.to_datetime(window_end));
+        let drawn: Vec<(DateTime, DateTime)> = l
+            .cal
+            .spans_on(day)
+            .into_iter()
+            .filter(|(start, end, _)| (*start).max(day_start) < (*end).min(day_end))
+            .map(|(start, end, _)| (start, end))
+            .collect();
+        for e in l.cal.events_on(day) {
+            if !e.all_day && drawn.iter().any(|(s, en)| *s == e.start && *en == e.end) {
+                continue;
+            }
+            rows.push(CalendarEventRow { date: day.to_string(), start: hm(e.start), end: hm(e.end), title: e.title.clone(), all_day: e.all_day });
+        }
+    }
+    rows
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Bucket {
     pub date: String,
@@ -1481,7 +1523,7 @@ pub struct Texts {
 
 // -------------------------------------------------------------------------------------------
 // The read-only approvals scan and the rails (console spec §4.4-§4.7): decisions,
-// good_to_know, issues_panel, closed_this_week, runs_panel, gauge.
+// good_to_know, issues_panel, closed_within, runs_panel, gauge.
 // -------------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1888,17 +1930,25 @@ fn closed_task(vault: &Path, rel: &str) -> Option<Task> {
     (crate::ids::kind_for(&path, Some(&meta)) == "task" && !reopened).then_some(task)
 }
 
-/// Last 7 days of the journal: progress → 100, status → done/archived, or a delete (S2 §7.3) — of a
-/// task, only. One row per note, in the order of each note's latest close (a re-open takes the row
-/// off and a later close puts it back at that close). A record's path is followed through any later
-/// `move` or `delete` of a listed note, so the note is read where it lives now: [`closed_task`]
-/// decides whether it is a task still closed, and gives the row its title and class. A note that
-/// cannot be read there is not listed. Reads only.
+/// The days `State`'s `closed_this_week` reads: the poll reads only this bounded slice of the journal.
+pub const CLOSED_THIS_WEEK_DAYS: i64 = 7;
+
+/// The days [`closed_tasks`] reads (F-20, v0.4.3 D5): a 16-week term, loaded only when the student
+/// asks ("Show earlier"), never on a poll.
+pub const CLOSED_TASKS_DAYS: i64 = 120;
+
+/// The last `days` days of the journal: progress → 100, status → done/archived, or a delete (S2
+/// §7.3) — of a task, only. One row per note, in the order of each note's latest close (a re-open
+/// takes the row off and a later close puts it back at that close). A record's path is followed
+/// through any later `move` or `delete` of a listed note, so the note is read where it lives now:
+/// [`closed_task`] decides whether it is a task still closed, and gives the row its title and class.
+/// A note that cannot be read there is not listed. Reads only. `State` reads
+/// [`CLOSED_THIS_WEEK_DAYS`]; [`closed_tasks`] reads [`CLOSED_TASKS_DAYS`].
 ///
 /// `lapsed` (S2 §7.3) needs S3's `status: lapsed`, which no note carries yet; the mark set here is
 /// what the journal can prove today, and this doc comment is the anatomy entry that says so.
-pub fn closed_this_week(vault: &Path, now: DateTime, journal: &mut crate::journal::Journal) -> Vec<Closed> {
-    let since = crate::scheduling::add_days(now.date(), -7).to_string();
+pub fn closed_within(vault: &Path, now: DateTime, days: i64, journal: &mut crate::journal::Journal) -> Vec<Closed> {
+    let since = crate::scheduling::add_days(now.date(), -days).to_string();
     // Both sides compared at second precision: a record's `ts` carries milliseconds and a `Z`
     // the formatted bound does not, so comparing the raw strings would make a record from the
     // very same second as `now` sort after it (a false "not closed yet").
@@ -2008,6 +2058,17 @@ pub fn closed_this_week(vault: &Path, now: DateTime, journal: &mut crate::journa
             Some(row)
         })
         .collect()
+}
+
+/// F-20 (v0.4.3, D5): the tasks closed in the last [`CLOSED_TASKS_DAYS`], in `State`'s
+/// `closed_this_week` row shape, Undo included. Loaded when the student asks, never on a poll:
+/// reading a term of journal on every poll would cost more than anything else in `State`. `now` is
+/// converted to UTC here, as `build_state` does, because the bound compares against journal `ts`
+/// values. Reads only.
+pub fn closed_tasks(vault: &Path, now: &jiff::Zoned) -> Vec<Closed> {
+    let now_utc = now.timestamp().to_zoned(jiff::tz::TimeZone::UTC).datetime();
+    let mut journal = crate::journal::Journal::new(vault);
+    closed_within(vault, now_utc, CLOSED_TASKS_DAYS, &mut journal)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -2299,14 +2360,23 @@ pub fn note_detail(vault: &Path, id: &str, today: Date, journal: &mut crate::jou
     })
 }
 
-/// How many class colours the page has (`--c1` to `--c16`); the seventeenth course wraps to `c1`.
+/// How many class colours the page has (`--c1` to `--c16`); with every slot held, a seventeenth
+/// active class shares a colour ([`courses`]).
 pub const COURSE_SLOTS: usize = 16;
 
 /// One course note, read for the page (v0.4.0 note §7): the sidebar, the domain row, the Classes
 /// list and every class colour read it. Each field is always serialised (`null` or `[]` when there
-/// is nothing); only `State::courses` itself is left out when empty.
+/// is nothing), except `id`, skipped when absent, so a note with none keeps today's key set; only
+/// `State::courses` itself is left out when empty.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CourseEntry {
+    /// The note's `id:` when it is an opaque id (`ids::is_id`, as `write` reads a note's id): what
+    /// the page calls `set_fields` with to end a class or make it current (v0.4.3 D9). A slug is
+    /// never an object id. A note made by hand has none until the next `rank` gives it one, and
+    /// of two entries whose notes carry one id neither has it until `rank` re-ids the later note
+    /// ([`courses`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// `slug:`, else the file stem: the key a task's `course:` names (read as `grades` reads it).
     pub slug: String,
     /// `title:`, else the slug: the code ("ABC 101") the wizard titles a course note with.
@@ -2316,7 +2386,7 @@ pub struct CourseEntry {
     /// `status:` trimmed, as `commitments::active_courses` reads it; `None` (absent or blank) reads
     /// as active there and on the page (M1).
     pub status: Option<String>,
-    /// `"c1"` to `"c16"`: the course's position in slug order, wrapping after [`COURSE_SLOTS`].
+    /// `"c1"` to `"c16"`: the colour the class first had, by [`courses`]' slot rule (D8).
     pub slot: String,
     /// The vault-wide status word's rule over this course's open tasks alone; `None` with none.
     pub standing: Option<String>,
@@ -2330,34 +2400,34 @@ pub struct CourseEntry {
 /// the first in file-name order is the course and the other is skipped, as
 /// `commitments::active_courses` keeps one note per slug.
 ///
-/// * **Slot.** Position in slug (byte) order, `c{(i mod 16) + 1}`: positional, so up to sixteen
-///   classes get distinct colours, and by slug because a title can be edited. Slugs are unique
-///   here, so the slots are total and repeatable.
+/// * **Id** (v0.4.3 D9). The note's `id:` when it is an opaque id. An id two entries carry is left
+///   off both: a write resolves an id to the first note by path, so the control on a copied note's
+///   page would end the other class. `rank` re-ids the later note, and each then carries its own.
+/// * **Slot** (v0.4.3 D8, T-21: a class keeps the colour it first had). The classes are ordered by
+///   the date [`COURSE_ORDER_FILE`] gives each slug (its note's first `create` record), then by
+///   slug; a slug the file lacks goes after the dated ones, by slug, and with no file (or one that
+///   does not read) the order is slug order. The class at position `i` owns `c{(i mod 16) + 1}`.
+///   An active class (status absent or `active`, as `commitments::active_courses` reads it) whose
+///   own slot an earlier active class holds takes the next slot after it, wrapping from c16 to c1,
+///   that no earlier active class holds; with none free it keeps its own and shares a colour. An
+///   ended class always keeps its own. So adding a class or ending one moves no colour in a vault
+///   of sixteen classes or fewer, and slugs are unique here, so the slots are total and repeatable.
 /// * **Standing** (ruling 5, A3). `status_word(runway_days(..))` over the course's own active tasks
 ///   (`l.ranked` whose `course` is the slug): the vault-wide word's rule on a subset, so an undated
 ///   task reads `ahead` as it does vault-wide. No active task: `None`.
 /// * **Codes** (N7). The keys `code_table` gives this slug. Its warnings (a code two courses claim)
 ///   are not this region's: they stay where `code_table`'s other callers put them.
 ///
-/// Reads only; one listing of `courses/` and one `code_table` read per page.
+/// Reads only; one listing of `courses/`, the small order file and one `code_table` read per page.
+/// It never reads the journal.
 pub fn courses(vault: &Path, l: &Loaded, today: Date) -> Vec<CourseEntry> {
-    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(vault.join("courses"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "md"))
-        .collect();
-    paths.sort();
     let field = |meta: &Mapping, key: &str| meta_text(Some(meta), key).filter(|s| !s.is_empty());
-    let mut entries: Vec<CourseEntry> = paths
-        .iter()
-        .filter_map(|path| {
-            let meta = crate::ids::read_meta(path)?;
-            let stem = path.file_stem()?.to_string_lossy().to_string();
-            let slug = field(&meta, "slug").unwrap_or(stem);
+    let mut entries: Vec<CourseEntry> = course_notes(vault)
+        .into_iter()
+        .map(|(_, meta, slug)| {
             let title = field(&meta, "title").unwrap_or_else(|| slug.clone());
-            Some(CourseEntry {
+            CourseEntry {
+                id: meta_text(Some(&meta), "id").filter(|s| crate::ids::is_id(s)),
                 name: field(&meta, "name"),
                 status: field(&meta, "status").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
                 slot: String::new(),
@@ -2365,19 +2435,43 @@ pub fn courses(vault: &Path, l: &Loaded, today: Date) -> Vec<CourseEntry> {
                 codes: Vec::new(),
                 slug,
                 title,
-            })
+            }
         })
         .collect();
-    // `paths` is in file-name order, so the first note naming a slug is the one kept.
-    let mut seen = std::collections::BTreeSet::new();
-    entries.retain(|e| seen.insert(e.slug.clone()));
     if entries.is_empty() {
         return entries;
     }
-    let mut by_slug: Vec<usize> = (0..entries.len()).collect();
-    by_slug.sort_by(|&a, &b| entries[a].slug.cmp(&entries[b].slug));
-    for (i, &at) in by_slug.iter().enumerate() {
-        entries[at].slot = format!("c{}", i % COURSE_SLOTS + 1);
+    // An id two entries carry (a note copied by hand, until `rank` re-ids the later one) resolves
+    // to the first note by path alone, so neither entry carries it and the page draws no control
+    // for either, as for a note with no id.
+    let mut carried: BTreeMap<String, usize> = BTreeMap::new();
+    for id in entries.iter().filter_map(|e| e.id.as_ref()) {
+        *carried.entry(id.clone()).or_default() += 1;
+    }
+    for entry in &mut entries {
+        if entry.id.as_ref().is_some_and(|id| carried[id] > 1) {
+            entry.id = None;
+        }
+    }
+    // D8: the dated classes by (first-create date, slug), then the rest by slug.
+    let dates = read_course_order(vault);
+    let mut order: Vec<usize> = (0..entries.len()).collect();
+    order.sort_by(|&a, &b| {
+        let key = |i: usize| (dates.get(&entries[i].slug).is_none(), dates.get(&entries[i].slug), &entries[i].slug);
+        key(a).cmp(&key(b))
+    });
+    let mut held = [false; COURSE_SLOTS];
+    for (i, &at) in order.iter().enumerate() {
+        let own = i % COURSE_SLOTS;
+        let active = entries[at].status.as_deref().is_none_or(|s| s == "active");
+        let slot = if active {
+            let free = (0..COURSE_SLOTS).map(|k| (own + k) % COURSE_SLOTS).find(|&s| !held[s]).unwrap_or(own);
+            held[free] = true;
+            free
+        } else {
+            own
+        };
+        entries[at].slot = format!("c{}", slot + 1);
     }
     let (table, _warnings) = crate::commitments::code_table(vault);
     for entry in &mut entries {
@@ -2388,6 +2482,102 @@ pub fn courses(vault: &Path, l: &Loaded, today: Date) -> Vec<CourseEntry> {
     }
     entries.sort_by(|a, b| (a.title.to_lowercase(), &a.title, &a.slug).cmp(&(b.title.to_lowercase(), &b.title, &b.slug)));
     entries
+}
+
+/// The order file (v0.4.3 D8): `{slug: "YYYY-MM-DD"}`, each course with the vault-local date of
+/// its note's first `create` journal record. A cache `rank` rebuilds from the journal every run
+/// ([`write_course_order`]), so the poll never reads the journal; deleting it changes nothing
+/// after the next slot.
+pub const COURSE_ORDER_FILE: &str = "state/course-order.json";
+
+/// Every readable `courses/*.md` note, one per slug, in file-name order: `(path, frontmatter,
+/// slug)`. A note whose frontmatter does not read is skipped; of two notes naming one slug the first
+/// in file-name order is kept, as `commitments::active_courses` keeps one note per slug.
+fn course_notes(vault: &Path) -> Vec<(std::path::PathBuf, Mapping, String)> {
+    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(vault.join("courses"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "md"))
+        .collect();
+    paths.sort();
+    let mut seen = std::collections::BTreeSet::new();
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let meta = crate::ids::read_meta(&path)?;
+            let stem = path.file_stem()?.to_string_lossy().to_string();
+            let slug = meta_text(Some(&meta), "slug").filter(|s| !s.is_empty()).unwrap_or(stem);
+            Some((path, meta, slug))
+        })
+        .filter(|(_, _, slug)| seen.insert(slug.clone()))
+        .collect()
+}
+
+/// The order file's value, or `None` when `courses/` holds no readable note (then `rank` writes
+/// nothing, so no fixture vault gets one). Each note's first `create` record is the first, in
+/// `records`' order (the journal's sorted order), whose `id` is the note's `id:`; else, for a note
+/// whose id no record names, the first whose `path` is the note's own. Its `ts` is read in the
+/// vault's zone (`cli::vault_zone`). A note with neither, or whose record's `ts` does not read, is
+/// left out, and [`courses`] puts it after the dated ones.
+pub fn course_order(vault: &Path, records: &[crate::ledger::Record]) -> Option<serde_json::Value> {
+    let notes = course_notes(vault);
+    if notes.is_empty() {
+        return None;
+    }
+    let mut by_id: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut by_path: BTreeMap<&str, &str> = BTreeMap::new();
+    for r in records {
+        let text = |key: &str| r.get(key).and_then(|v| v.as_str());
+        if text("op") != Some("create") {
+            continue;
+        }
+        let Some(ts) = text("ts") else { continue };
+        if let Some(id) = text("id").filter(|s| !s.is_empty()) {
+            by_id.entry(id).or_insert(ts);
+        }
+        if let Some(path) = text("path") {
+            by_path.entry(path).or_insert(ts);
+        }
+    }
+    let tz = crate::cli::vault_zone(vault);
+    let mut out = serde_json::Map::new();
+    for (path, meta, slug) in &notes {
+        let id = meta_text(Some(meta), "id").filter(|s| !s.is_empty());
+        let rel = crate::ids::rel(vault, path);
+        let ts = id.as_deref().and_then(|id| by_id.get(id)).or_else(|| by_path.get(rel.as_str()));
+        let Some(date) = ts.and_then(|ts| ts.parse::<jiff::Timestamp>().ok()).map(|t| t.to_zoned(tz.clone()).date())
+        else {
+            continue;
+        };
+        out.insert(slug.clone(), serde_json::Value::String(date.to_string()));
+    }
+    Some(serde_json::Value::Object(out))
+}
+
+/// `rank`'s one call (D8): [`course_order`] to [`COURSE_ORDER_FILE`] through
+/// `ledger::dumps_value`, written beside and renamed over, so a crash leaves the old file whole.
+/// `Ok(false)`, writing nothing, when `courses/` holds no note. The one writer in this module:
+/// `rank` calls it, and nothing `build_state` reaches does.
+pub fn write_course_order(vault: &Path, records: &[crate::ledger::Record]) -> std::io::Result<bool> {
+    let Some(value) = course_order(vault, records) else { return Ok(false) };
+    let path = vault.join(COURSE_ORDER_FILE);
+    std::fs::create_dir_all(vault.join("state"))?;
+    let tmp = path.with_file_name(format!("course-order.json.tmp{}", std::process::id()));
+    std::fs::write(&tmp, format!("{}\n", crate::ledger::dumps_value(&value)))?;
+    std::fs::rename(&tmp, &path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
+    Ok(true)
+}
+
+/// [`COURSE_ORDER_FILE`] as `slug -> date`; empty when it is missing or does not read.
+fn read_course_order(vault: &Path) -> BTreeMap<String, String> {
+    std::fs::read_to_string(vault.join(COURSE_ORDER_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -2418,6 +2608,11 @@ pub struct State {
     pub recommended: Recommended,
     pub list: Option<RankedList>,
     pub the_day: TheDay,
+    /// F-08 (v0.4.3 D1): every later day's calendar events ([`calendar_events`]), on the four
+    /// horizon views only. Empty, and so absent from the JSON, on the today view and every
+    /// rail-only view, so the three surface references stay byte-identical.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub calendar_events: Vec<CalendarEventRow>,
     pub decisions: Decisions,
     pub ahead: Ahead,
     pub coming_up: Vec<ComingUp>,
@@ -2520,19 +2715,20 @@ fn build_state_with(
         must_do: must,
         recommended: rec,
         list: horizon.map(|h| ranked_list(&l, today, h, &ar.amendments)),
+        calendar_events: if horizon.is_some() { calendar_events(&l, today) } else { Vec::new() },
         the_day: day,
         decisions: decisions(vault, today, &ar, &l.planning),
         ahead: ahead(&l, today),
         coming_up: coming_up(vault, today, civil),
         nav_counts: nav_counts(&l, today, ar.pending, good.len() as i64, issues.open_count, runs.warn_count),
         good_to_know: good,
-        closed_this_week: closed_this_week(vault, now_utc, &mut journal),
+        closed_this_week: closed_within(vault, now_utc, CLOSED_THIS_WEEK_DAYS, &mut journal),
         runs_panel: runs,
         issues_panel: issues,
         unreadable: l.unreadable.iter().map(|n| format!("tasks/{n}")).collect(),
         moved: if view == View::Today { l.moved.clone() } else { None },
         courses: courses(vault, &l, today),
-        grades: crate::grades::course_grades(vault),
+        grades: crate::grades::course_grades(vault, civil),
         warnings: Vec::new(),
     };
     state.warnings = journal.warnings().to_vec();
@@ -2965,6 +3161,124 @@ mod tests {
         assert_eq!((event.kind.as_str(), event.start.as_str(), event.end.as_str()), ("busy", "19:00", "20:00"));
     }
 
+    /// Replaces the copy's `state/calendar.md` with `lines` (snapshot lines, invented).
+    fn snapshot_lines(vault: &Path, lines: &[&str]) {
+        let mut text = format!("{}\n", crate::calfeed::SNAPSHOT_HEADER);
+        for line in lines {
+            text.push_str(line);
+            text.push('\n');
+        }
+        std::fs::write(vault.join("state").join("calendar.md"), text).unwrap();
+    }
+
+    fn cal_row(date: &str, start: &str, end: &str, title: &str, all_day: bool) -> CalendarEventRow {
+        CalendarEventRow { date: date.into(), start: start.into(), end: end.into(), title: title.into(), all_day }
+    }
+
+    /// F-08 (v0.4.3 D1): the horizon views carry every later day's calendar events, row by row;
+    /// today's stay in `the_day`, and a day before today shows none.
+    #[test]
+    fn the_horizon_views_carry_later_days_calendar_events() {
+        let v = fixture_full();
+        snapshot_lines(
+            &v,
+            &[
+                "- personal · 2026-08-27 10:00–11:00 · Yesterday's thing",
+                "- personal · 2026-08-28 14:00–15:00 · Today's thing",
+                "- personal · 2026-08-29 10:00–11:00 · Saturday brunch",
+                "- personal · 2026-08-31–2026-09-01 (all day) · Long weekend",
+                "- personal · 2026-09-03 15:30–17:00 · Seminar",
+            ],
+        );
+        let s = build_state(&v, View::AllActive, TODAY, &zoned(TODAY), None);
+        assert_eq!(
+            s.calendar_events,
+            vec![
+                cal_row("2026-08-29", "10:00", "11:00", "Saturday brunch", false),
+                cal_row("2026-08-31", "00:00", "00:00", "Long weekend", true),
+                cal_row("2026-09-03", "15:30", "17:00", "Seminar", false),
+            ]
+        );
+        assert_eq!(build_state(&v, View::Week, TODAY, &zoned(TODAY), None).calendar_events, s.calendar_events);
+        let today = build_state(&v, View::Today, TODAY, &zoned(TODAY), None);
+        assert!(today.calendar_events.is_empty());
+        assert!(!state_json(&today).contains("\"calendar_events\""), "the today view never carries the key");
+        assert!(today.the_day.blocks.iter().any(|b| b.label == "Today's thing"), "today stays the_day's");
+    }
+
+    /// F-08: a later day keeps `the_day`'s rule. An event with the exact span of a commitment that
+    /// reaches into that day's window is left out (straddling included, by its unclamped span); one
+    /// whose commitment lies wholly outside the window stays (NEW-1).
+    #[test]
+    fn a_later_days_event_matching_a_drawn_commitment_is_left_out() {
+        let v = fixture_full();
+        // week_template.yaml's window is 08:00-18:00 on Monday 2026-08-31.
+        commitment_note(
+            &v,
+            "inside.md",
+            "id: cmt_0000000021\ntype: commitment\nkind: club\ntitle: \"Inside\"\n\
+             meets: [{days: [mon], start: \"14:00\", end: \"15:00\"}]\n\
+             source_uid: \"gcal-series:inside\"\nstatus: confirmed\n",
+        );
+        commitment_note(
+            &v,
+            "straddle.md",
+            "id: cmt_0000000022\ntype: commitment\nkind: class\ntitle: \"Straddle\"\n\
+             meets: [{days: [mon], start: \"07:30\", end: \"08:45\"}]\n\
+             source_uid: \"gcal-series:straddle\"\nstatus: confirmed\n",
+        );
+        commitment_note(
+            &v,
+            "outside.md",
+            "id: cmt_0000000023\ntype: commitment\nkind: club\ntitle: \"Outside\"\n\
+             meets: [{days: [mon], start: \"19:00\", end: \"20:00\"}]\n\
+             source_uid: \"gcal-series:outside\"\nstatus: confirmed\n",
+        );
+        snapshot_lines(
+            &v,
+            &[
+                "- personal · 2026-08-31 07:30–08:45 · Straddle (calendar copy)",
+                "- personal · 2026-08-31 14:00–15:00 · Inside (calendar copy)",
+                "- personal · 2026-08-31 14:00–15:30 · Inside, longer",
+                "- personal · 2026-08-31 19:00–20:00 · Outside (calendar copy)",
+                "- personal · 2026-09-01 14:00–15:00 · Tuesday, same hours",
+            ],
+        );
+        let s = build_state(&v, View::AllActive, TODAY, &zoned(TODAY), None);
+        assert_eq!(
+            s.calendar_events,
+            vec![
+                cal_row("2026-08-31", "14:00", "15:30", "Inside, longer", false),
+                cal_row("2026-08-31", "19:00", "20:00", "Outside (calendar copy)", false),
+                cal_row("2026-09-01", "14:00", "15:00", "Tuesday, same hours", false),
+            ]
+        );
+    }
+
+    /// F-08's cost (D1, §8 item 4): the region's bytes for a made-up busy calendar, reported.
+    /// Six timed events a day and one all-day event every other day, over the snapshot's 28 days.
+    #[test]
+    fn the_calendar_events_payload_for_a_busy_calendar_is_reported() {
+        let v = fixture_full();
+        let mut lines = Vec::new();
+        for offset in 0..crate::calfeed::HORIZON_DAYS {
+            let day = add_days(TODAY, offset);
+            for hour in [8, 10, 12, 14, 16, 19] {
+                lines.push(format!("- personal · {day} {hour:02}:00–{:02}:30 · Made-up event at {hour:02}:00 with a longish title", hour + 1));
+            }
+            if offset % 2 == 0 {
+                lines.push(format!("- personal · {day}–{} (all day) · Made-up all-day event", add_days(day, 1)));
+            }
+        }
+        snapshot_lines(&v, &lines.iter().map(String::as_str).collect::<Vec<_>>());
+        let s = build_state(&v, View::AllActive, TODAY, &zoned(TODAY), None);
+        // 27 later days of six timed events, and an all-day one on each of the 13 later even days.
+        assert_eq!(s.calendar_events.len(), 27 * 6 + 13, "every later day of the snapshot, none of today's");
+        let bytes = crate::ledger::dumps_value(&serde_json::to_value(&s.calendar_events).unwrap()).len();
+        eprintln!("calendar_events: {} rows, {bytes} bytes", s.calendar_events.len());
+        assert!(bytes < 64 * 1024, "{bytes} bytes");
+    }
+
     #[test]
     fn a_google_event_identical_to_a_commitment_is_drawn_once() {
         let v = fixture_full();
@@ -3113,7 +3427,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------------------------
-    // Task 7: read_approvals, decisions, good_to_know, issues_panel, closed_this_week,
+    // Task 7: read_approvals, decisions, good_to_know, issues_panel, closed_within,
     // runs_panel, gauge.
     // -----------------------------------------------------------------------------------------
 
@@ -3248,7 +3562,7 @@ mod tests {
         plant(d, "2026-08-27T18:00:00.000Z");
 
         drop(plant);
-        let closed = closed_this_week(&dir, TODAY.at(9, 0, 0, 0), &mut journal);
+        let closed = closed_within(&dir, TODAY.at(9, 0, 0, 0), 7, &mut journal);
         assert_eq!(closed.iter().map(|c| (c.path.as_str(), c.mark.as_str())).collect::<Vec<_>>(), [("tasks/a.md", "me"), ("tasks/b.md", "agent"), ("tasks/c.md", "system")]);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3286,7 +3600,7 @@ mod tests {
             spec.device = Some("d".to_string());
             journal.append(&mut crate::journal::make_record(spec).unwrap()).unwrap();
         }
-        let closed = closed_this_week(&dir, TODAY.at(9, 0, 0, 0), &mut journal);
+        let closed = closed_within(&dir, TODAY.at(9, 0, 0, 0), 7, &mut journal);
         assert_eq!(
             closed.iter().map(|c| (c.path.as_str(), c.undo)).collect::<Vec<_>>(),
             [
@@ -3349,7 +3663,7 @@ mod tests {
         closed_note(&dir, "commitments/shift.md", "id: cmt_0000000000\ntitle: \"Shift\"\nstatus: done");
         plant_record(&mut journal, "set", "commitments/shift.md", Some("status"), serde_json::json!("done"), "2026-08-27T16:00:00.000Z");
 
-        let closed = closed_this_week(&dir, TODAY.at(9, 0, 0, 0), &mut journal);
+        let closed = closed_within(&dir, TODAY.at(9, 0, 0, 0), 7, &mut journal);
         assert_eq!(
             closed.iter().map(|c| (c.path.as_str(), c.title.as_str(), c.course.as_deref())).collect::<Vec<_>>(),
             [
@@ -3385,7 +3699,7 @@ mod tests {
         plant_record(&mut journal, "set", "tasks/d.md", Some("status"), done(), "2026-08-27T15:00:00.000Z");
         plant_record(&mut journal, "set", "tasks/c.md", Some("status"), done(), "2026-08-27T16:00:00.000Z");
 
-        let closed = closed_this_week(&dir, TODAY.at(9, 0, 0, 0), &mut journal);
+        let closed = closed_within(&dir, TODAY.at(9, 0, 0, 0), 7, &mut journal);
         assert_eq!(closed.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["D", "C"]);
         assert_eq!(closed[1].when, local_stamp(&dir, "2026-08-27T16:00:00.000Z"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -3407,7 +3721,7 @@ mod tests {
         plant_record(&mut journal, "move", "tasks/f.md", None, serde_json::json!("archive/f.md"), "2026-08-27T14:00:00.000Z");
         plant_record(&mut journal, "set", "archive/f.md", Some("status"), serde_json::json!("active"), "2026-08-27T15:00:00.000Z");
 
-        let closed = closed_this_week(&dir, TODAY.at(9, 0, 0, 0), &mut journal);
+        let closed = closed_within(&dir, TODAY.at(9, 0, 0, 0), 7, &mut journal);
         assert_eq!(closed.iter().map(|c| (c.path.as_str(), c.title.as_str())).collect::<Vec<_>>(), [("tasks/e.md", "E")]);
         assert_eq!(closed[0].when, local_stamp(&dir, "2026-08-27T12:00:00.000Z"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -3425,7 +3739,7 @@ mod tests {
         plant_record(&mut journal, "set", "tasks/b.md", Some("status"), serde_json::json!("done"), "2026-08-27T11:00:00.000Z");
         plant_record(&mut journal, "delete", "tasks/a.md", None, serde_json::json!("archive/a.md"), "2026-08-27T12:00:00.000Z");
 
-        let closed = closed_this_week(&dir, TODAY.at(9, 0, 0, 0), &mut journal);
+        let closed = closed_within(&dir, TODAY.at(9, 0, 0, 0), 7, &mut journal);
         assert_eq!(closed.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["B", "A"]);
         assert_eq!(closed[1].when, local_stamp(&dir, "2026-08-27T12:00:00.000Z"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -3447,7 +3761,7 @@ mod tests {
         plant_record(&mut journal, "set", "tasks/read-ch-3.md", Some("status"), done(), "2026-08-27T13:00:00.000Z");
 
         let rows = |journal: &mut crate::journal::Journal| {
-            closed_this_week(&dir, TODAY.at(9, 0, 0, 0), journal).into_iter().map(|c| (c.title, c.course)).collect::<Vec<_>>()
+            closed_within(&dir, TODAY.at(9, 0, 0, 0), 7, journal).into_iter().map(|c| (c.title, c.course)).collect::<Vec<_>>()
         };
         let row = |course: &str| ("Read ch 3".to_string(), Some(course.to_string()));
         assert_eq!(rows(&mut journal), [row("PHY 101"), row("ENG 102")]);
@@ -3455,6 +3769,43 @@ mod tests {
         plant_record(&mut journal, "set", "tasks/read-ch-3.md", Some("status"), serde_json::json!("active"), "2026-08-27T14:00:00.000Z");
         closed_note(&dir, "tasks/read-ch-3.md", "title: \"Read ch 3\"\ncourse: \"ENG 102\"\nstatus: active");
         assert_eq!(rows(&mut journal), [row("PHY 101")]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// F-20 (v0.4.3, D5): `closed_tasks` reaches back 120 days in `State`'s row shape, Undo
+    /// included, while `State` keeps its 7 days. A close 119 days back is listed; one 121 days back
+    /// is not.
+    #[test]
+    fn closed_tasks_reaches_back_a_term_and_state_keeps_its_week() {
+        let dir = closed_vault("term");
+        let mut journal = crate::journal::Journal::new(&dir);
+        let back = |days: i64| format!("{}T10:00:00.000Z", crate::scheduling::add_days(TODAY, -days));
+        for (stem, days) in [("old", 121), ("term", 119), ("month", 30), ("week", 3)] {
+            closed_note(&dir, &format!("tasks/{stem}.md"), &format!("title: \"{stem}\"\nstatus: done"));
+            if stem == "month" {
+                // The completion agent's close, still `status: done`: Undo is offered a month on.
+                let rel = "tasks/month.md".to_string();
+                let mut spec = crate::journal::NewRecord::new("set", &rel, crate::completion::ACTOR, "dashboard");
+                spec.field = Some("status");
+                spec.old = serde_json::json!("active");
+                spec.new = serde_json::json!("done");
+                spec.ts = Some(back(days));
+                spec.device = Some("d".to_string());
+                journal.append(&mut crate::journal::make_record(spec).unwrap()).unwrap();
+            } else {
+                plant_record(&mut journal, "set", &format!("tasks/{stem}.md"), Some("status"), serde_json::json!("done"), &back(days));
+            }
+        }
+        let now = TODAY.at(9, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
+
+        let older = closed_tasks(&dir, &now);
+        assert_eq!(older.iter().map(|c| (c.title.as_str(), c.undo)).collect::<Vec<_>>(), [("term", false), ("month", true), ("week", false)]);
+        assert_eq!(older[1].when, local_stamp(&dir, &back(30)));
+
+        let state = build_state(&dir, View::Today, TODAY, &now, None);
+        assert_eq!(state.closed_this_week.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["week"]);
+        assert_eq!(state.closed_this_week, closed_within(&dir, now.datetime(), 7, &mut journal));
+        assert_eq!(serde_json::to_value(&state.closed_this_week[0]).unwrap(), serde_json::to_value(&older[2]).unwrap(), "the same row shape");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3482,7 +3833,7 @@ mod tests {
             spec.device = Some("d".to_string());
             journal.append(&mut crate::journal::make_record(spec).unwrap()).unwrap();
         }
-        let closed = closed_this_week(&dir, TODAY.at(9, 0, 0, 0), &mut journal);
+        let closed = closed_within(&dir, TODAY.at(9, 0, 0, 0), 7, &mut journal);
         assert_eq!(
             closed.iter().map(|c| (c.path.as_str(), c.mark.as_str())).collect::<Vec<_>>(),
             [("tasks/s.md", "me"), ("tasks/q.md", "me"), ("tasks/g.md", "agent")]
@@ -3799,6 +4150,8 @@ mod tests {
                 let mut journal = crate::journal::Journal::new(&vault);
                 let _ = note_detail(&vault, &id, TODAY, &mut journal);
             }
+            // v0.4.3 §7: "Show earlier"'s reader never writes either.
+            let _ = closed_tasks(&vault, &zoned(TODAY));
             assert_eq!(before, snapshot(&vault), "{fixture}: build_state wrote to the vault");
         }
     }
@@ -3976,10 +4329,10 @@ mod tests {
         // progress 100 + status done in ONE write → one journal moment → one row.
         crate::write::write_literals(&v, &id, &[("progress".into(), "100".into()), ("status".into(), "done".into())], &ctx, &mut j, &Default::default()).unwrap();
         let now = crate::journal::now_ts(None).parse::<jiff::Timestamp>().unwrap().to_zoned(jiff::tz::TimeZone::UTC).datetime();
-        let rows = closed_this_week(&v, now, &mut j);
+        let rows = closed_within(&v, now, 7, &mut j);
         assert_eq!(rows.iter().filter(|r| r.id.as_deref() == Some(id.as_str())).count(), 1);
         let past = now.checked_sub(jiff::Span::new().days(1)).unwrap();
-        assert!(closed_this_week(&v, past, &mut j).iter().all(|r| r.id.as_deref() != Some(id.as_str())), "a record after `now` is not closed yet");
+        assert!(closed_within(&v, past, 7, &mut j).iter().all(|r| r.id.as_deref() != Some(id.as_str())), "a record after `now` is not closed yet");
     }
 
     #[test]
@@ -5961,6 +6314,394 @@ mod courses_tests {
         assert_ne!(retitled, first, "a retitled course repaints");
         put_course(&v, "abc-101", "title: \"ABC 101 \u{2013} Intro\"\nstatus: dropped\n");
         assert_ne!(state(&v).revision, retitled, "a status change repaints");
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    // --- T-21 (v0.4.3 D8): a class keeps the colour it first had --------------------------------
+
+    /// A class note as the wizard writes it (an `id:`, a title, a status), and, when `ts` is given,
+    /// its `create` journal record at that `ts`, as `write::create` journals it.
+    fn class(v: &Path, stem: &str, status: &str, ts: Option<&str>) {
+        let id = format!("crs_{}", stem.replace('-', ""));
+        put_course(v, stem, &format!("id: {id}\ntitle: \"{}\"\nstatus: {status}\n", stem.to_uppercase()));
+        if let Some(ts) = ts {
+            plant_create(v, &format!("courses/{stem}.md"), Some(&id), ts, "d");
+        }
+    }
+
+    /// One `create` record for `path`, at an exact `ts`, from `device`.
+    fn plant_create(v: &Path, path: &str, id: Option<&str>, ts: &str, device: &str) {
+        let mut spec = crate::journal::NewRecord::new("create", path, crate::journal::HUMAN_ACTOR, "dashboard");
+        spec.id = id;
+        spec.ts = Some(ts.to_string());
+        spec.device = Some(device.to_string());
+        crate::journal::Journal::new(v).append(&mut crate::journal::make_record(spec).unwrap()).unwrap();
+    }
+
+    /// `rank`'s one call, by hand: the order file from the whole journal.
+    fn order(v: &Path) -> bool {
+        let records = crate::journal::Journal::new(v).read(None, None);
+        write_course_order(v, &records).unwrap()
+    }
+
+    fn order_file(v: &Path) -> Option<String> {
+        std::fs::read_to_string(v.join("state").join("course-order.json")).ok()
+    }
+
+    /// Every entry's slot, by slug.
+    fn slots(v: &Path) -> BTreeMap<String, String> {
+        entries(v).iter().map(|e| (e["slug"].as_str().unwrap().to_string(), e["slot"].as_str().unwrap().to_string())).collect()
+    }
+
+    fn slot_of(v: &Path, slug: &str) -> String {
+        slots(v)[slug].clone()
+    }
+
+    /// Seventeen wizard-made classes, `abc-101` to `abc-117`, all created on one day, and their order file.
+    fn seventeen(v: &Path) {
+        for n in 1..=17 {
+            class(v, &format!("abc-1{n:02}"), "active", Some(&format!("2026-08-20T12:00:{n:02}.000Z")));
+        }
+        assert!(order(v));
+    }
+
+    #[test]
+    fn a_wizard_made_vault_keeps_its_slots_with_and_without_the_order_file() {
+        let v = course_vault("t21-wizard");
+        // The wizard writes them in its own order, a second apart, on one day.
+        class(&v, "ghi-303", "active", Some("2026-08-20T12:00:01.000Z"));
+        class(&v, "abc-101", "active", Some("2026-08-20T12:00:02.000Z"));
+        class(&v, "def-202", "active", Some("2026-08-20T12:00:03.000Z"));
+        let before = slots(&v);
+        assert_eq!(before["abc-101"], "c1");
+        assert_eq!(before["def-202"], "c2");
+        assert_eq!(before["ghi-303"], "c3");
+        assert!(order(&v), "a course note: the file is written");
+        assert!(order_file(&v).is_some());
+        assert_eq!(slots(&v), before, "one day, so slug order: today's slots");
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn a_class_created_a_day_later_takes_the_next_slot_and_moves_no_other() {
+        let v = course_vault("t21-later");
+        class(&v, "abc-101", "active", Some("2026-08-20T12:00:01.000Z"));
+        class(&v, "ghi-303", "active", Some("2026-08-20T12:00:02.000Z"));
+        order(&v);
+        let before = slots(&v);
+        assert_eq!((before["abc-101"].as_str(), before["ghi-303"].as_str()), ("c1", "c2"));
+        class(&v, "def-202", "active", Some("2026-08-21T12:00:00.000Z"));
+        order(&v);
+        let after = slots(&v);
+        assert_eq!(after["def-202"], "c3", "the new class takes the next slot");
+        assert_eq!((after["abc-101"].as_str(), after["ghi-303"].as_str()), ("c1", "c2"), "and moves no other");
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn ending_a_class_moves_no_colour_in_sixteen_or_fewer() {
+        let v = course_vault("t21-sixteen");
+        for n in 1..=16 {
+            class(&v, &format!("abc-1{n:02}"), "active", Some(&format!("2026-08-20T12:00:{n:02}.000Z")));
+        }
+        order(&v);
+        let before = slots(&v);
+        for n in 1..=16 {
+            let stem = format!("abc-1{n:02}");
+            class(&v, &stem, "archived", None);
+            assert_eq!(slots(&v), before, "ending {stem} moves no colour");
+            class(&v, &stem, "active", None);
+            assert_eq!(slots(&v), before, "making {stem} current restores every colour");
+        }
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    /// Re-review N1, the second case: seventeen active classes leave no free slot, so the
+    /// seventeenth shares c1; ending the fifth frees c5, and the seventeenth moves into it.
+    #[test]
+    fn with_seventeen_active_ending_the_fifth_moves_the_seventeenth_to_c5() {
+        let v = course_vault("t21-fifth");
+        seventeen(&v);
+        let before = slots(&v);
+        assert_eq!(before["abc-117"], "c1", "no free slot: the seventeenth keeps its own");
+        class(&v, "abc-105", "archived", None);
+        let ended = slots(&v);
+        assert_eq!(ended["abc-117"], "c5", "the slot the fifth freed");
+        assert_eq!(ended["abc-105"], "c5", "an ended class keeps its own");
+        for (slug, slot) in &before {
+            if slug != "abc-117" {
+                assert_eq!(&ended[slug], slot, "{slug} does not move");
+            }
+        }
+        class(&v, "abc-105", "active", None);
+        assert_eq!(slots(&v), before, "Make current restores every colour");
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    /// Re-review N1, the first case: ending the class that holds a bumped class's own slot gives
+    /// the bumped class its own slot back.
+    #[test]
+    fn ending_the_class_that_held_a_bumped_classs_slot_gives_it_back() {
+        let v = course_vault("t21-bumped");
+        seventeen(&v);
+        let before = slots(&v);
+        class(&v, "abc-105", "archived", None);
+        let bumped = slots(&v);
+        assert_eq!(bumped["abc-117"], "c5", "setup: the seventeenth is bumped from c1 to c5");
+        class(&v, "abc-101", "archived", None);
+        let back = slots(&v);
+        assert_eq!(back["abc-117"], "c1", "its own slot, back");
+        assert_eq!(back["abc-101"], "c1", "the ended class keeps its own");
+        for (slug, slot) in &bumped {
+            if slug != "abc-117" {
+                assert_eq!(&back[slug], slot, "{slug} does not move");
+            }
+        }
+        class(&v, "abc-101", "active", None);
+        assert_eq!(slots(&v), bumped, "Make current on the first restores the colours from before it");
+        class(&v, "abc-105", "active", None);
+        assert_eq!(slots(&v), before, "and on the fifth, every colour from the start");
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn a_note_with_no_create_record_goes_after_the_dated_ones_by_slug() {
+        let v = course_vault("t21-undated");
+        class(&v, "abc-101", "active", None);
+        class(&v, "aaa-000", "active", None);
+        class(&v, "ghi-303", "active", Some("2026-08-20T12:00:01.000Z"));
+        class(&v, "def-202", "active", Some("2026-08-20T12:00:02.000Z"));
+        order(&v);
+        let got = slots(&v);
+        assert_eq!(
+            [&got["def-202"], &got["ghi-303"], &got["aaa-000"], &got["abc-101"]],
+            ["c1", "c2", "c3", "c4"],
+            "the dated ones by (date, slug), then the rest by slug"
+        );
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn with_no_order_file_or_an_unreadable_one_the_slots_follow_slug_order() {
+        let v = course_vault("t21-nofile");
+        class(&v, "ghi-303", "active", Some("2026-08-19T12:00:00.000Z"));
+        class(&v, "abc-101", "active", Some("2026-08-20T12:00:00.000Z"));
+        let by_slug = slots(&v);
+        assert_eq!((by_slug["abc-101"].as_str(), by_slug["ghi-303"].as_str()), ("c1", "c2"), "no file: slug order");
+        order(&v);
+        assert_eq!(slot_of(&v, "ghi-303"), "c1", "setup: the file puts the earlier class first");
+        std::fs::write(v.join("state").join("course-order.json"), "not json\n").unwrap();
+        assert_eq!(slots(&v), by_slug, "an unreadable file reads as none");
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    /// The file's bytes: each slug with the vault-local date of its note's first `create` record,
+    /// found by the note's `id`, else by its path; a note with none is left out.
+    #[test]
+    fn the_order_file_holds_each_slug_with_its_first_create_date_in_the_vaults_zone() {
+        let v = course_vault("t21-file");
+        std::fs::write(v.join("config").join("ingest.yaml"), "timezone: America/Chicago\n").unwrap();
+        // 03:00 UTC on the 21st is 22:00 on the 20th in Chicago.
+        class(&v, "abc-101", "active", Some("2026-08-21T03:00:00.000Z"));
+        // A later `create` for the same id is not the first.
+        plant_create(&v, "courses/abc-101.md", Some("crs_abc101"), "2026-08-25T12:00:00.000Z", "d");
+        // Moved since: found by its id.
+        put_course(&v, "renamed", "id: crs_def202\nslug: def-202\ntitle: \"DEF 202\"\n");
+        plant_create(&v, "courses/def-202.md", Some("crs_def202"), "2026-08-22T12:00:00.000Z", "d");
+        // No id: found by its path.
+        put_course(&v, "ghi-303", "title: \"GHI 303\"\n");
+        plant_create(&v, "courses/ghi-303.md", None, "2026-08-23T12:00:00.000Z", "d");
+        // No record at all, and a record for a note that is not a course.
+        put_course(&v, "jkl-404", "id: crs_jkl404\ntitle: \"JKL 404\"\n");
+        plant_create(&v, "tasks/x.md", Some("crs_jkl404x"), "2026-08-19T12:00:00.000Z", "d");
+        assert!(order(&v));
+        assert_eq!(
+            order_file(&v).as_deref(),
+            Some("{\"abc-101\": \"2026-08-20\", \"def-202\": \"2026-08-22\", \"ghi-303\": \"2026-08-23\"}\n")
+        );
+        let temps: Vec<String> = std::fs::read_dir(v.join("state"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.contains(".tmp"))
+            .collect();
+        assert!(temps.is_empty(), "written beside and renamed over: {temps:?}");
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn the_order_file_is_written_only_when_courses_holds_a_note() {
+        let v = course_vault("t21-none");
+        assert!(!order(&v), "an empty courses/ folder");
+        std::fs::remove_dir_all(v.join("courses")).unwrap();
+        assert!(!order(&v), "no courses/ folder");
+        assert!(order_file(&v).is_none());
+        for fixture in ["vault-s1", "vault-s1-migrated", "vault-full"] {
+            let vault = Path::new("tests/fixtures").join(fixture);
+            let records = crate::journal::Journal::new(&vault).read(None, None);
+            assert!(course_order(&vault, &records).is_none(), "{fixture}: no course note, so no file");
+        }
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    /// Note §8 item 5: two desktops compute one class order. A pulled record keeps the `ts` the
+    /// other desktop wrote, so a vault that holds the same records, appended in another order and
+    /// from two devices, writes the same bytes.
+    #[test]
+    fn two_desktops_compute_one_order() {
+        let (a, b) = (course_vault("t21-desk-a"), course_vault("t21-desk-b"));
+        for v in [&a, &b] {
+            class(v, "abc-101", "active", None);
+            class(v, "def-202", "active", None);
+        }
+        let first = ("courses/def-202.md", "crs_def202", "2026-08-20T12:00:00.000Z", "laptop");
+        let second = ("courses/abc-101.md", "crs_abc101", "2026-08-21T09:00:00.000Z", "desktop");
+        for (path, id, ts, device) in [first, second] {
+            plant_create(&a, path, Some(id), ts, device);
+        }
+        for (path, id, ts, device) in [second, first] {
+            plant_create(&b, path, Some(id), ts, device);
+        }
+        order(&a);
+        order(&b);
+        assert!(order_file(&a).is_some());
+        assert_eq!(order_file(&a), order_file(&b), "one order on both desktops");
+        assert_eq!(slots(&a), slots(&b));
+        assert_eq!(slot_of(&a, "def-202"), "c1");
+        let _ = std::fs::remove_dir_all(&a);
+        let _ = std::fs::remove_dir_all(&b);
+    }
+
+    // --- T15 (v0.4.3 D9, "End this class"): the class's id on the page, and what ending reads as -
+
+    /// A class note with an opaque `id:` (`course_` and ten hex digits, as `write::create` mints
+    /// one for the wizard's note), `status: active`, and its `create` record at `ts`.
+    fn class_with_id(v: &Path, stem: &str, hex: &str, ts: &str) {
+        let id = format!("course_{hex}");
+        put_course(v, stem, &format!("title: \"{}\"\nslug: {stem}\nstatus: active\nid: {id}\n", stem.to_uppercase()));
+        plant_create(v, &format!("courses/{stem}.md"), Some(&id), ts, "d");
+    }
+
+    /// The class's `id` as the page reads it: its entry in the payload.
+    fn id_of(v: &Path, slug: &str) -> String {
+        let got = entries(v);
+        let e = entry(&got, slug);
+        e.get("id").and_then(Value::as_str).unwrap_or_else(|| panic!("{slug}: the entry carries no id: {e}")).to_string()
+    }
+
+    /// What `set_fields` does with `{"status": word}` on `target`: one literal through
+    /// `write::write_literals`, with `console_ctx`'s context (the vault's own human token via
+    /// `dashboard`).
+    fn set_status(v: &Path, target: &str, word: &str) -> crate::write::WriteResult {
+        let ctx = crate::write::WriteContext::new(crate::journal::read_human_actor(v).unwrap(), "dashboard");
+        let literals = [("status".to_string(), word.to_string())];
+        let mut journal = crate::journal::Journal::new(v);
+        crate::write::write_literals(v, target, &literals, &ctx, &mut journal, &crate::write::WriteOpts::default()).unwrap()
+    }
+
+    /// Test 6: an entry carries the note's `id:` when it is an opaque id (`ids::is_id`), so the page
+    /// can call `set_fields` on it. A note whose `id:` is not one (`id: physics`), or that has none,
+    /// carries no `id` key at all, never a `null`, and keeps today's key set.
+    #[test]
+    fn a_class_entry_carries_its_opaque_id_and_no_other() {
+        let v = course_vault("t15-id");
+        put_course(&v, "abc-101", "id: course_0123456789\ntitle: \"ABC 101\"\nstatus: active\n");
+        put_course(&v, "def-202", "id: physics\ntitle: \"DEF 202\"\n");
+        put_course(&v, "ghi-303", "title: \"GHI 303\"\n");
+        let got = entries(&v);
+        assert_eq!(entry(&got, "abc-101")["id"], "course_0123456789");
+        let today = ["codes", "name", "slot", "slug", "standing", "status", "title"];
+        for (slug, with_id) in [("abc-101", true), ("def-202", false), ("ghi-303", false)] {
+            let e = entry(&got, slug);
+            let mut keys: Vec<&str> = e.as_object().unwrap().keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            let mut want = today.to_vec();
+            if with_id {
+                want.push("id");
+                want.sort_unstable();
+            }
+            assert_eq!(keys, want, "{slug}: {e}");
+        }
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    /// Review M2 (contract-reviewer): two class notes carrying one opaque id, as a note copied by
+    /// hand does until `rank` re-ids the later one, give two entries with no `id` key, because the
+    /// id resolves to the first note by path alone and the control on the other's page would write
+    /// it. A third note with its own id keeps it, and once `ensure_ids` has run both carry their own.
+    #[test]
+    fn two_class_notes_with_one_id_carry_no_id_until_one_is_re_idd() {
+        let v = course_vault("t15-copied-id");
+        put_course(&v, "abc-101", "id: course_0000000101\ntitle: \"ABC 101\"\nslug: abc-101\nstatus: active\n");
+        put_course(&v, "abc-102", "id: course_0000000101\ntitle: \"AAA 102\"\nslug: abc-102\nstatus: active\n");
+        put_course(&v, "def-202", "id: course_0000000202\ntitle: \"DEF 202\"\n");
+        let got = entries(&v);
+        for slug in ["abc-101", "abc-102"] {
+            assert!(entry(&got, slug).get("id").is_none(), "{slug}: one id on two notes is neither's: {}", entry(&got, slug));
+        }
+        assert_eq!(entry(&got, "def-202")["id"], "course_0000000202", "a note with its own id keeps it");
+
+        // `rank`'s repair (`cli::run` calls it): the later path gets a fresh id, the first keeps its own.
+        crate::ids::ensure_ids(&v, None);
+        assert_eq!(id_of(&v, "abc-101"), "course_0000000101");
+        let copy = id_of(&v, "abc-102");
+        assert!(crate::ids::is_id(&copy) && copy != "course_0000000101", "{copy}");
+        assert_eq!(id_of(&v, "def-202"), "course_0000000202");
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    /// Test 5: an ended class reads as not current whether its status is quoted, as an amendment
+    /// card writes it (`status: "archived"`), or bare, as the console writes it: the entry says
+    /// `archived`, and the slot rule treats it as ended (it frees its slot for the seventeenth).
+    #[test]
+    fn an_archived_class_reads_as_not_current_quoted_or_bare() {
+        for (form, written) in [("bare", "archived"), ("quoted", "\"archived\"")] {
+            let v = course_vault(&format!("t15-archived-{form}"));
+            seventeen(&v);
+            assert_eq!(slot_of(&v, "abc-117"), "c1", "{form}: setup, no free slot");
+            class(&v, "abc-105", written, None);
+            let got = entries(&v);
+            assert_eq!(entry(&got, "abc-105")["status"], "archived", "{form}");
+            assert_eq!(entry(&got, "abc-117")["slot"], "c5", "{form}: the ended class freed its slot");
+            assert_eq!(entry(&got, "abc-105")["slot"], "c5", "{form}: and keeps its own");
+            let _ = std::fs::remove_dir_all(&v);
+        }
+    }
+
+    /// Test 3: a class note with no `status:` line reads as current; ending it (by the id its entry
+    /// carries) adds `status: archived`, and Undo leaves `status: active`, which reads as current too.
+    #[test]
+    fn a_class_with_no_status_line_and_the_one_undo_leaves_both_read_as_current() {
+        let v = course_vault("t15-nostatus");
+        put_course(&v, "abc-101", "id: course_0000000101\ntitle: \"ABC 101\"\n");
+        assert_eq!(entry(&entries(&v), "abc-101")["status"], Value::Null, "no status line: current");
+        let id = id_of(&v, "abc-101");
+        assert_eq!(set_status(&v, &id, "archived").written.len(), 1);
+        assert_eq!(entry(&entries(&v), "abc-101")["status"], "archived");
+        assert_eq!(set_status(&v, &id, "active").written.len(), 1);
+        assert_eq!(entry(&entries(&v), "abc-101")["status"], "active", "Undo: current again");
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    /// Test 9: ending a class through the console's write (by the id its entry carries), and making
+    /// it current again, moves no colour, and the order file `rank` rewrites keeps its bytes.
+    #[test]
+    fn ending_a_class_through_the_write_moves_no_colour_and_no_order_byte() {
+        let v = course_vault("t15-colours");
+        class_with_id(&v, "ghi-303", "0000000303", "2026-08-20T12:00:01.000Z");
+        class_with_id(&v, "abc-101", "0000000101", "2026-08-20T12:00:02.000Z");
+        class_with_id(&v, "def-202", "0000000202", "2026-08-21T12:00:00.000Z");
+        assert!(order(&v));
+        let (file, before) = (order_file(&v), slots(&v));
+        assert!(file.is_some());
+        let id = id_of(&v, "ghi-303");
+        for word in ["archived", "active"] {
+            assert_eq!(set_status(&v, &id, word).written.len(), 1, "{word}");
+            assert_eq!(entry(&entries(&v), "ghi-303")["status"], word);
+            assert!(order(&v));
+            assert_eq!(order_file(&v), file, "{word}: the order file's bytes");
+            assert_eq!(slots(&v), before, "{word}: every slot");
+        }
         let _ = std::fs::remove_dir_all(&v);
     }
 }

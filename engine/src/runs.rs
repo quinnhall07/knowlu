@@ -366,6 +366,300 @@ pub fn runner_settings(path: &Path, name: &str) -> RunnerSettings {
     default
 }
 
+// ---------------------------------------------------------------------------------------------
+// F-23: the update times (v0.4.3 note D6; docs/plans/2026-12-01-v043-f23-update-times-plan.md)
+// ---------------------------------------------------------------------------------------------
+
+/// `state/schedule-changed.json`: per runner, when its times were last saved (`at`) and the times
+/// on the list without a break since before any save in the last 24 hours (`was`). Generated;
+/// [`expected_status`] reads it.
+pub const SCHEDULE_CHANGED: &str = "schedule-changed.json";
+
+/// Every slot is a cloud judgment and a sign-in to each school site (D6, Question 3).
+const MOST_TIMES: usize = 3;
+const LEAST_GAP_MINUTES: i32 = 180;
+
+const HAND_EDITED: &str =
+    "The update times in this vault's settings file were edited by hand. Change them there.";
+const CHANGES_MORE: &str = "Saving would change more of this vault's settings file than its update times, so nothing was saved.";
+
+/// `HH:MM`, two digits each, 00:00 to 23:59, as minutes after midnight.
+fn strict_minutes(t: &str) -> Option<i32> {
+    let b = t.as_bytes();
+    if b.len() != 5 || b[2] != b':' || ![0, 1, 3, 4].iter().all(|&i| b[i].is_ascii_digit()) {
+        return None;
+    }
+    let digit = |i: usize| i32::from(b[i] - b'0');
+    let (hour, minute) = (digit(0) * 10 + digit(1), digit(3) * 10 + digit(4));
+    (hour <= 23 && minute <= 59).then_some(hour * 60 + minute)
+}
+
+/// A checked time as the Settings row says it (fmt.js `clock`): "12 PM", "7:30 AM".
+fn said(minutes: i32) -> String {
+    let (hour, minute) = (minutes / 60, minutes % 60);
+    let twelve = if hour % 12 == 0 { 12 } else { hour % 12 };
+    let mm = if minute == 0 { String::new() } else { format!(":{minute:02}") };
+    format!("{twelve}{mm} {}", if hour < 12 { "AM" } else { "PM" })
+}
+
+/// One to three times, no repeats, at least three hours apart counting across midnight; sorted.
+fn checked_times(times: &[String]) -> Result<Vec<String>, String> {
+    if times.is_empty() {
+        return Err("Choose at least one update time.".to_string());
+    }
+    if times.len() > MOST_TIMES {
+        return Err("Knowlu updates at most three times a day.".to_string());
+    }
+    let mut clock: Vec<(i32, &str)> = Vec::new();
+    for t in times {
+        let minutes = strict_minutes(t)
+            .ok_or_else(|| format!("\"{t}\" is not a time. Write it as HH:MM, from 00:00 to 23:59."))?;
+        if clock.iter().any(|(seen, _)| *seen == minutes) {
+            return Err(format!("{} is there twice.", said(minutes)));
+        }
+        clock.push((minutes, t));
+    }
+    clock.sort();
+    let too_close = |a: i32, b: i32| format!("{} and {} are less than three hours apart.", said(a), said(b));
+    for pair in clock.windows(2) {
+        if pair[1].0 - pair[0].0 < LEAST_GAP_MINUTES {
+            return Err(too_close(pair[0].0, pair[1].0));
+        }
+    }
+    if let (Some(first), Some(last)) = (clock.first(), clock.last()) {
+        if clock.len() > 1 && first.0 + 24 * 60 - last.0 < LEAST_GAP_MINUTES {
+            return Err(too_close(last.0, first.0));
+        }
+    }
+    Ok(clock.into_iter().map(|(_, t)| t.to_string()).collect())
+}
+
+fn unquote(value: &str) -> &str {
+    let v = value.trim();
+    for q in ['\'', '"'] {
+        if v.len() >= 2 && v.starts_with(q) && v.ends_with(q) {
+            return &v[1..v.len() - 1];
+        }
+    }
+    v
+}
+
+/// The `local` runner's `times:` line in `text`: the byte range of the line without its ending,
+/// and everything before `times:` on it. `None` when there is no `local` entry or its times are
+/// not on one bracketed line. The finder is deliberately plain; the parse check in
+/// [`set_local_times`] refuses any edit it gets wrong.
+fn local_times_line(text: &str) -> Option<(usize, usize, String)> {
+    struct Entry {
+        name: Option<String>,
+        times: Option<(usize, usize, String, String)>,
+    }
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut in_runners = false;
+    let mut dash_indent: Option<usize> = None;
+    let mut offset = 0;
+    for raw in text.split_inclusive('\n') {
+        let start = offset;
+        offset += raw.len();
+        let body = raw.strip_suffix('\n').unwrap_or(raw);
+        let body = body.strip_suffix('\r').unwrap_or(body);
+        let trimmed = body.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = body.len() - trimmed.len();
+        if indent == 0 {
+            in_runners = trimmed.starts_with("runners:");
+            continue;
+        }
+        if !in_runners {
+            continue;
+        }
+        let mut key = trimmed;
+        if trimmed == "-" || trimmed.starts_with("- ") {
+            let first = *dash_indent.get_or_insert(indent);
+            if indent == first {
+                entries.push(Entry { name: None, times: None });
+                key = trimmed[1..].trim_start();
+            }
+        }
+        let Some(entry) = entries.last_mut() else { continue };
+        if let Some(rest) = key.strip_prefix("name:") {
+            entry.name.get_or_insert_with(|| unquote(rest).to_string());
+        } else if let Some(rest) = key.strip_prefix("times:") {
+            if entry.times.is_none() {
+                let prefix = body[..body.len() - key.len()].to_string();
+                entry.times = Some((start, start + body.len(), prefix, rest.trim().to_string()));
+            }
+        }
+    }
+    let local = entries.into_iter().find(|e| e.name.as_deref() == Some("local"))?;
+    let (start, end, prefix, value) = local.times?;
+    (value.starts_with('[') && value.ends_with(']')).then_some((start, end, prefix))
+}
+
+/// `local`'s times as YAML values, every entry named `local` in `doc` set to `times`.
+fn with_local_times(mut doc: serde_yaml_ng::Value, times: &[String]) -> serde_yaml_ng::Value {
+    if let Some(entries) = doc.get_mut("runners").and_then(|r| r.as_sequence_mut()) {
+        for entry in entries {
+            if entry.get("name").and_then(|n| n.as_str()) == Some("local") {
+                if let Some(map) = entry.as_mapping_mut() {
+                    let list = times.iter().map(|t| serde_yaml_ng::Value::String(t.clone())).collect();
+                    map.insert(serde_yaml_ng::Value::String("times".to_string()), serde_yaml_ng::Value::Sequence(list));
+                }
+            }
+        }
+    }
+    doc
+}
+
+/// The parse check: `candidate` read as the scheduler reads it gives `local` exactly `times`, and
+/// differs from `current` in nothing else.
+fn only_the_times_changed(current: &Path, candidate: &Path, times: &[String]) -> bool {
+    let (Ok(before), Ok(after)) = (load_runners_config(current), load_runners_config(candidate)) else {
+        return false;
+    };
+    let runners_ok = before.len() == after.len()
+        && before.iter().zip(&after).all(|(old, new)| {
+            if old.name == "local" {
+                *new == RunnerConfig { times: times.to_vec(), ..old.clone() }
+            } else {
+                old == new
+            }
+        });
+    let doc = |path: &Path| {
+        crate::pystr::read_text(path)
+            .ok()
+            .and_then(|text| serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&text).ok())
+    };
+    match (doc(current), doc(candidate)) {
+        (Some(old), Some(new)) => runners_ok && with_local_times(old, times) == new,
+        _ => false,
+    }
+}
+
+/// `bytes` to `<path>.tmp<pid>` beside `path`; the temp path.
+fn write_beside(path: &Path, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let tmp = path.with_file_name(format!("{name}.tmp{}", std::process::id()));
+    std::fs::write(&tmp, bytes).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {e}", tmp.display())
+    })?;
+    Ok(tmp)
+}
+
+fn rename_over(tmp: &Path, path: &Path) -> Result<(), String> {
+    std::fs::rename(tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(tmp);
+        format!("{}: {e}", path.display())
+    })
+}
+
+/// Save the `local` runner's update times (F-23). Only the `times:` line of `config/runners.yaml`
+/// changes, in the wizard's shape (`scaffold::runners_yaml`), keeping its own line ending and
+/// every other byte; the file's raw bytes are edited, never `pystr::read_text`/`write_text`,
+/// which would rewrite every line's ending.
+///
+/// First `state/schedule-changed.json` gets `local`'s `at` (now) and `was` (the times on the list
+/// without a break since before any save in the last 24 hours), then the settings file; each is written beside and renamed over, because the scheduler
+/// re-reads the file every tick and a half-written one reads as no runners. No journal record:
+/// the file is not a note. A refusal names its reason and writes nothing.
+pub fn set_local_times(vault: &Path, times: &[String], now: Option<Timestamp>) -> Result<(), String> {
+    let times = checked_times(times)?;
+    let path = vault.join("config").join("runners.yaml");
+    let raw = match std::fs::read(&path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(HAND_EDITED.to_string()),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let text = String::from_utf8(raw).map_err(|_| HAND_EDITED.to_string())?;
+    let was = load_runners_config(&path)?
+        .into_iter()
+        .find(|r| r.name == "local")
+        .ok_or_else(|| HAND_EDITED.to_string())?
+        .times;
+    let (start, end, prefix) = local_times_line(&text).ok_or_else(|| HAND_EDITED.to_string())?;
+    let quoted: Vec<String> = times.iter().map(|t| format!("'{t}'")).collect();
+    let edited = format!("{}{prefix}times: [{}]{}", &text[..start], quoted.join(", "), &text[end..]);
+
+    let tmp = write_beside(&path, edited.as_bytes())?;
+    if !only_the_times_changed(&path, &tmp, &times) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(CHANGES_MORE.to_string());
+    }
+    let at = now.unwrap_or_else(Timestamp::now);
+    let was = kept_since_last_save(vault, &was, at);
+    if let Err(e) = write_marker(vault, &now_ts(Some(at)), &was) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    rename_over(&tmp, &path)
+}
+
+/// The list this save replaces, less any time a save in the last 24 hours added: a time counts as
+/// kept only if it has been on the list without a break since before that save. An older entry
+/// affects no due time [`expected_status`] can still read.
+fn kept_since_last_save(vault: &Path, before: &[String], now: Timestamp) -> Vec<String> {
+    match schedule_changes(vault).remove("local") {
+        Some(prev) if now.duration_since(prev.at) < SignedDuration::from_hours(24) => before
+            .iter()
+            .filter(|t| runner_clock(t).is_some_and(|c| prev.was.contains(&c)))
+            .cloned()
+            .collect(),
+        _ => before.to_vec(),
+    }
+}
+
+/// `state/schedule-changed.json` with `local` set; other runners' keys are kept.
+fn write_marker(vault: &Path, at: &str, was: &[String]) -> Result<(), String> {
+    let state = vault.join("state");
+    let path = state.join(SCHEDULE_CHANGED);
+    let mut map = match std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+        Some(Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    map.insert("local".to_string(), serde_json::json!({"at": at, "was": was}));
+    std::fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
+    let bytes = format!("{}\n", crate::ledger::dumps_value(&Value::Object(map)));
+    let tmp = write_beside(&path, bytes.as_bytes())?;
+    rename_over(&tmp, &path)
+}
+
+/// A runner time's hour and minute, read as [`due_times`] reads them.
+fn runner_clock(hhmm: &str) -> Option<(i8, i8)> {
+    let parts: Vec<&str> = hhmm.split(':').collect();
+    if parts.len() != 2 {
+        return None;
+    }
+    Some((parts[0].trim().parse().ok()?, parts[1].trim().parse().ok()?))
+}
+
+struct ScheduleChange {
+    at: Timestamp,
+    was: Vec<(i8, i8)>,
+}
+
+/// The marker's readable entries. A missing, unreadable or non-object file, and an entry with no
+/// readable `at` or no `was` list, give nothing.
+fn schedule_changes(vault: &Path) -> std::collections::BTreeMap<String, ScheduleChange> {
+    let mut out = std::collections::BTreeMap::new();
+    let Some(Value::Object(map)) = std::fs::read_to_string(vault.join("state").join(SCHEDULE_CHANGED))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    else {
+        return out;
+    };
+    for (runner, entry) in map {
+        let at = entry.get("at").and_then(Value::as_str).and_then(parse_ts);
+        let was = entry.get("was").and_then(Value::as_array);
+        if let (Some(at), Some(was)) = (at, was) {
+            let was = was.iter().filter_map(Value::as_str).filter_map(runner_clock).collect();
+            out.insert(runner, ScheduleChange { at, was });
+        }
+    }
+    out
+}
+
 /// Every scheduled time for one runner that fell inside the last 24 hours, in order.
 ///
 /// Both yesterday's and today's *local* dates are walked, because a runner scheduled at 18:00
@@ -451,12 +745,32 @@ pub fn expected_status(vault: &Path, now: Timestamp) -> Result<Vec<StatusRow>, S
         .map(|r| str_field(r, "run_id"))
         .collect();
 
+    let changes = schedule_changes(vault);
+
     let mut out: Vec<StatusRow> = Vec::new();
     for runner in &config {
         let tz = TimeZone::get(&runner.tz)
             .map_err(|_| format!("unknown time zone {:?} for runner {}", runner.tz, runner.name))?;
         let grace = SignedDuration::from_mins(runner.grace_minutes);
-        for due in due_times(&runner.times, &tz, now)? {
+        // F-23: a due time before the save is dropped when its time was not on the old list; a
+        // kept time is judged as any day's, so its real miss still reads "missing".
+        let dues = match changes.get(&runner.name) {
+            None => due_times(&runner.times, &tz, now)?,
+            Some(change) => {
+                let mut dues = Vec::new();
+                for hhmm in &runner.times {
+                    let kept = runner_clock(hhmm).is_some_and(|c| change.was.contains(&c));
+                    for due in due_times(std::slice::from_ref(hhmm), &tz, now)? {
+                        if kept || due >= change.at {
+                            dues.push(due);
+                        }
+                    }
+                }
+                dues.sort();
+                dues
+            }
+        };
+        for due in dues {
             let window_start = due
                 .checked_sub(SignedDuration::from_mins(5))
                 .map_err(|err| err.to_string())?;
@@ -499,6 +813,121 @@ pub fn expected_status(vault: &Path, now: Timestamp) -> Result<Vec<StatusRow>, S
         }
     }
     Ok(out)
+}
+
+/// How far back [`source_reads`] looks. A source with no good read inside it has none.
+pub const SOURCE_READ_DAYS: i64 = 14;
+
+/// One source the vault's config names, and when it was last read (v0.4.3 note D4, F-17).
+///
+/// `kind` is `coursework` (`id` is its run step's name, `zybooks` or `vhl`), `calendar` (`id` is
+/// the feed's `name`) or `lms` (`id` is `lms`). `last_read` is the `ts` of the newest run `end`
+/// record in the last [`SOURCE_READ_DAYS`] days that read it, or `None`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SourceRead {
+    pub kind: &'static str,
+    pub id: String,
+    pub last_read: Option<String>,
+}
+
+/// [`source_reads_at`] now.
+pub fn source_reads(vault: &Path) -> Vec<SourceRead> {
+    source_reads_at(vault, Timestamp::now())
+}
+
+/// Every source `config/ingest.yaml` names, with its last read from the run records. Pure: it
+/// reads the config and a bounded slice of `state/runs/`, and writes nothing.
+///
+/// - **zyBooks, VHL** when `coursework.<name>.enabled`: the newest `coursework` run whose step of
+///   that name is ok and either the run ended ok or the step's `items` is above 0. A run that fails
+///   as a whole leaves both steps ok with no items, and that is not a read.
+/// - **Each calendar feed with an address** (`cloud:` markers included): the newest `local` (rank)
+///   run with a `calendar` step none of whose lines starts `{name}: fetch failed` or
+///   `{name}: no ics_url`. Any other line about the feed (a skipped event) came from a feed that
+///   was read.
+/// - **The LMS feed** when the config has an `ics_url` or the window holds an `ingest` run record:
+///   the newest `ingest` run whose `lms` step is ok.
+pub fn source_reads_at(vault: &Path, now: Timestamp) -> Vec<SourceRead> {
+    let config = crate::coursework::load_coursework_config(vault)
+        .map(|(config, _)| config)
+        .unwrap_or_default();
+    let since = now
+        .checked_sub(SignedDuration::from_hours(24 * SOURCE_READ_DAYS))
+        .map(|since| now_ts(Some(since)))
+        .ok();
+    let records = Runs::new(vault).read(since.as_deref());
+    let ends: Vec<&Record> = records
+        .iter()
+        .filter(|r| str_field(r, "phase") == "end")
+        .filter(|r| since.as_deref().is_none_or(|s| str_field(r, "ts").as_str() >= s))
+        .collect();
+    let steps_of = |end: &Record, name: &str| -> Vec<Record> {
+        match end.get("steps") {
+            Some(Value::Array(steps)) => steps
+                .iter()
+                .filter_map(|s| s.as_object())
+                .filter(|s| str_field(s, "name") == name)
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        }
+    };
+    let newest = |runner: &str, read: &dyn Fn(&Record) -> bool| -> Option<String> {
+        ends.iter()
+            .filter(|end| str_field(end, "runner") == runner && read(end))
+            .map(|end| str_field(end, "ts"))
+            .max()
+    };
+
+    let mut out = Vec::new();
+    let block = match crate::yaml::get(&config, "coursework") {
+        Some(serde_yaml_ng::Value::Mapping(map)) => map.clone(),
+        _ => serde_yaml_ng::Mapping::new(),
+    };
+    for name in ["zybooks", "vhl"] {
+        let enabled = match crate::yaml::get(&block, name) {
+            Some(serde_yaml_ng::Value::Mapping(cfg)) => {
+                crate::yaml::get(cfg, "enabled").map(crate::pystr::yaml_truthy).unwrap_or(false)
+            }
+            _ => false,
+        };
+        if !enabled {
+            continue;
+        }
+        let read = |end: &Record| {
+            let run_ok = str_field(end, "result") == "ok";
+            steps_of(end, name).iter().any(|step| {
+                let items = step.get("counts").and_then(|c| c.get("items")).and_then(Value::as_i64).unwrap_or(0);
+                str_field(step, "result") == "ok" && (run_ok || items > 0)
+            })
+        };
+        out.push(SourceRead { kind: "coursework", id: name.to_string(), last_read: newest("coursework", &read) });
+    }
+    for (name, url) in crate::calfeed::calendar_entries(vault) {
+        if url.is_empty() {
+            continue;
+        }
+        let failed = [format!("{name}: fetch failed"), format!("{name}: no ics_url")];
+        let read = |end: &Record| {
+            let steps = steps_of(end, "calendar");
+            !steps.is_empty()
+                && steps.iter().all(|step| {
+                    str_field(step, "message")
+                        .split('\n')
+                        .all(|line| !failed.iter().any(|f| line.starts_with(f.as_str())))
+                })
+        };
+        out.push(SourceRead { kind: "calendar", id: name, last_read: newest("local", &read) });
+    }
+    let has_address = crate::yaml::get(&config, "ics_url")
+        .and_then(crate::yaml::text)
+        .is_some_and(|url| !crate::pystr::strip(&url).is_empty());
+    let has_record = records.iter().any(|r| str_field(r, "runner") == "ingest");
+    if has_address || has_record {
+        let read = |end: &Record| steps_of(end, "lms").iter().any(|step| str_field(step, "result") == "ok");
+        out.push(SourceRead { kind: "lms", id: "lms".to_string(), last_read: newest("ingest", &read) });
+    }
+    out
 }
 
 /// `--counts name=int` — the shape `engine.runs step` accepts on the command line.
@@ -1094,6 +1523,179 @@ mod tests {
         );
     }
 
+    // --- F-17: source_reads (v0.4.3 note D4) --------------------------------------------------
+    //
+    // Every name, address and feed below is made up.
+
+    mod source_reads {
+        use super::*;
+
+        const CONFIG: &str = concat!(
+            "timezone: America/Chicago\n",
+            "ics_url: \"https://lms.example.test/feed.ics\"\n",
+            "coursework:\n",
+            "  zybooks:\n",
+            "    enabled: true\n",
+            "  vhl:\n",
+            "    enabled: true\n",
+            "calendars:\n",
+            "  - name: personal\n",
+            "    ics_url: https://cal.example.test/a.ics\n",
+            "  - name: google\n",
+            "    ics_url: 'cloud:google'\n",
+            "  - name: empty\n",
+            "    ics_url: ''\n",
+        );
+
+        fn vault(tag: &str, config: &str) -> PathBuf {
+            let v = scratch(&format!("reads-{tag}"));
+            std::fs::create_dir_all(v.join("config")).unwrap();
+            pystr::write_text(&v.join("config").join("ingest.yaml"), config).unwrap();
+            v
+        }
+
+        fn day(d: i8, hour: i8) -> Timestamp {
+            civil_date(2026, 8, d).at(hour, 0, 0, 0).to_zoned(TimeZone::UTC).unwrap().timestamp()
+        }
+
+        const NOW_DAY: i8 = 29;
+
+        /// One whole run: start, each step, end. Returns the end record's `ts`.
+        fn run(v: &Path, runner: &str, when: Timestamp, result: &str, steps: &[(&str, &str, i64, &str)]) -> String {
+            let rid = start_run(v, runner, Some(when), Some("desk"), None);
+            for (name, step_result, items, message) in steps {
+                add_step(v, &rid, name, step_result, &[("items", *items)], message, Some(when));
+            }
+            let end = end_run(v, &rid, result, "x", 0, Some(when), None, &[], Some(runner));
+            end["ts"].as_str().unwrap().to_string()
+        }
+
+        fn read_of(rows: &[SourceRead], kind: &str, id: &str) -> Option<String> {
+            rows.iter()
+                .find(|r| r.kind == kind && r.id == id)
+                .unwrap_or_else(|| panic!("no {kind} row {id}: {rows:#?}"))
+                .last_read
+                .clone()
+        }
+
+        #[test]
+        fn the_rows_are_the_sources_the_config_names() {
+            let v = vault("rows", CONFIG);
+            let rows = source_reads_at(&v, day(NOW_DAY, 20));
+            let ids: Vec<(&str, &str)> = rows.iter().map(|r| (r.kind, r.id.as_str())).collect();
+            assert_eq!(
+                ids,
+                vec![
+                    ("coursework", "zybooks"),
+                    ("coursework", "vhl"),
+                    ("calendar", "personal"),
+                    ("calendar", "google"),
+                    ("lms", "lms"),
+                ],
+                "a feed with no address has no row; a cloud: marker does"
+            );
+            assert!(rows.iter().all(|r| r.last_read.is_none()), "no run records, so nothing was read");
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn a_disabled_source_and_an_lms_feed_with_no_address_or_record_have_no_row() {
+            let config = "coursework:\n  zybooks:\n    enabled: false\n  vhl:\n    enabled: true\n";
+            let v = vault("disabled", config);
+            let rows = source_reads_at(&v, day(NOW_DAY, 20));
+            let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+            assert_eq!(ids, vec!["vhl"]);
+            // An account vault keeps the LMS address in the account: an `ingest` record is enough.
+            run(&v, "ingest", day(NOW_DAY, 12), "WARN", &[("lms", "WARN", 0, "ingest: fetch failed: x")]);
+            let rows = source_reads_at(&v, day(NOW_DAY, 20));
+            assert_eq!(read_of(&rows, "lms", "lms"), None, "a WARN lms step is not a read");
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn zybooks_and_vhl_read_at_the_newest_coursework_run_whose_step_counts() {
+            let v = vault("coursework", CONFIG);
+            let ok_empty = run(&v, "coursework", day(26, 12), "ok", &[("zybooks", "ok", 0, ""), ("vhl", "ok", 0, "")]);
+            let warn_items = run(
+                &v,
+                "coursework",
+                day(27, 12),
+                "WARN",
+                &[("zybooks", "ok", 4, ""), ("vhl", "WARN", 0, "vhl: fetch failed (x); nothing changed")],
+            );
+            // A run that fails as a whole leaves both steps ok with no items: not a read.
+            run(&v, "coursework", day(28, 12), "WARN", &[("zybooks", "ok", 0, ""), ("vhl", "ok", 0, "")]);
+            let rows = source_reads_at(&v, day(NOW_DAY, 20));
+            assert_eq!(read_of(&rows, "coursework", "zybooks"), Some(warn_items), "ok step with items in a WARN run");
+            assert_eq!(read_of(&rows, "coursework", "vhl"), Some(ok_empty), "ok step in an ok run, items 0");
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn a_calendar_feed_reads_at_the_newest_rank_run_that_did_not_fail_it() {
+            let v = vault("calendar", CONFIG);
+            let both = run(&v, "local", day(26, 17), "ok", &[("calendar", "ok", 0, "")]);
+            let skipped_event = run(
+                &v,
+                "local",
+                day(27, 17),
+                "WARN",
+                &[("calendar", "WARN", 0, "personal: skipped an event with no start\ngoogle: fetch failed (HTTP 500); using snapshot")],
+            );
+            run(
+                &v,
+                "local",
+                day(28, 17),
+                "WARN",
+                &[("calendar", "WARN", 0, "personal: fetch failed (not an ICS response); using snapshot\ngoogle: no ics_url")],
+            );
+            // Another runner's calendar step is not rank's.
+            run(&v, "coursework", day(28, 18), "ok", &[("calendar", "ok", 0, "")]);
+            let rows = source_reads_at(&v, day(NOW_DAY, 20));
+            assert_eq!(read_of(&rows, "calendar", "personal"), Some(skipped_event), "a skipped event is a read feed");
+            assert_eq!(read_of(&rows, "calendar", "google"), Some(both));
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn the_lms_feed_reads_at_the_newest_ingest_run_whose_lms_step_is_ok() {
+            let v = vault("lms", CONFIG);
+            let good = run(&v, "ingest", day(27, 17), "ok", &[("lms", "ok", 0, "")]);
+            run(&v, "ingest", day(28, 17), "WARN", &[("lms", "WARN", 0, "ingest: fetch failed: x")]);
+            let rows = source_reads_at(&v, day(NOW_DAY, 20));
+            assert_eq!(read_of(&rows, "lms", "lms"), Some(good));
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn a_read_older_than_fourteen_days_is_no_read() {
+            let v = vault("old", CONFIG);
+            run(&v, "ingest", day(14, 17), "ok", &[("lms", "ok", 0, "")]);
+            run(&v, "coursework", day(14, 12), "ok", &[("zybooks", "ok", 3, ""), ("vhl", "ok", 3, "")]);
+            run(&v, "local", day(14, 17), "ok", &[("calendar", "ok", 0, "")]);
+            let rows = source_reads_at(&v, day(NOW_DAY, 20));
+            assert!(rows.iter().all(|r| r.last_read.is_none()), "{rows:#?}");
+            let inside = run(&v, "ingest", day(16, 17), "ok", &[("lms", "ok", 0, "")]);
+            assert_eq!(read_of(&source_reads_at(&v, day(NOW_DAY, 20)), "lms", "lms"), Some(inside));
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn source_reads_never_writes() {
+            let v = vault("nowrite", CONFIG);
+            run(&v, "ingest", day(27, 17), "ok", &[("lms", "ok", 0, "")]);
+            let before = records(&v);
+            let _ = source_reads_at(&v, day(NOW_DAY, 20));
+            assert_eq!(records(&v), before);
+            let empty = scratch("reads-novault");
+            std::fs::create_dir_all(&empty).unwrap();
+            assert_eq!(source_reads_at(&empty, day(NOW_DAY, 20)), Vec::new(), "no config, no rows");
+            assert!(!empty.join("state").exists());
+            let _ = std::fs::remove_dir_all(&v);
+            let _ = std::fs::remove_dir_all(&empty);
+        }
+    }
+
     #[test]
     fn runner_settings_reads_device_and_scheduler_and_load_runners_config_still_ignores_them() {
         let d = std::env::temp_dir().join(format!("qo-runners-{}", std::process::id()));
@@ -1105,5 +1707,301 @@ mod tests {
         assert_eq!(s.scheduler, crate::schedule::SchedulerMode::App);
         assert_eq!(runner_settings(&p, "cloud").scheduler, crate::schedule::SchedulerMode::Script);
         assert_eq!(load_runners_config(&p).unwrap().len(), 2, "unknown keys in an entry are ignored (cutover plan Task 1)");
+    }
+
+    // --- F-23: set_local_times and state/schedule-changed.json (v0.4.3 note D6, F-23 plan) ------
+    //
+    // Every time zone, device name and time below is made up.
+
+    mod update_times {
+        use super::*;
+
+        /// `config/runners.yaml` as the wizard writes it (`scaffold::runners_yaml`), with `nl` as
+        /// every line's ending.
+        fn wizard_file(nl: &str) -> String {
+            [
+                "runners:",
+                "  - name: local",
+                "    times: ['12:00', '18:00']",
+                "    tz: 'UTC'",
+                "    grace_minutes: 20",
+                "    device: 'BOX-1'",
+                "    scheduler: app",
+            ]
+            .iter()
+            .map(|line| format!("{line}{nl}"))
+            .collect()
+        }
+
+        fn vault_with(tag: &str, runners: &str) -> PathBuf {
+            let v = scratch(&format!("times-{tag}"));
+            std::fs::create_dir_all(v.join("config")).unwrap();
+            std::fs::write(v.join("config").join("runners.yaml"), runners.as_bytes()).unwrap();
+            v
+        }
+
+        fn runners_bytes(v: &Path) -> Vec<u8> {
+            std::fs::read(v.join("config").join("runners.yaml")).unwrap()
+        }
+
+        fn marker(v: &Path) -> PathBuf {
+            v.join("state").join(SCHEDULE_CHANGED)
+        }
+
+        fn strings(times: &[&str]) -> Vec<String> {
+            times.iter().map(|t| t.to_string()).collect()
+        }
+
+        fn ten() -> Timestamp {
+            at(10, 0, 0)
+        }
+
+        /// The files in `config/` and `state/`, so a refusal can be shown to leave no temp file.
+        fn listing(v: &Path) -> Vec<String> {
+            let mut out = Vec::new();
+            for dir in ["config", "state"] {
+                if let Ok(entries) = std::fs::read_dir(v.join(dir)) {
+                    for e in entries.flatten() {
+                        out.push(format!("{dir}/{}", e.file_name().to_string_lossy()));
+                    }
+                }
+            }
+            out.sort();
+            out
+        }
+
+        #[test]
+        fn a_save_changes_only_the_times_line_and_keeps_its_ending() {
+            for nl in ["\r\n", "\n"] {
+                let original = wizard_file(nl);
+                let v = vault_with(if nl == "\n" { "lf" } else { "crlf" }, &original);
+                set_local_times(&v, &strings(&["18:00", "08:00"]), Some(ten())).unwrap();
+                let expected = original.replace("['12:00', '18:00']", "['08:00', '18:00']");
+                assert_eq!(String::from_utf8(runners_bytes(&v)).unwrap(), expected, "ending {nl:?}");
+                assert_eq!(listing(&v), vec!["config/runners.yaml", "state/schedule-changed.json"]);
+                let _ = std::fs::remove_dir_all(&v);
+            }
+        }
+
+        #[test]
+        fn a_times_line_keeps_its_own_ending_in_a_mixed_file() {
+            let original = wizard_file("\r\n").replace("['12:00', '18:00']\r\n", "['12:00', '18:00']\n");
+            let v = vault_with("mixed", &original);
+            set_local_times(&v, &strings(&["09:00"]), Some(ten())).unwrap();
+            let expected = original.replace("['12:00', '18:00']\n", "['09:00']\n");
+            assert_eq!(String::from_utf8(runners_bytes(&v)).unwrap(), expected);
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn the_scheduler_reads_the_saved_times_right_after_a_save() {
+            // `scheduler::local_runner` is this call and a find on `local` (`scheduler.rs:558-560`).
+            let v = vault_with("scheduler", &wizard_file("\r\n"));
+            set_local_times(&v, &strings(&["21:30", "07:15", "14:00"]), Some(ten())).unwrap();
+            let local = load_runners_config(&v.join("config").join("runners.yaml"))
+                .unwrap()
+                .into_iter()
+                .find(|r| r.name == "local")
+                .unwrap();
+            assert_eq!(local.times, strings(&["07:15", "14:00", "21:30"]));
+            assert_eq!(local.tz, "UTC");
+            assert_eq!(local.grace_minutes, 20);
+            let settings = runner_settings(&v.join("config").join("runners.yaml"), "local");
+            assert_eq!(settings.device.as_deref(), Some("BOX-1"));
+            assert_eq!(settings.scheduler, crate::schedule::SchedulerMode::App);
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        fn refused(tag: &str, runners: &str, times: &[&str]) -> String {
+            let v = vault_with(tag, runners);
+            let before = runners_bytes(&v);
+            let err = set_local_times(&v, &strings(times), Some(ten())).unwrap_err();
+            assert_eq!(runners_bytes(&v), before, "{tag}: runners.yaml changed");
+            assert!(!marker(&v).exists(), "{tag}: a marker was written");
+            assert_eq!(listing(&v), vec!["config/runners.yaml"], "{tag}: a file was left behind");
+            let _ = std::fs::remove_dir_all(&v);
+            err
+        }
+
+        #[test]
+        fn a_list_the_rules_refuse_writes_nothing_and_says_why() {
+            let file = wizard_file("\r\n");
+            assert_eq!(refused("empty", &file, &[]), "Choose at least one update time.");
+            assert_eq!(
+                refused("four", &file, &["01:00", "07:00", "13:00", "19:00"]),
+                "Knowlu updates at most three times a day."
+            );
+            for bad in ["8:00", "24:00", "12:60", "noon"] {
+                assert_eq!(
+                    refused("bad", &file, &["18:00", bad]),
+                    format!("\"{bad}\" is not a time. Write it as HH:MM, from 00:00 to 23:59.")
+                );
+            }
+            assert_eq!(refused("repeat", &file, &["12:00", "18:00", "12:00"]), "12 PM is there twice.");
+            assert_eq!(refused("repeat-min", &file, &["07:30", "18:00", "07:30"]), "7:30 AM is there twice.");
+            assert_eq!(
+                refused("close", &file, &["14:00", "12:00"]),
+                "12 PM and 2 PM are less than three hours apart."
+            );
+            assert_eq!(
+                refused("midnight", &file, &["01:00", "23:00"]),
+                "11 PM and 1 AM are less than three hours apart."
+            );
+            assert_eq!(
+                refused("midnight-min", &file, &["00:05", "22:45"]),
+                "10:45 PM and 12:05 AM are less than three hours apart."
+            );
+        }
+
+        #[test]
+        fn a_file_edited_by_hand_is_refused_and_left_alone() {
+            let words = "The update times in this vault's settings file were edited by hand. Change them there.";
+            let no_local = "runners:\r\n  - name: cloud\r\n    times: ['13:00']\r\n";
+            assert_eq!(refused("nolocal", no_local, &["08:00"]), words);
+            let split = "runners:\r\n  - name: local\r\n    times:\r\n      - '12:00'\r\n      - '18:00'\r\n    tz: 'UTC'\r\n";
+            assert_eq!(refused("split", split, &["08:00"]), words);
+            let wrapped = "runners:\r\n  - name: local\r\n    times: ['12:00',\r\n      '18:00']\r\n    tz: 'UTC'\r\n";
+            assert_eq!(refused("wrapped", wrapped, &["08:00"]), words);
+        }
+
+        #[test]
+        fn an_edit_that_would_change_anything_else_is_refused() {
+            // A block scalar holding a line the finder takes for the times line: the edit would
+            // change the note and leave the times as they were, so the parse check refuses it.
+            let tricky = concat!(
+                "runners:\n",
+                "  - name: local\n",
+                "    note: |\n",
+                "      times: ['01:00']\n",
+                "    times: ['12:00', '18:00']\n",
+                "    tz: 'UTC'\n",
+            );
+            assert_eq!(
+                refused("tricky", tricky, &["08:00"]),
+                "Saving would change more of this vault's settings file than its update times, so nothing was saved."
+            );
+        }
+
+        #[test]
+        fn the_marker_is_dumps_value_with_the_time_of_the_save_and_the_old_list() {
+            let v = vault_with("markerbytes", &wizard_file("\r\n"));
+            std::fs::create_dir_all(v.join("state")).unwrap();
+            std::fs::write(marker(&v), "{\"cloud\": {\"at\": \"2026-08-01T00:00:00.000Z\", \"was\": [\"13:00\"]}}\n").unwrap();
+            set_local_times(&v, &strings(&["09:00", "18:00"]), Some(ten())).unwrap();
+            let expected = serde_json::json!({
+                "cloud": {"at": "2026-08-01T00:00:00.000Z", "was": ["13:00"]},
+                "local": {"at": "2026-08-29T10:00:00.000Z", "was": ["12:00", "18:00"]},
+            });
+            let bytes = std::fs::read_to_string(marker(&v)).unwrap();
+            assert_eq!(bytes, format!("{}\n", crate::ledger::dumps_value(&expected)));
+            assert_eq!(
+                bytes,
+                "{\"cloud\": {\"at\": \"2026-08-01T00:00:00.000Z\", \"was\": [\"13:00\"]}, \"local\": {\"at\": \"2026-08-29T10:00:00.000Z\", \"was\": [\"12:00\", \"18:00\"]}}\n"
+            );
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        fn rows(v: &Path, now: Timestamp) -> Vec<(String, &'static str)> {
+            expected_status(v, now).unwrap().into_iter().map(|r| (r.due, r.status)).collect()
+        }
+
+        fn on(d: i8, hour: i8, minute: i8) -> Timestamp {
+            civil_date(2026, 8, d).at(hour, minute, 0, 0).to_zoned(TimeZone::UTC).unwrap().timestamp()
+        }
+
+        #[test]
+        fn a_new_time_already_past_at_the_save_is_not_missing_and_a_later_one_is_judged() {
+            // 12:00 and 18:00 become 08:00 and 12:00 at 10:00. Yesterday's 12:00 ran.
+            let v = vault_with("moved", &wizard_file("\r\n"));
+            let rid = start_run(&v, "local", Some(on(28, 12, 1)), Some("desk"), None);
+            end_run(&v, &rid, "ok", "x", 0, Some(on(28, 12, 5)), None, &[], Some("local"));
+            set_local_times(&v, &strings(&["08:00", "12:00"]), Some(ten())).unwrap();
+            assert_eq!(
+                rows(&v, on(29, 10, 30)),
+                vec![("2026-08-28T12:00:00Z".to_string(), "seen")],
+                "today's 08:00 was not a time before the save"
+            );
+            // Today's 12:00 is after the save: judged as any day's, and it did not run.
+            assert_eq!(
+                rows(&v, on(29, 13, 0)),
+                vec![("2026-08-29T12:00:00Z".to_string(), "missing")]
+            );
+            // Tomorrow's 08:00 is after the save too.
+            assert_eq!(
+                rows(&v, on(30, 9, 0)),
+                vec![
+                    ("2026-08-29T12:00:00Z".to_string(), "missing"),
+                    ("2026-08-30T08:00:00Z".to_string(), "missing"),
+                ]
+            );
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn a_kept_time_that_did_not_run_still_reads_missing() {
+            // 12:00 and 18:00 become 09:00 and 18:00 at 10:00; yesterday's 18:00 never ran.
+            let v = vault_with("kept", &wizard_file("\n"));
+            set_local_times(&v, &strings(&["09:00", "18:00"]), Some(ten())).unwrap();
+            assert_eq!(
+                rows(&v, on(29, 10, 30)),
+                vec![("2026-08-28T18:00:00Z".to_string(), "missing")]
+            );
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn a_time_a_save_added_reads_as_new_after_a_second_save_the_same_day() {
+            // 12:00 and 18:00 become 08:00 and 18:00 at 10:00, then 08:00 and 21:00 at 10:05.
+            // 08:00 was added by the first save, so today's 08:00 is not owed by the old list.
+            let v = vault_with("twosaves", &wizard_file("\r\n"));
+            set_local_times(&v, &strings(&["08:00", "18:00"]), Some(on(29, 10, 0))).unwrap();
+            set_local_times(&v, &strings(&["08:00", "21:00"]), Some(on(29, 10, 5))).unwrap();
+            assert_eq!(rows(&v, on(29, 10, 30)), vec![]);
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn a_time_kept_through_two_saves_that_did_not_run_still_reads_missing() {
+            // 12:00 and 18:00 become 09:00 and 18:00 at 10:00, then 09:00, 18:00 and 23:00 at
+            // 10:05; yesterday's 18:00 never ran.
+            let v = vault_with("twokept", &wizard_file("\n"));
+            set_local_times(&v, &strings(&["09:00", "18:00"]), Some(on(29, 10, 0))).unwrap();
+            set_local_times(&v, &strings(&["09:00", "18:00", "23:00"]), Some(on(29, 10, 5))).unwrap();
+            assert_eq!(
+                rows(&v, on(29, 10, 30)),
+                vec![("2026-08-28T18:00:00Z".to_string(), "missing")]
+            );
+            let _ = std::fs::remove_dir_all(&v);
+        }
+
+        #[test]
+        fn a_broken_marker_or_none_changes_nothing() {
+            let file = wizard_file("\r\n").replace("['12:00', '18:00']", "['08:00', '12:00']");
+            let v = vault_with("broken", &file);
+            let now = on(29, 10, 30);
+            let plain = rows(&v, now);
+            assert_eq!(
+                plain,
+                vec![
+                    ("2026-08-28T12:00:00Z".to_string(), "missing"),
+                    ("2026-08-29T08:00:00Z".to_string(), "missing"),
+                ]
+            );
+            std::fs::create_dir_all(v.join("state")).unwrap();
+            for broken in [
+                "not json",
+                "[1]",
+                "{\"local\": 3}",
+                "{\"local\": {\"was\": [\"12:00\"]}}",
+                "{\"local\": {\"at\": \"yesterday\", \"was\": [\"12:00\"]}}",
+                "{\"local\": {\"at\": \"2026-08-29T10:00:00.000Z\"}}",
+                "{\"local\": {\"at\": \"2026-08-29T10:00:00.000Z\", \"was\": \"12:00\"}}",
+                "{\"nobody\": {\"at\": \"2026-08-29T10:00:00.000Z\", \"was\": []}}",
+            ] {
+                std::fs::write(marker(&v), broken).unwrap();
+                assert_eq!(rows(&v, now), plain, "{broken}");
+            }
+            let _ = std::fs::remove_dir_all(&v);
+        }
     }
 }

@@ -4,10 +4,11 @@
 
    What it draws, from the read model (S, view "all") and your_week (read at mount and when the day turns):
      - a top row: the range's title (Go to date), previous, next, Today, Not shown (N), and the days shown;
-     - one column per day: its name, number and load (KnowluCalData.dayLoad), a Due lane (today's all-day lines,
+     - one column per day: its name, number and load (KnowluCalData.dayLoad), a Due lane (the day's all-day lines,
        accepted events, the open rows due that day, each with the shared check) and the 24 hours;
-     - blocks: every commitment's meetings (classes in their slot, by KnowluCourses.match; the rest neutral) and,
-       on today only, the calendar's busy time no commitment covers (A6). No event of another day is drawn.
+     - blocks: every commitment's meetings (classes in their slot, by KnowluCourses.match; the rest neutral) and the
+       calendar's busy time no commitment covers: today's from the_day (A6), a later day's from calendar_events
+       (F-08, v0.4.3 D1), drawn alike. A day before today has none: the snapshot does not hold them.
    Navigation (ruling 3): T today; J and K the next and previous days shown; G go to date; Shift with Left or Right one
    day; 1 to 7 the days shown; Ctrl with =, - or 0 the hour height; a sideways wheel pans by whole days. Below 1000 px
    of center the page opens at 3 days (D6), else the week from Monday. The hour height and the Due fold are kept in
@@ -177,11 +178,16 @@
   function allDayHtml(text) {
     return '<li class="lad"><i class="mk ad" aria-hidden="true"></i><span class="due-n">' + h(text) + "</span></li>";
   }
-  /* a day's lane items: today's all-day lines, the accepted events, the open rows due */
+  /* a day's lane items: its all-day lines (today's from the_day, a later day's from calendar_events), the accepted
+     events, the open rows due */
   function laneItems(date, events) {
     var items = [];
-    if (date === todayIso() && S && S.the_day && Array.isArray(S.the_day.all_day)) {
-      S.the_day.all_day.forEach(function (t) { items.push({ t: "ad", v: t }); });
+    if (date === todayIso()) {
+      if (S && S.the_day && Array.isArray(S.the_day.all_day)) {
+        S.the_day.all_day.forEach(function (t) { items.push({ t: "ad", v: t }); });
+      }
+    } else {
+      KnowluCalData.allDayOn(S, date).forEach(function (t) { items.push({ t: "ad", v: t }); });
     }
     events.filter(function (e) { return e.date === date; }).forEach(function (e) { items.push({ t: "ev", v: e }); });
     KnowluCalData.dueOn(S, date).forEach(function (r) { items.push({ t: "due", v: r }); });
@@ -260,7 +266,7 @@
     for (var i = 0; i < N; i++) {
       var d = D.add(FROM, i), date = D.iso(d);
       var things = (occ[date] || []).map(function (o) { o.src = "commitment"; return o; });
-      var unconfirmed = date === TODAY ? KnowluCalData.unconfirmed(S, occ[date]).map(function (b) { b.src = "busy"; b.slot = ""; b.level = "soft"; return b; }) : [];
+      var unconfirmed = (date === TODAY ? KnowluCalData.unconfirmed(S, occ[date]) : KnowluCalData.later(S, date, occ[date])).map(function (b) { b.src = "busy"; b.slot = ""; b.level = "soft"; return b; });
       var items = laneItems(date, events);
       most = Math.max(most, items.length > LANE_ROWS + 1 ? LANE_ROWS + 1 : items.length);
       columns.push({ d: d, date: date, things: things.concat(unconfirmed), items: items });

@@ -227,8 +227,8 @@ is now `64e6b302`, with every v0.4.2 small fix merged; what that moved is §8, i
   Settings, Status (`carried/status.js:242-246`), a line in the diagnostics (`app/src/tray.rs:187-190`) and
   `warn_count` (`surface.rs:2079-2080`, `:2527`).
 - **The fix:** the setter also writes a generated `state/schedule-changed.json` through `ledger::dumps_value`. It
-  carries the time of the save and the list the file held before it, for example
-  `{"local": {"at": "<UTC ts>", "was": ["12:00", "18:00"]}}`. `expected_status` drops a due time before `at` only when
+  carries the time of the save and, as `was`, the times on the list without a break since before any save in the last
+  24 hours, for example `{"local": {"at": "<UTC ts>", "was": ["12:00", "18:00"]}}`. `expected_status` drops a due time before `at` only when
   its `HH:MM` was not in `was` (re-review N2). So a time the student kept is judged as today: if yesterday's 18:00 did
   not run and the student moves 12:00 to 09:00 and keeps 18:00, that 18:00 still reads "missing". With no file (every
   existing vault, every fixture) nothing changes. Rejected: a key in `runners.yaml` (a format change); the file's
@@ -237,6 +237,9 @@ is now `64e6b302`, with every v0.4.2 small fix merged; what that moved is §8, i
 - **After saving:** a new time that already passed today with no run runs at once, because a late slot is still owed
   (`engine/src/schedule.rs:40-56`); then the new times hold. Settings says "Saved. Knowlu updates at 08:00 and
   18:00." Question 2.
+- **Changed 2026-12-02 (the F-23 re-check):** a time added by a save in the last 24 hours is judged only from the latest
+  save. So a miss between two saves made the same day can go uncounted, and the marker never shows a false amber
+  (`docs/reports/2026-12-02-v043-records-settings-recheck.md`). Revisit only if per-time history is ever wanted.
 
 **D7. F-25: Export writes one zip of the student's notes into a folder the student picks.**
 - New: `backup::export(vault, dest_dir, today)`. It zips the note folders (`ids::NOTE_FOLDERS`, `ids.rs:23-24`) and
@@ -289,6 +292,10 @@ is now `64e6b302`, with every v0.4.2 small fix merged; what that moved is §8, i
     (re-review N1).
   - A class note made by hand has no `create` record and goes after. A vault with one may see its other classes go back
     to the colours they had before it was added.
+    *(Changed 2026-12-02, T17's review: in a wizard-made vault this holds only until `rank` next runs. That run gives the
+    note its `id` and journals an `op: create` for it, stamped with the file's modified time, so from then on the order
+    file dates it like any class added that day; `docs/surface/anatomy.md` §3.17 has the rule as the code runs it. A
+    `rank` test that pins it is owed, and is built on this branch before the lane's pull request.)*
   - A stored colour would be a new course-note field (vault format, Contract): rejected.
 - **What else changes with it:** `the_seventeenth_course_wraps_to_c1` (`surface.rs:5796-5812`) passes unchanged:
   seventeen active classes leave no free slot, so the seventeenth keeps c1. The slot rule's doc comments
@@ -385,8 +392,8 @@ Files that force an order among this lane's tasks (one after the other, on one b
 
 What runs at the same time:
 - **Group A:** the chain T1 → T3's call → T8 → T11; T3's `grades.rs` half; the chain T9 → T5; T7; T10.
-- **Group B, after the engine tasks it needs:** T2 after T1; T4 after T3; T14 after T11; T6 after T5 and its plan's
-  review; T12 after T5, T6 and T7; then T13.
+- **Group B, after the engine tasks it needs:** T2 after T1; T4 after T3; T14 after T11 and T12; T6 after T5 and
+  its plan's review; T12 after T5, T6 and T7; then T13.
 - **Group C, after a signature:** T15 (draft D), T16 (draft A). *(Changed 2026-12-02: T15's draft D is signed; T16 no longer waits for draft A's signature, see §4.)*
 - At most four builds at once (constraint 12, `:558`).
 

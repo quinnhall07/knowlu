@@ -255,6 +255,27 @@ fn contains_bounded(haystack: &str, fragment: &str) -> bool {
     false
 }
 
+/// A gradebook uid pin in its one form, `_<digits>_<digits>` exactly (§14.46).
+fn is_pin_form(fragment: &str) -> bool {
+    let mut parts = fragment.split('_');
+    let digits = |p: Option<&str>| p.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    parts.next() == Some("") && digits(parts.next()) && digits(parts.next()) && parts.next().is_none()
+}
+
+/// Pass (a) for one fragment: a case-sensitive substring of the uid. A fragment in the pin form
+/// matches only where no ASCII letter, digit or `_` precedes it and no ASCII digit follows it, so
+/// `_71_1` claims neither `…-_71_10` nor `…-_5_71_1`. Every other fragment keeps the substring test.
+fn uid_claims(uid: &str, fragment: &str) -> bool {
+    if !is_pin_form(fragment) {
+        return uid.contains(fragment);
+    }
+    uid.match_indices(fragment).any(|(start, found)| {
+        let before_ok = uid[..start].chars().next_back().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'));
+        let after_ok = uid[start + found.len()..].chars().next().is_none_or(|c| !c.is_ascii_digit());
+        before_ok && after_ok
+    })
+}
+
 /// The two passes [`match_course`] runs, over haystacks the caller supplies.
 ///
 /// Split out so `judge`'s tier-1 course heuristic is the same rule this module applies to a feed
@@ -273,7 +294,7 @@ pub fn match_course_fields(
     course_map: &[(String, String)],
 ) -> Option<String> {
     for (fragment, slug) in course_map {
-        if uid.contains(fragment.as_str()) {
+        if uid_claims(uid, fragment) {
             return Some(slug.clone());
         }
     }
@@ -1094,8 +1115,13 @@ fn rejected_before(vault: &Path, target_rel: &str, field: &str, to: &str) -> boo
 
 /// Ports `engine/ingest.py:main` (lines 388–431). Exit codes and printed lines are Python's: `1`
 /// for an unreadable or missing config, `1` for an empty `ics_url`, `1` for a failed fetch, `0`
-/// otherwise. **Python writes no run record and no `runner-log.md` line, and has no `--dry-run`** —
-/// neither does this.
+/// otherwise. **Python writes no run record and no `runner-log.md` line, and has no `--dry-run`.**
+/// This still writes no `runner-log.md` line and has no `--dry-run`, but since v0.4.3 (note D4,
+/// F-17) it writes a run record under its own runner, `ingest`, once a fetch has returned: one
+/// step, `lms`, ok for a parsed feed and WARN for a failed fetch, whose message is the printed
+/// line. Nothing is written when there was nothing to read (an unreadable config, no address and
+/// no account, or an account with no LMS feed). Exit codes and printed lines are unchanged; the
+/// journal keeps the caller's `run_id`.
 ///
 /// Two documented deviations, both from Python raising where Rust returns: an unknown `timezone`
 /// is a `ZoneInfoNotFoundError` traceback in Python and a `1` with a message here, and an empty
@@ -1158,6 +1184,42 @@ fn cloud_ics_failure_with_no_local_url(e: &crate::cloudmodel::CloudError) -> (i3
             vec![format!("ingest: no feed — the service is unavailable ({e}) and no ics_url is configured")],
         ),
     }
+}
+
+/// [`cloud_ics_failure_with_no_local_url`] plus its run record (v0.4.3 note D4): the named
+/// no-feed skip (exit 0) read nothing and writes nothing; every other failure is a WARN `lms` run
+/// whose message is the printed line.
+fn cloud_failure_recorded(vault: &Path, e: &crate::cloudmodel::CloudError) -> (i32, Vec<String>) {
+    let (code, lines) = cloud_ics_failure_with_no_local_url(e);
+    if code != 0 {
+        let run_id = start_ingest_run(vault);
+        end_ingest_run(vault, &run_id, "WARN", &lines[0], &lines[0]);
+    }
+    (code, lines)
+}
+
+/// Opens `ingest`'s own run (v0.4.3 note D4, F-17). Called only once a fetch has returned, so a
+/// vault with nothing to read writes no record. Its own runner name, as `coursework`'s is: nothing
+/// in `config/runners.yaml` names it, so `expected_status` never reads it as missing.
+fn start_ingest_run(vault: &Path) -> String {
+    crate::runs::start_run(vault, "ingest", None, None, crate::runs::git_sha(vault).as_deref())
+}
+
+/// The run's one step, `lms` (it names no school), then its end. `journal_records` is 0 for the
+/// reason `coursework` gives: the journal already holds its own record of every write.
+fn end_ingest_run(vault: &Path, run_id: &str, result: &str, message: &str, summary: &str) {
+    crate::runs::add_step(vault, run_id, "lms", result, &[], message, None);
+    crate::runs::end_run(
+        vault,
+        run_id,
+        result,
+        summary,
+        0,
+        None,
+        crate::runs::git_sha(vault).as_deref(),
+        &[],
+        Some("ingest"),
+    );
 }
 
 /// The testable core: everything `run_with` does, with the output returned instead of printed, in
@@ -1232,7 +1294,7 @@ fn run_lines_on(
         // is authoritative; the answer is in `fetch_ics`'s doc comment.
         (None, Some(client)) => match crate::cloudmodel::fetch_ics(client, first_run) {
             Ok((text, _past)) => Ok(text),
-            Err(e) if url.is_empty() => return cloud_ics_failure_with_no_local_url(&e),
+            Err(e) if url.is_empty() => return cloud_failure_recorded(vault, &e),
             Err(e) => {
                 println!("ingest: /ingest-ics unavailable ({e}); using the vault's ics_url");
                 crate::calfeed::fetch_ics(&url)
@@ -1243,9 +1305,15 @@ fn run_lines_on(
             crate::calfeed::fetch_ics(&url)
         }
     };
+    // D4: the fetch has returned, so this run read (or tried to read) the LMS feed.
+    let run_record = start_ingest_run(vault);
     let feed = match fetched {
         Ok(t) => t,
-        Err(e) => return (1, vec![format!("ingest: fetch failed: {e}")]),
+        Err(e) => {
+            let line = format!("ingest: fetch failed: {e}");
+            end_ingest_run(vault, &run_record, "WARN", &line, &line);
+            return (1, vec![line]);
+        }
     };
     let (events, malformed) = parse_ics(&feed, &tz);
     // `course_map` is a mapping of fragment -> slug, and `match_course` walks it IN ORDER —
@@ -1272,6 +1340,7 @@ fn run_lines_on(
     }
     if malformed > 0 { log.push(format!("skipped {malformed} malformed event(s)")); }
     let summary = format!("ingest: {} events, {} action(s)", events.len(), log.len());
+    end_ingest_run(vault, &run_record, "ok", "", &summary);
     log.push(summary);
     (0, log)
 }
@@ -1952,6 +2021,105 @@ mod tests {
         let (code2, lines2) = run_lines_on(&v, "cli", None, Some(&f), Some(FEED_DAY));
         assert_eq!(code2, 0);
         assert!(!lines2.iter().any(|l| l.starts_with("created ")), "{lines2:?}");
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    // -- F-17 (v0.4.3 note D4): `ingest` writes a run record once its fetch has returned --------
+
+    /// Every record in `state/runs/`, in file order.
+    fn run_records_of(vault: &Path) -> Vec<serde_json::Value> {
+        let Ok(entries) = std::fs::read_dir(vault.join("state").join("runs")) else { return Vec::new() };
+        let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        files.sort();
+        let mut out = Vec::new();
+        for file in files {
+            let text = pystr::read_text(&file).unwrap();
+            for line in text.split('\n').filter(|l| !l.trim().is_empty()) {
+                out.push(serde_json::from_str(line).unwrap());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_parsed_feed_writes_start_an_ok_lms_step_and_end_under_runner_ingest() {
+        let v = ingest_vault("record-ok", ONE_COURSE);
+        let f = feed();
+        let (code, lines) = run_lines_on(&v, "local-runner", Some("local-2026-08-29T17:00:00Z"), Some(&f), Some(FEED_DAY));
+        assert_eq!(code, 0);
+        let recs = run_records_of(&v);
+        let phases: Vec<&str> = recs.iter().map(|r| r["phase"].as_str().unwrap()).collect();
+        assert_eq!(phases, vec!["start", "step", "end"], "{recs:#?}");
+        assert_eq!(recs[0]["runner"], "ingest");
+        let run_id = recs[0]["run_id"].as_str().unwrap();
+        assert!(run_id.starts_with("ingest-"), "its own run, never the caller's: {run_id}");
+        assert_eq!(recs[1]["run_id"], run_id);
+        assert_eq!(recs[1]["name"], "lms");
+        assert_eq!(recs[1]["result"], "ok");
+        assert_eq!(recs[2]["runner"], "ingest");
+        assert_eq!(recs[2]["result"], "ok");
+        assert_eq!(recs[2]["summary"], serde_json::json!(lines.last().unwrap()));
+        assert_eq!(recs[2]["steps"].as_array().unwrap().len(), 1);
+        assert_eq!(recs[2]["steps"][0]["name"], "lms");
+        // The journal keeps the caller's run id; the run record is ingest's own.
+        assert!(records_of(&v).iter().all(|r| r["run_id"] == "local-2026-08-29T17:00:00Z"));
+        assert!(!v.join("state").join("runner-log.md").exists(), "no runner-log line");
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn a_failed_fetch_writes_a_warn_lms_step_and_end_and_still_exits_1() {
+        let v = ingest_vault("record-fail", ONE_COURSE);
+        let f = |_: &str| -> Result<String, String> { Err("connection reset".to_string()) };
+        let (code, lines) = run_lines_on(&v, "cli", None, Some(&f), Some(FEED_DAY));
+        assert_eq!(code, 1);
+        assert_eq!(lines, vec!["ingest: fetch failed: connection reset".to_string()]);
+        let recs = run_records_of(&v);
+        let phases: Vec<&str> = recs.iter().map(|r| r["phase"].as_str().unwrap()).collect();
+        assert_eq!(phases, vec!["start", "step", "end"], "{recs:#?}");
+        assert_eq!(recs[1]["name"], "lms");
+        assert_eq!(recs[1]["result"], "WARN");
+        assert_eq!(recs[1]["message"], "ingest: fetch failed: connection reset");
+        assert_eq!(recs[2]["runner"], "ingest");
+        assert_eq!(recs[2]["result"], "WARN");
+        assert_eq!(recs[2]["summary"], "ingest: fetch failed: connection reset");
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn nothing_to_read_writes_no_run_record() {
+        for (tag, config) in [
+            ("record-badyaml", "ics_url: [unclosed\n"),
+            ("record-nofile", ""),
+            ("record-nourl", "timezone: America/Chicago\nics_url: \"   \"\n"),
+        ] {
+            let v = ingest_vault(tag, config);
+            let (code, _) = run_lines(&v, "cli", None, None);
+            assert_eq!(code, 1, "{tag}");
+            assert!(run_records_of(&v).is_empty(), "{tag}");
+            let _ = std::fs::remove_dir_all(&v);
+        }
+    }
+
+    #[test]
+    fn the_no_lms_feed_answer_writes_nothing_and_any_other_cloud_failure_a_warn_run() {
+        let no_feed = crate::cloudmodel::CloudError::Status { code: 404, detail: NO_LMS_ICS_SOURCE_DETAIL.to_string() };
+        let v = ingest_vault("record-404", ONE_COURSE);
+        let (code, lines) = cloud_failure_recorded(&v, &no_feed);
+        assert_eq!((code, lines), cloud_ics_failure_with_no_local_url(&no_feed));
+        assert!(run_records_of(&v).is_empty());
+        let _ = std::fs::remove_dir_all(&v);
+
+        let down = crate::cloudmodel::CloudError::Status { code: 503, detail: String::new() };
+        let v = ingest_vault("record-503", ONE_COURSE);
+        let (code, lines) = cloud_failure_recorded(&v, &down);
+        assert_eq!((code, lines.clone()), cloud_ics_failure_with_no_local_url(&down));
+        let recs = run_records_of(&v);
+        let phases: Vec<&str> = recs.iter().map(|r| r["phase"].as_str().unwrap()).collect();
+        assert_eq!(phases, vec!["start", "step", "end"]);
+        assert_eq!(recs[1]["result"], "WARN");
+        assert_eq!(recs[1]["message"], serde_json::json!(lines[0]));
+        assert_eq!(recs[2]["result"], "WARN");
         let _ = std::fs::remove_dir_all(&v);
     }
 
@@ -2688,6 +2856,90 @@ mod tests {
             let (_, lines, notes) = without;
             assert!(!lines.iter().any(|l| l.contains("turned in") || l.starts_with("marked done")), "{lines:?}");
             assert_eq!(notes.iter().filter(|n| n.0 == "tasks").count(), 2, "only the future feed items are live: {notes:?}");
+        }
+    }
+
+    /// The bounded uid pin (§14.46). A fragment of the exact form `_<digits>_<digits>` matches the
+    /// uid only when no ASCII letter, digit or `_` precedes it and no ASCII digit follows it.
+    /// Synthetic codes and ids only.
+    mod bounded_pin {
+        use super::*;
+
+        const GB: &str = "_blackboard.platform.gradebook2.GradableItem-";
+
+        fn pins(order: &[(&str, &str)]) -> Vec<(String, String)> {
+            order.iter().map(|(f, s)| (f.to_string(), s.to_string())).collect()
+        }
+
+        fn attributed(uid: &str, map: &[(String, String)]) -> Option<String> {
+            match_course_fields(&format!("{GB}{uid}"), "Quiz", map)
+        }
+
+        #[test]
+        fn pin_71_1_does_not_claim_71_10_in_either_order() {
+            for order in [[("_71_1", "a-101"), ("_71_10", "b-202")], [("_71_10", "b-202"), ("_71_1", "a-101")]] {
+                let map = pins(&order);
+                assert_eq!(attributed("_71_10", &map), Some("b-202".to_string()), "{order:?}");
+                assert_eq!(attributed("_71_1", &map), Some("a-101".to_string()), "{order:?}");
+            }
+        }
+
+        #[test]
+        fn a_lone_pin_does_not_claim_a_longer_id_that_starts_with_it() {
+            let map = pins(&[("_71_1", "a-101")]);
+            assert_eq!(attributed("_71_10", &map), None);
+            assert_eq!(attributed("_71_1", &map), Some("a-101".to_string()));
+        }
+
+        /// The plan's own example, kept as written: `_171_1` never contains `_71_1`, so this holds
+        /// today and must keep holding.
+        #[test]
+        fn a_lone_pin_does_not_claim_171_1() {
+            let map = pins(&[("_71_1", "a-101")]);
+            assert_eq!(attributed("_171_1", &map), None);
+        }
+
+        /// What the "not preceded" half of the bound is for: a pin inside a longer id whose front
+        /// part is a digit or an underscore (`_5_71_1` holds `_71_1`; so does `__71_1`).
+        #[test]
+        fn a_lone_pin_does_not_claim_an_id_it_sits_inside_the_tail_of() {
+            let map = pins(&[("_71_1", "a-101")]);
+            assert_eq!(attributed("_5_71_1", &map), None, "preceded by a digit");
+            assert_eq!(attributed("x_71_1", &map), None, "preceded by a letter");
+            assert_eq!(attributed("_9__71_1", &map), None, "preceded by an underscore");
+        }
+
+        #[test]
+        fn a_pin_at_the_very_end_of_the_uid_matches() {
+            let map = pins(&[("_71_1", "a-101")]);
+            assert_eq!(match_course_fields("x-_71_1", "", &map), Some("a-101".to_string()));
+            assert_eq!(match_course_fields("_71_1", "", &map), Some("a-101".to_string()));
+        }
+
+        #[test]
+        fn a_pin_followed_by_a_non_digit_matches() {
+            let map = pins(&[("_71_1", "a-101")]);
+            assert_eq!(match_course_fields("x-_71_1@x", "", &map), Some("a-101".to_string()));
+            assert_eq!(match_course_fields("x-_71_1.ics", "", &map), Some("a-101".to_string()));
+        }
+
+        /// Only the exact pin form is bounded; every other fragment keeps today's substring test.
+        #[test]
+        fn a_fragment_that_is_not_a_pin_keeps_the_substring_test() {
+            let map = pins(&[("SYN-110", "syn-110"), ("_71_1_", "odd"), ("_71", "short")]);
+            assert_eq!(match_course_fields("xSYN-110x", "", &map), Some("syn-110".to_string()));
+            assert_eq!(match_course_fields("a_71_1_9", "", &pins(&[("_71_1_", "odd")])), Some("odd".to_string()));
+            assert_eq!(match_course_fields("a_71_9", "", &pins(&[("_71", "short")])), Some("short".to_string()));
+        }
+
+        /// A pin that fails its bound still falls through to pass (b), the title test, unchanged.
+        #[test]
+        fn a_pin_that_fails_the_bound_falls_through_to_the_title_pass() {
+            let map = pins(&[("_71_1", "a-101"), ("SYN 110", "syn-110")]);
+            assert_eq!(
+                match_course_fields(&format!("{GB}_71_10"), "SYN 110 Quiz", &map),
+                Some("syn-110".to_string())
+            );
         }
     }
 }

@@ -180,7 +180,7 @@ fn the_settings_panel_has_its_rows_and_one_way_in() {
     assert!(js.contains("c.profile_name"), "the profile label comes from settings_context, not a guess");
     assert!(!js.to_lowercase().contains("channel"), "there is one channel, so no row names one");
     for absent in ["set-slots", "set-timezone", "set-sources", "set-coursemap"] {
-        assert!(!js.contains(absent), "{absent}: slots, timezone, sources and the course map stay the wizard's");
+        assert!(!js.contains(absent), "{absent}: the timezone, the sources and the course map stay the wizard's; the update times are #set-times (v0.4.3 F-23)");
     }
     assert_eq!(js.matches(" data-id=\"").count(), js.matches(" data-kind=\"").count(), "a data-id without a data-kind");
     assert!(js.contains("<h1 class=\"page-h\">Settings</h1>"), "the page's title");
@@ -405,4 +405,138 @@ fn settings_css_scopes_every_selector() {
         assert!(css[..i].ends_with(".st "), "a bare .opts selector: {}", css[i..].lines().next().unwrap_or(""));
     }
     assert!(seen >= 1, "the choice list is styled as .st .opts");
+}
+
+// ---- v0.4.3 T13: read times, the new source rows, the update times and Export -------------------------------------
+// These pins read `carried/sources.js` as well as the frame: the v0.4.3 note (`docs/specs/2026-12-01-v043-shown-design.md`)
+// gives T13 this file for both.
+
+const SOURCES: &str = "js/carried/sources.js";
+
+/// Note D4, "Where it shows": Blackboard keeps its read time (`grades_status.fetched_at`), and each mailbox row gains
+/// "Last message …" from the service's `last_received_at`, said by fmt.js in local 12-hour time; a stamp that does not
+/// parse shows no line, and the stamp itself is never shown.
+#[test]
+fn t13_todays_source_rows_carry_their_read_times() {
+    let js = strip_comments(&read(SOURCES));
+    assert!(fn_body(&js, "function drawGrades(").contains("KnowluFmt.read(s.fetched_at)"), "Blackboard keeps its time");
+    let row = fn_body(&js, "function mailBoxHtml(");
+    assert!(row.contains("lastMessageText(m.last_received_at)"), "each mailbox row reads last_received_at: {row}");
+    assert!(row.contains("h(last)"), "the line goes through h(): {row}");
+    assert!(!row.contains("h(m.last_received_at)"), "the stamp itself is never shown: {row}");
+    let text = fn_body(&js, "function lastMessageText(");
+    assert!(text.contains("\"Last message \""), "the line reads Last message <when>: {text}");
+    for f in ["KnowluFmt.parse(", "KnowluFmt.clock(", "KnowluFmt.date(", "KnowluFmt.day("] {
+        assert!(text.contains(f), "the time is said by fmt.js ({f}): {text}");
+    }
+    assert!(text.contains("if (!p) { return \"\"; }"), "a stamp fmt.js cannot read shows no line: {text}");
+    assert!(!text.contains("new Date("), "no parse of its own: {text}");
+}
+
+/// Note D4: one plain row for each source `source_reads` names (zyBooks and VHL when enabled, each calendar feed with an
+/// address, the school's feed), read when Settings opens and never on the poll. A row is a name and its read time and
+/// nothing else: no control, no connected state, nothing shown as coming. The page draws exactly the rows the answer
+/// holds, so a source the config does not name has none; zyBooks and VHL are keyed by their run step's name (`data-src`),
+/// which v0.4.4's site rows reuse. Labels name no school.
+#[test]
+fn t13_each_configured_source_has_one_plain_row() {
+    let js = strip_comments(&read(SOURCES));
+    let markup = fn_body(&js, "function sectionHtml(");
+    assert!(markup.contains("id=\"set-src-reads\""), "the rows' host is in the section: {markup}");
+    for name in ["zyBooks", "VHL", "School feed", "Personal calendar"] {
+        assert!(!markup.contains(name), "no row is drawn before the answer, so no source the config does not name gets one ({name})");
+    }
+    assert_eq!(js.matches("KnowluData.call(\"source_reads\", {})").count(), 1, "one read of source_reads");
+    assert!(fn_body(&js, "function loadReads(").contains("KnowluData.call(\"source_reads\", {})"), "loadReads asks source_reads");
+    assert!(fn_body(&js, "function mount(").contains("loadReads()"), "Settings asks when it opens");
+    let reg = &js[js.find("KnowluRouter.addSection(\"sources\",").expect("the section registers")..];
+    let update = reg.split("update: ").nth(1).and_then(|s| s.split('\n').next()).expect("the section's update");
+    assert!(!update.contains("loadReads") && !update.contains("source_reads"), "never on the poll: {update}");
+    let draw = fn_body(&js, "function drawReads(");
+    assert!(draw.contains("r.sources.map(readRowHtml).join(\"\")"), "one row per entry of the answer, and only those: {draw}");
+    let row = fn_body(&js, "function readRowHtml(");
+    assert!(row.contains("data-src=\"' + h(r.id) + '\""), "a row is keyed by its source's id (the run step's name): {row}");
+    assert!(row.contains("KnowluFmt.read(r.last_read)") && row.contains("Not read in the last 14 days"), "its read time, or none in 14 days: {row}");
+    for bad in ["<button", "<input", "<select", "<a ", "data-start", "KnowluKit.owed", "disabled", "switch", "Connect", "Coming", "coming"] {
+        assert!(!row.contains(bad), "a source row carries no control or state ({bad}): {row}");
+    }
+    let label = fn_body(&js, "function readLabel(");
+    for (key, said) in [("zybooks", "zyBooks"), ("vhl", "VHL"), ("lms", "School feed"), ("google", "Google Calendar"), ("personal", "Personal calendar")] {
+        assert!(label.contains(key) && label.contains(said), "{key} reads {said}: {label}");
+    }
+    let low = label.to_ascii_lowercase();
+    for school in ["university", "college", "campus"] {
+        assert!(!low.contains(school), "no label names a school ({school}): {label}");
+    }
+}
+
+/// F-23 plan, step 5: the update-times row shows the times `update_times` reads from the file, even ones a save would
+/// refuse; Save sends the whole new list to `set_update_times`; the engine's refusal is said under the row in its own
+/// words, and nothing on the page decides what is allowed; a save says "Saved. Knowlu updates at …", each time said by
+/// fmt.js in local 12-hour time. The row is the frame's, in This computer: the times live in `config/`, which never
+/// syncs.
+#[test]
+fn t13_the_update_times_row_reads_saves_and_says_a_refusal() {
+    let js = js();
+    let html = fn_body(&js, "function computerHtml(");
+    let at = html.find("id=\"set-times\"").expect("the update-times row is in This computer");
+    let row = &html[at..at + html[at..].find("</li>").expect("the row ends")];
+    assert!(row.contains("Plan updates"), "the row's label: {row}");
+    assert!(row.contains("id=\"set-times-in\"") && row.contains("id=\"set-times-save\""), "the inputs' host and Save: {row}");
+    assert!(row.contains("id=\"set-times-note\" role=\"status\""), "the row's own note: {row}");
+    let inputs = fn_body(&js, "function timesInputsHtml(");
+    assert!(inputs.contains("type=\"time\"") && inputs.contains("Math.max(3, times.length)"), "three time fields, or one per time the file holds: {inputs}");
+    // Review M1/M4: a time field shows "" for anything it cannot hold, and Save sends only filled fields, so a time
+    // such as "7:30" or "24:00" would be dropped unnamed. A one-digit hour is padded; any other value a time field
+    // cannot hold is drawn as a text field holding it, so Save sends it back and the engine refuses it by name.
+    assert!(inputs.contains("if (t.length === 4 && /^\\d:\\d\\d/.test(t)) { t = \"0\" + t; }"), "a one-digit hour is padded: {inputs}");
+    assert!(inputs.contains("type=\"text\" data-time") && inputs.contains("value=\"' + h(t) + '\""), "a time the field cannot hold is kept in a text field: {inputs}");
+    assert!(inputs.contains("if (t && !(t.length === 5 && /^([01]\\d|2[0-3]):[0-5]\\d/.test(t))) {"), "only a time a time field can hold is drawn as one: {inputs}");
+    assert!(fn_body(&js, "function mount(").contains("loadTimes()"), "Settings reads the times when it opens");
+    let load = fn_body(&js, "function loadTimes(");
+    assert!(load.contains("KnowluData.call(\"update_times\", {})"), "read from update_times: {load}");
+    let save = fn_body(&js, "function saveTimes(");
+    assert!(save.contains("KnowluData.call(\"set_update_times\", { times: times })"), "the whole list is sent: {save}");
+    assert!(save.contains("say(byId(\"set-times-note\"), KnowluKit.refusal(r), true)"), "a refusal is said under the row, in the engine's words: {save}");
+    assert!(save.contains("\"Saved. \" + timesSentence(r.times)"), "a save says what Knowlu now runs: {save}");
+    assert!(!save.contains("KnowluKit.toast("), "said in the row, not a toast: {save}");
+    for rule in ["three hours", "180", "> 3", ">= 3", "length > ", "24:00", "23:59"] {
+        assert!(!save.contains(rule), "the page decides nothing about what a save accepts ({rule}): {save}");
+    }
+    let sentence = fn_body(&js, "function timesSentence(");
+    assert!(sentence.contains("\"Knowlu updates at \""), "the sentence: {sentence}");
+    let clock = fn_body(&js, "function timeText(");
+    assert!(clock.contains("KnowluFmt.parse(\"2000-01-01T\" + t)") && clock.contains("KnowluFmt.clock("), "each time said by fmt.js: {clock}");
+    assert!(clock.contains(": String(t)"), "a time fmt.js cannot read is shown as the file holds it: {clock}");
+    let click = fn_body(&js, "function onClick(");
+    assert!(click.contains("closest(\"#set-times-save\")) { saveTimes(); return; }"), "Save is bound: {click}");
+    for line in js.lines().filter(|l| l.contains("set-times")) {
+        assert!(!line.contains("data-start") && !line.contains("KnowluKit.owed"), "changing the times starts nothing: {}", line.trim());
+    }
+}
+
+/// Note D7: Export asks for a folder with the console's own picker (`pick_folder`, as Backup folder's Choose does), then
+/// calls `export_vault` with it; This computer then says "Exported to <path>", or the refusal in the row. A cancelled
+/// picker does nothing.
+#[test]
+fn t13_export_picks_a_folder_and_says_exported_to() {
+    let js = js();
+    let html = fn_body(&js, "function computerHtml(");
+    let at = html.find("id=\"set-export\"").expect("the Export row is in This computer");
+    let row = &html[at..at + html[at..].find("</li>").expect("the row ends")];
+    assert!(row.contains("id=\"set-export-go\"") && row.contains("id=\"set-export-note\" role=\"status\""), "the button and the row's note: {row}");
+    let backup = html.find("id=\"set-backup\"").expect("the Backup folder row");
+    assert!(backup < at, "Export sits after Backup folder: {html}");
+    let ex = fn_body(&js, "function exportVault(");
+    let pick = ex.find("KnowluData.call(\"pick_folder\", { title: ").expect("the console's folder picker");
+    let call = ex.find("KnowluData.call(\"export_vault\", { dest: p.path })").expect("export_vault with the picked folder");
+    assert!(pick < call, "the folder first: {ex}");
+    assert!(ex.contains("if (!p || !p.path) {"), "a cancelled picker does nothing: {ex}");
+    assert!(ex.contains("\"Exported to \" + r.path"), "the row says where: {ex}");
+    assert!(ex.contains("KnowluKit.refusal(r), true"), "a refusal is said in the row: {ex}");
+    assert!(fn_body(&js, "function onClick(").contains("closest(\"#set-export-go\")) { exportVault(); return; }"), "Export is bound");
+    for id in ["set-times-save", "set-export-go", "set-export-note", "set-times-note"] {
+        let named = js.matches(&format!("byId(\"{id}\")")).count() + js.matches(&format!("closest(\"#{id}\")")).count();
+        assert!(named >= 1, "the code names #{id}");
+    }
 }

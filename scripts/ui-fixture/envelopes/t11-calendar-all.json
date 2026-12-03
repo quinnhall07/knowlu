@@ -869,6 +869,29 @@
    "word": "behind"
   },
   "view": "all",
-  "warnings": []
+  "warnings": [],
+  "calendar_events": [
+   {
+    "all_day": false,
+    "date": "2026-08-29",
+    "end": "12:00",
+    "start": "10:00",
+    "title": "Campus job"
+   },
+   {
+    "all_day": false,
+    "date": "2026-08-29",
+    "end": "16:00",
+    "start": "15:00",
+    "title": "Haircut"
+   },
+   {
+    "all_day": true,
+    "date": "2026-08-29",
+    "end": "00:00",
+    "start": "00:00",
+    "title": "Club fair day"
+   }
+  ]
  }
 }

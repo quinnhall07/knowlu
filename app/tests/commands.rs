@@ -6,6 +6,8 @@ use knowlu::commands::{
     delete_note_inner, get_settings_inner, mark_seen_inner, note_inner, open_issue_inner,
     dropped_events_inner, profile_inner, resolve_issue_inner, set_body_inner, set_fields_inner, set_interests_inner,
     set_preferences_inner, set_settings_inner, state_inner, sync_inner, ui_event_inner, remove_lane_date_inner,
+    source_reads_inner, update_times_inner, set_update_times_inner, export_vault_inner,
+    closed_tasks_inner,
 };
 use knowlu::scheduler::{lock, LiveSlot, RunSummary, Scheduler};
 
@@ -1232,4 +1234,356 @@ fn remove_lane_date_takes_the_date_off_the_day_before_returning() {
     assert_eq!(nope["ok"], false, "{nope}");
     assert!(nope["error"].as_str().unwrap().contains("lx:nothing:1") && nope["state"].is_object(), "{nope}");
     assert_eq!(ledger(), before, "a refusal writes nothing");
+}
+
+/// v0.4.3 T12 (note D4, F-17): `source_reads` serves `runs::source_reads` as `{ok, sources}` on the
+/// console's clock (a run inside the last 14 days of the pinned day counts) and writes nothing.
+/// The config and the run are made up.
+#[test]
+fn source_reads_lists_each_configured_source_with_its_last_read_and_writes_nothing() {
+    let (v, cs) = open_scratch("source-reads");
+    cs.set_test_today(Some("2026-10-07".parse().unwrap()));
+    std::fs::write(v.join("config/ingest.yaml"), "timezone: America/Chicago\ncoursework:\n  zybooks:\n    enabled: true\n").unwrap();
+    let when: jiff::Timestamp = "2026-10-06T14:00:00Z".parse().unwrap();
+    let rid = knowlu_engine::runs::start_run(&v, "coursework", Some(when), Some("desk"), None);
+    knowlu_engine::runs::add_step(&v, &rid, "zybooks", "ok", &[("items", 3)], "", Some(when));
+    let end = knowlu_engine::runs::end_run(&v, &rid, "ok", "x", 0, Some(when), None, &[], Some("coursework"));
+    let before = tree_bytes(&v);
+    let env = source_reads_inner(&cs).unwrap();
+    assert_eq!((env["ok"].clone(), env["error"].clone()), (json!(true), json!(null)), "{env}");
+    assert_eq!(env["sources"], json!([{ "kind": "coursework", "id": "zybooks", "last_read": end["ts"] }]), "{env}");
+    assert_eq!(tree_bytes(&v), before, "nothing was written");
+}
+
+/// `config/runners.yaml` as the wizard writes it on Windows (`scaffold::runners_yaml`, CRLF).
+const WIZARD_RUNNERS: &str = "runners:\r\n  - name: local\r\n    times: ['12:00', '18:00']\r\n    tz: America/Chicago\r\n    grace_minutes: 20\r\n    device: desk\r\n    scheduler: app\r\n";
+
+/// v0.4.3 T12 (note D6, the F-23 plan's step 4): `update_times` returns the times the file holds,
+/// even ones a save would refuse; `set_update_times` saves through `runs::set_local_times` and
+/// returns the times as saved, or the engine's refusal with nothing written.
+#[test]
+fn update_times_reads_the_file_and_set_update_times_saves_or_refuses_by_name() {
+    let (v, cs) = open_scratch("update-times");
+    let path = v.join("config/runners.yaml");
+    std::fs::write(&path, WIZARD_RUNNERS).unwrap();
+    assert_eq!(update_times_inner(&cs).unwrap(), json!({ "ok": true, "error": null, "times": ["12:00", "18:00"] }));
+
+    let env = set_update_times_inner(&cs, vec!["18:00".into(), "08:00".into()]).unwrap();
+    assert_eq!(env, json!({ "ok": true, "error": null, "times": ["08:00", "18:00"] }));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), WIZARD_RUNNERS.replace("['12:00', '18:00']", "['08:00', '18:00']"), "only the times line changed");
+    let marker = v.join("state/schedule-changed.json");
+    let was = serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&marker).unwrap()).unwrap()["local"]["was"].clone();
+    assert_eq!(was, json!(["12:00", "18:00"]));
+    assert_eq!(update_times_inner(&cs).unwrap()["times"], json!(["08:00", "18:00"]));
+
+    let (file, mark) = (std::fs::read(&path).unwrap(), std::fs::read(&marker).unwrap());
+    for (times, words) in [(vec!["06:00", "10:00", "14:00", "20:00"], "at most three"), (vec!["12:00", "14:00"], "less than three hours apart"), (vec!["noon"], "is not a time")] {
+        let env = set_update_times_inner(&cs, times.iter().map(|t| t.to_string()).collect()).unwrap();
+        assert_eq!((env["ok"].clone(), env["times"].clone()), (json!(false), json!(null)), "{times:?}: {env}");
+        assert!(env["error"].as_str().unwrap().contains(words), "{times:?}: {env}");
+        assert_eq!((std::fs::read(&path).unwrap(), std::fs::read(&marker).unwrap()), (file.clone(), mark.clone()), "{times:?}: nothing written");
+    }
+
+    std::fs::write(&path, WIZARD_RUNNERS.replace("'18:00'", "'13:00'")).unwrap();
+    assert_eq!(update_times_inner(&cs).unwrap()["times"], json!(["12:00", "13:00"]), "a list the rules refuse is still shown");
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(update_times_inner(&cs).unwrap(), json!({ "ok": true, "error": null, "times": [] }), "no file, no times");
+}
+
+/// v0.4.3 T12 (note D7, F-25): `export_vault` writes `backup::export`'s zip into the folder the page
+/// picked, dated on the console's clock, never overwrites, refuses a missing folder by name and
+/// writes nothing in the vault.
+#[test]
+fn export_vault_writes_one_zip_into_the_chosen_folder_and_refuses_no_folder() {
+    let (v, cs) = open_scratch("export-vault");
+    cs.set_test_today(Some("2026-10-07".parse().unwrap()));
+    let dest = std::env::temp_dir().join(format!("qo-export-dest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dest);
+    let before = tree_bytes(&v);
+    let first = dest.join("Knowlu export 2026-10-07.zip");
+    let env = export_vault_inner(&cs, dest.to_str().unwrap()).unwrap();
+    assert_eq!(env, json!({ "ok": true, "error": null, "path": first.to_string_lossy() }));
+    assert!(first.is_file());
+    let env = export_vault_inner(&cs, dest.to_str().unwrap()).unwrap();
+    assert_eq!(env["path"], json!(dest.join("Knowlu export 2026-10-07 (2).zip").to_string_lossy()), "{env}");
+    for bad in ["", "relative/folder"] {
+        let env = export_vault_inner(&cs, bad).unwrap();
+        assert_eq!((env["ok"].clone(), env["path"].clone()), (json!(false), json!(null)), "{bad:?}: {env}");
+        assert_eq!(env["error"], json!("Choose a folder to export to."), "{env}");
+    }
+    assert_eq!(tree_bytes(&v), before, "nothing was written in the vault");
+    let _ = std::fs::remove_dir_all(&dest);
+}
+
+/// v0.4.3 T12 (note D5, F-20): `closed_tasks` serves `surface::closed_tasks` as `{ok, closed}` on the
+/// console's clock: `State`'s row shape, reaching back past `State`'s week, and it writes nothing.
+#[test]
+fn closed_tasks_lists_a_close_older_than_the_week_in_states_row_shape_and_writes_nothing() {
+    let (v, cs) = open_scratch("closed-tasks");
+    let id = first_id(&cs);
+    let mut f = serde_json::Map::new(); f.insert("status".into(), json!("done"));
+    assert_eq!(set_fields_inner(&cs, "today", &id, f).unwrap()["ok"], true);
+    let row = |rows: &serde_json::Value| rows.as_array().unwrap().iter().find(|c| c["id"] == json!(id)).cloned();
+
+    let week = state_inner(&cs, "today").unwrap()["state"]["closed_this_week"].clone();
+    let before = tree_bytes(&v);
+    let env = closed_tasks_inner(&cs).unwrap();
+    assert_eq!((env["ok"].clone(), env["error"].clone()), (json!(true), json!(null)), "{env}");
+    assert_eq!(row(&env["closed"]), row(&week), "the same row as State's week: {env}");
+    assert!(row(&env["closed"]).is_some(), "{env}");
+
+    // Thirty days on, the close has left State's week and is still in the term.
+    let later = { use jiff::ToSpan; jiff::Zoned::now().date().checked_add(30.days()).unwrap() };
+    cs.set_test_today(Some(later));
+    assert_eq!(row(&state_inner(&cs, "today").unwrap()["state"]["closed_this_week"]), None);
+    assert!(row(&closed_tasks_inner(&cs).unwrap()["closed"]).is_some(), "a close thirty days back is listed");
+    assert_eq!(tree_bytes(&v), before, "nothing was written");
+}
+
+// ---- v0.4.3 T15 (spec D9, "End this class"; plan docs/plans/2026-12-01-v043-t04-end-this-class-plan.md) ----
+
+/// A vault the wizard made (`scaffold::create_vault`) with one enrolled class, `courses/abc-101.md`,
+/// in the wizard's own bytes: an `id: course_…` line and `status: active` unquoted, CRLF on Windows.
+/// Returns the folder to remove, the vault and its console. Every name and code is invented.
+fn class_vault(name: &str) -> (PathBuf, PathBuf, ConsoleState) {
+    let parent = std::env::temp_dir().join(format!("qo-class-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&parent);
+    std::fs::create_dir_all(&parent).unwrap();
+    let v = parent.join("Fall 2026");
+    let plan = knowlu::scaffold::VaultPlan {
+        profile_id: knowlu::profiles::id_for(&v),
+        ics_url: None,
+        personal_calendar: None,
+        google_calendar: false,
+        timezone: "America/Chicago".into(),
+        slots: vec!["12:00".into(), "18:00".into()],
+        device: "M".into(),
+        campus: "none".into(),
+        campus_choice: Default::default(),
+        zybooks: false,
+        vhl: false,
+        zybooks_courses: Vec::new(),
+        vhl_sections: Vec::new(),
+        zybooks_ignore: Vec::new(),
+        course_map: Vec::new(),
+        courses: vec![knowlu::scaffold::CourseSeed {
+            code: "UAABC101Fall2026".into(),
+            name: "Invented Studies".into(),
+            slug: "abc-101".into(),
+            label: "ABC 101".into(),
+        }],
+        api_base: knowlu::account::api_base(),
+        anon_key: "anon".into(),
+        account_id: "acc-1".into(),
+        human_actor: knowlu_engine::journal::HUMAN_ACTOR,
+    };
+    knowlu::scaffold::create_vault(&v, &plan).unwrap();
+    let cs = ConsoleState::open(v.clone(), parent.join("appdata"));
+    (parent, v, cs)
+}
+
+/// The class's entry in the read model `state` returns, which is where the page reads it.
+fn class_entry(cs: &ConsoleState, slug: &str) -> serde_json::Value {
+    let s = state_inner(cs, "today").unwrap();
+    let courses = &s["state"]["courses"];
+    courses.as_array().and_then(|c| c.iter().find(|e| e["slug"] == slug)).cloned().unwrap_or_else(|| panic!("no entry for {slug}: {courses}"))
+}
+
+/// The class's `id`, from its entry, as the page will call `set_fields` with it.
+fn class_id(cs: &ConsoleState, slug: &str) -> String {
+    let e = class_entry(cs, slug);
+    e["id"].as_str().unwrap_or_else(|| panic!("{slug}: the entry carries no id: {e}")).to_string()
+}
+
+fn set_status(cs: &ConsoleState, target: &str, value: serde_json::Value) -> serde_json::Value {
+    let mut f = serde_json::Map::new();
+    f.insert("status".into(), value);
+    set_fields_inner(cs, "today", target, f).unwrap()
+}
+
+/// Test 1: ending a class changes exactly one line of the wizard's note, to `status: archived`
+/// unquoted, CRLF kept, and journals one `set` record as the vault's human via `dashboard`.
+#[test]
+fn ending_a_class_changes_one_line_to_status_archived_and_journals_it() {
+    let (parent, v, cs) = class_vault("end");
+    let note = v.join("courses/abc-101.md");
+    let original = std::fs::read_to_string(&note).unwrap();
+    let nl = knowlu_engine::pystr::NEWLINE;
+    let was = format!("{nl}status: active{nl}");
+    assert_eq!(original.matches(&was).count(), 1, "the wizard's note, unquoted: {original:?}");
+    assert!(original.contains(&format!("{nl}id: course_")), "the wizard's note carries an opaque id: {original:?}");
+    let before = journal_records(&v);
+    let id = class_id(&cs, "abc-101");
+
+    let env = set_status(&cs, &id, json!("archived"));
+    assert_eq!(env["ok"], true, "{env}");
+    let expected = original.replacen(&was, &format!("{nl}status: archived{nl}"), 1);
+    assert_eq!(std::fs::read(&note).unwrap(), expected.into_bytes(), "exactly one line changed");
+    let after = journal_records(&v);
+    assert_eq!(after.len(), before.len() + 1, "one record");
+    let rec = after.iter().find(|r| !before.contains(r)).unwrap();
+    assert_eq!(
+        (&rec["op"], &rec["path"], &rec["id"], &rec["field"], &rec["old"], &rec["new"]),
+        (&json!("set"), &json!("courses/abc-101.md"), &json!(id), &json!("status"), &json!("active"), &json!("archived")),
+        "{rec}"
+    );
+    assert_eq!((rec["actor"].as_str(), rec["via"].as_str()), (Some(knowlu_engine::journal::HUMAN_ACTOR), Some("dashboard")), "{rec}");
+    assert_eq!(rec["actor"], json!(console_ctx(&v).unwrap().actor), "the vault's own token");
+    let entry = env["state"]["courses"].as_array().unwrap().iter().find(|e| e["slug"] == "abc-101").unwrap().clone();
+    assert_eq!(entry["status"], "archived", "the returned state shows it ended: {entry}");
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// Test 2: Undo (`status: active`) on the ended wizard's note gives back its original bytes.
+#[test]
+fn undo_gives_back_the_wizards_class_note_byte_for_byte() {
+    let (parent, v, cs) = class_vault("undo");
+    let note = v.join("courses/abc-101.md");
+    let original = std::fs::read(&note).unwrap();
+    let id = class_id(&cs, "abc-101");
+    assert_eq!(set_status(&cs, &id, json!("archived"))["ok"], true);
+    assert_ne!(std::fs::read(&note).unwrap(), original, "setup: ended");
+    let env = set_status(&cs, &id, json!("active"));
+    assert_eq!(env["ok"], true, "{env}");
+    assert_eq!(std::fs::read(&note).unwrap(), original, "the wizard's bytes, exactly");
+    let undo: Vec<_> = journal_records(&v).into_iter().filter(|r| r["field"] == "status" && r["id"] == json!(id) && r["new"] == "active").collect();
+    assert_eq!(undo.len(), 1, "{undo:?}");
+    assert_eq!((&undo[0]["old"], &undo[0]["actor"], &undo[0]["via"]), (&json!("archived"), &json!(knowlu_engine::journal::HUMAN_ACTOR), &json!("dashboard")));
+    assert_eq!(class_entry(&cs, "abc-101")["status"], "active");
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// Test 3: a class note with no `status:` line (current) ends by gaining `status: archived`
+/// (record `old` null), and Undo leaves `status: active`, which reads as current too.
+#[test]
+fn a_class_note_with_no_status_line_ends_and_undoes_to_status_active() {
+    let (parent, v, cs) = class_vault("nostatus");
+    let note = v.join("courses/def-202.md");
+    std::fs::write(&note, "---\ntitle: \"DEF 202\"\nslug: def-202\nid: course_0000000202\n---\n\nInvented.\n").unwrap();
+    let lines = || std::fs::read_to_string(&note).unwrap().replace("\r\n", "\n").lines().filter(|l| l.starts_with("status")).map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(class_entry(&cs, "def-202")["status"], serde_json::Value::Null, "no status line: current");
+    let id = class_id(&cs, "def-202");
+
+    assert_eq!(set_status(&cs, &id, json!("archived"))["ok"], true);
+    assert_eq!(lines(), ["status: archived"]);
+    let rec = journal_records(&v).into_iter().find(|r| r["field"] == "status" && r["id"] == json!(id)).unwrap();
+    assert_eq!((&rec["old"], &rec["new"]), (&serde_json::Value::Null, &json!("archived")), "{rec}");
+    assert_eq!(class_entry(&cs, "def-202")["status"], "archived");
+
+    assert_eq!(set_status(&cs, &id, json!("active"))["ok"], true);
+    assert_eq!(lines(), ["status: active"], "Undo leaves status: active");
+    assert_eq!(class_entry(&cs, "def-202")["status"], "active", "which reads as current");
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// Test 4: on a class note, any status but `active` or `archived` is refused with the engine's
+/// words, the current state, and nothing written, to the note or the journal: by id, by path on a
+/// note with no `id:`, through `tasks/../courses/`, and (Windows) by a path in another case. `null`
+/// keeps its own error. A status sent with another field writes neither (review M4: the shape
+/// `KnowluKit.check` sends). A task still takes `done`.
+#[test]
+fn a_class_takes_only_active_or_archived_and_a_refusal_writes_nothing() {
+    let (parent, v, cs) = class_vault("refuse");
+    std::fs::write(v.join("courses/ghi-303.md"), "---\ntitle: \"GHI 303\"\nslug: ghi-303\nstatus: active\n---\n\nInvented.\n").unwrap();
+    let id = class_id(&cs, "abc-101");
+    let mut targets = vec![id.as_str(), "courses/ghi-303.md", "tasks/../courses/ghi-303.md", "tasks/../courses/abc-101.md"];
+    if cfg!(windows) {
+        targets.push("COURSES/GHI-303.MD");
+    }
+    for target in targets {
+        for (value, shown) in [(json!("done"), "\"done\""), (json!(""), "\"\""), (json!(3), "3")] {
+            let before = tree_bytes(&v);
+            let env = set_status(&cs, target, value.clone());
+            assert_eq!(env["ok"], false, "{target} {value}: {env}");
+            assert_eq!(env["error"], json!(format!("status on a class can only be \"active\" or \"archived\", not {shown}")), "{target}: {env}");
+            assert_eq!(env["state"]["schema"], 1, "a refusal carries the current state");
+            assert_eq!(tree_bytes(&v), before, "{target} {value}: nothing written");
+        }
+        let env = set_status(&cs, target, serde_json::Value::Null);
+        assert_eq!(env["error"], "status cannot be empty", "{target}: null keeps its own error");
+    }
+    let before = tree_bytes(&v);
+    let mut f = serde_json::Map::new();
+    f.insert("progress".into(), json!(100));
+    f.insert("status".into(), json!("done"));
+    let env = set_fields_inner(&cs, "today", &id, f).unwrap();
+    assert_eq!(env["ok"], false, "progress with status: {env}");
+    assert_eq!(env["error"], json!("status on a class can only be \"active\" or \"archived\", not \"done\""), "{env}");
+    assert_eq!(tree_bytes(&v), before, "progress with status: neither is written");
+    assert_eq!(class_entry(&cs, "abc-101")["status"], "active");
+    assert_eq!(class_entry(&cs, "ghi-303")["status"], "active");
+    let env = set_status(&cs, "tasks/get-to-know-knowlu.md", json!("done"));
+    assert_eq!(env["ok"], true, "a task still takes done: {env}");
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// Review M1 (contract-reviewer): `decide` writes `status` too, so it asks the same check before it
+/// writes. A verdict on a class note, by its id or by its path, is refused with the class's words
+/// and the current state, and nothing is written: no `status:` word but `active` or `archived`, no
+/// `decision_note:` line, no record.
+#[test]
+fn a_verdict_on_a_class_note_is_refused_and_writes_nothing() {
+    let (parent, v, cs) = class_vault("decide");
+    let id = class_id(&cs, "abc-101");
+    for target in [id.as_str(), "courses/abc-101.md"] {
+        for (verdict, until) in [("approved", None), ("rejected", None), ("snoozed", Some("2099-01-01".to_string()))] {
+            let before = tree_bytes(&v);
+            let env = decide_inner(&cs, "today", target, verdict, "", until).unwrap();
+            assert_eq!(env["ok"], false, "{target} {verdict}: {env}");
+            assert_eq!(env["error"], json!(format!("status on a class can only be \"active\" or \"archived\", not \"{verdict}\"")), "{target}: {env}");
+            assert_eq!(env["state"]["schema"], 1, "a refusal carries the current state");
+            assert_eq!(tree_bytes(&v), before, "{target} {verdict}: nothing written");
+        }
+    }
+    assert_eq!(class_entry(&cs, "abc-101")["status"], "active");
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// Test 8: an ended class never appears in Done, which lists tasks only; a task closed beside it
+/// does, so the list is being read.
+#[test]
+fn an_ended_class_never_appears_in_done() {
+    let (parent, _v, cs) = class_vault("done");
+    let id = class_id(&cs, "abc-101");
+    assert_eq!(set_status(&cs, &id, json!("archived"))["ok"], true);
+    let env = set_status(&cs, "tasks/get-to-know-knowlu.md", json!("done"));
+    assert_eq!(env["ok"], true, "{env}");
+    let closed = closed_tasks_inner(&cs).unwrap()["closed"].clone();
+    for (list, rows) in [("closed_this_week", &env["state"]["closed_this_week"]), ("closed_tasks", &closed)] {
+        let rows = rows.as_array().unwrap_or_else(|| panic!("{list}: {rows}"));
+        assert!(rows.iter().any(|r| r["path"] == "tasks/get-to-know-knowlu.md"), "{list}: {rows:?}");
+        assert!(rows.iter().all(|r| r["id"] != json!(id) && r["path"] != "courses/abc-101.md"), "{list}: {rows:?}");
+    }
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// Test 10: ending a class that is already ended writes no record and no byte, and is `ok`.
+#[test]
+fn ending_an_ended_class_again_writes_nothing() {
+    let (parent, v, cs) = class_vault("again");
+    let id = class_id(&cs, "abc-101");
+    assert_eq!(set_status(&cs, &id, json!("archived"))["ok"], true);
+    let before = tree_bytes(&v);
+    let env = set_status(&cs, &id, json!("archived"));
+    assert_eq!(env["ok"], true, "{env}");
+    assert_eq!(tree_bytes(&v), before, "no record and no byte");
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// Test 11: with a bad `config/actor.yaml`, End is refused with the reader's own named line, the
+/// current state, and nothing written.
+#[test]
+fn ending_a_class_with_a_bad_actor_file_is_refused_by_name_and_writes_nothing() {
+    let (parent, v, cs) = class_vault("bad-actor");
+    let id = class_id(&cs, "abc-101");
+    std::fs::write(v.join("config").join("actor.yaml"), "human_actor: alice\n").unwrap();
+    let before = tree_bytes(&v);
+    let env = set_status(&cs, &id, json!("archived"));
+    assert_eq!(env["ok"], false, "{env}");
+    let err = env["error"].as_str().unwrap();
+    assert!(err.starts_with("config/actor.yaml: ") && err.contains("\"alice\""), "{err}");
+    assert_eq!(err, knowlu_engine::journal::read_human_actor(&v).unwrap_err().to_string(), "the reader's own line");
+    assert_eq!(env["state"]["schema"], 1, "a refusal still carries the current state");
+    assert_eq!(tree_bytes(&v), before, "nothing written");
+    let _ = std::fs::remove_dir_all(&parent);
 }

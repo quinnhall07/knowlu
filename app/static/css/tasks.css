@@ -100,6 +100,11 @@ button.tk-nm:focus-visible { outline-offset: 2px; }
 .tk-empty[hidden] { display: none; }
 .tk-empty-h { font: 400 var(--t-title)/1.2 var(--display); letter-spacing: -.01em; color: var(--ink); }
 
+/* ---------- the foot of Done: Show earlier, or a quiet line when nothing is older ---------- */
+.tk-foot { display: flex; align-items: center; min-height: var(--h-tap); padding: 12px 8px 0; }
+.tk-foot[hidden] { display: none; }
+.tk-foot-h { font: 400 var(--t-small)/1.35 var(--sans); color: var(--ink-2); }
+
 /* ---------- a narrower page: the name above its figures, no column head ---------- */
 @container (max-width: 760px) {
   .tk-list { --tk-cols: var(--h-tap) minmax(0, 1fr) auto auto; }

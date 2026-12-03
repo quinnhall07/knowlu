@@ -297,7 +297,7 @@ fn commands_split_by_shell_and_console() {
     let shell = shell_commands();
     let console = console_commands();
     assert_eq!(shell.len(), 30, "run_shell keeps its 30 commands (note §6; v0.4.1 D9 adds checkout_offer)");
-    assert_eq!(console.len(), 73, "run_console keeps its 73 commands (plan §1; v0.4.1 D9 adds checkout_offer; v0.4.2 F-24 adds open_vault_folder)");
+    assert_eq!(console.len(), 78, "run_console keeps its 78 commands (plan §1; v0.4.1 D9 adds checkout_offer; v0.4.2 F-24 adds open_vault_folder; v0.4.3 T12 adds source_reads, update_times, set_update_times, export_vault and closed_tasks)");
     let mut sent = 0usize;
     for (f, text) in scripts() {
         let wizardish = f == "js/wizard.js" || f == "js/picker.js";

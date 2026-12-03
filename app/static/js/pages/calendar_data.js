@@ -13,7 +13,11 @@
                                         with no match it is neutral ("").
    KnowluCalData.unconfirmed(state, today)  today's S.the_day.blocks of kind "busy" that no commitment covers (the
                                         engine draws a confirmed commitment's own block too, labelled with its title);
-                                        A6: the_day is today only, so other days have none
+                                        A6: the_day is today only
+   KnowluCalData.later(state, date, occs)  a later day's timed S.calendar_events rows (F-08, v0.4.3 D1: the horizon
+                                        views carry every day after today, to the snapshot's end) that no occurrence
+                                        of occs covers, by the same rule as today's; a day before today has none
+   KnowluCalData.allDayOn(state, date)  the titles of that day's all-day S.calendar_events rows, for its Due lane
    KnowluCalData.accepted(state)        S.coming_up entries with accepted true (M3), each with its date and time
    KnowluCalData.dayLoad(state, date)   the hours a day needs: S.ahead.buckets' hours inside the fourteen buckets;
                                         beyond them, the summed hours of the open rows due that day; null before today or
@@ -92,6 +96,19 @@
       return { key: "busy|" + i + "|" + b.start, title: b.label || "", s: mins(b.start), e: mins(b.end), start: b.start, end: b.end };
     }).filter(function (b) { return b.s != null && b.e != null && b.e > b.s; });
   }
+  /* the engine has already left out an event with a drawn commitment's exact span; a row carries its title where a
+     block carries its label */
+  function later(state, date, occs) {
+    var on = list(occs);
+    return list(state && state.calendar_events).filter(function (r) {
+      return r.date === date && r.all_day !== true && !covered({ label: r.title, start: r.start, end: r.end }, on);
+    }).map(function (r, i) {
+      return { key: "busy|" + date + "|" + i + "|" + r.start, title: r.title || "", date: date, s: mins(r.start), e: mins(r.end), start: r.start, end: r.end };
+    }).filter(function (b) { return b.s != null && b.e != null && b.e > b.s; });
+  }
+  function allDayOn(state, date) {
+    return list(state && state.calendar_events).filter(function (r) { return r.date === date && r.all_day === true; }).map(function (r) { return r.title || ""; });
+  }
 
   function accepted(state) {
     return list(state && state.coming_up).filter(function (e) { return e.accepted === true; }).map(function (e) {
@@ -146,6 +163,6 @@
 
   window.KnowluCalData = {
     DAY_KEYS: DAY_KEYS, iso: iso, day: day, add: add, monday: monday, mins: mins, slotOf: slotOf, expand: expand,
-    unconfirmed: unconfirmed, accepted: accepted, dayLoad: dayLoad, dueOn: dueOn, lanes: lanes
+    unconfirmed: unconfirmed, later: later, allDayOn: allDayOn, accepted: accepted, dayLoad: dayLoad, dueOn: dueOn, lanes: lanes
   };
 })();
