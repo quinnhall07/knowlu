@@ -229,6 +229,11 @@ would send the VHL password there with no table edit and no review. So from v0.4
 - a `base_url` that fails is refused. The run's warning is `vhl: base_url host not allowed; nothing changed`, and
   discovery's error is `vhl: base_url host not allowed`. No request is made. For the sign-in signal it is a failure,
   not a login problem (D5.3);
+  - **Changed 2026-12-03** (the main session's wording choice, built as T3x; plan T3's row): on the path that reads
+    the login on the device, the check sits in `fetch_vhl_into`, before the login is read, and answers as a failed
+    fetch does. So that path's warning reads `vhl: fetch failed (base_url host not allowed); nothing changed`. The
+    account path's line and discovery's line are as written above. No new error kind was added (D5.3's two stand),
+    and the refusal ranks as a failure in the run's summary on both paths;
 - the check lives in `coursework.rs`, beside the three calls, as one `sites` function. `vhl.rs` is not touched.
 
 No config the app writes has a `base_url` (`scaffold.rs:558-613`), so no student's vault changes behaviour. The check
