@@ -1798,7 +1798,7 @@ pub fn collect(
 /// Substrings that mark a warning as a source- or run-level failure rather than a note about one
 /// item. `collect` and `load_coursework_config` own every phrase here, so this stays a closed set
 /// rather than a guess about arbitrary text.
-const FAILURE_MARKERS: [&str; 7] = [
+const FAILURE_MARKERS: [&str; 8] = [
     "session invalid",
     "fetch failed",
     "0 assignments parsed",
@@ -1810,6 +1810,8 @@ const FAILURE_MARKERS: [&str; 7] = [
     // markers here they collapse into `(+N more)` behind a benign per-item note.
     "the service is unavailable",
     "parse failed",
+    // v0.4.4 D2.1: the account path's refusal carries no other marker.
+    "base_url host not allowed",
 ];
 
 /// R-C1c-10 (R-C1c-final2 I1): the line `propose_map_cards` writes when it files a map card,
@@ -3522,7 +3524,7 @@ mod tests {
         for marker in FAILURE_MARKERS {
             assert!(rank_warnings(&[format!("x {marker} y")])[0].contains(marker));
         }
-        assert_eq!(FAILURE_MARKERS.len(), 7);
+        assert_eq!(FAILURE_MARKERS.len(), 8);
     }
 
     /// C2 Task 7 fix 1 (R-C2-E17 / I2): a server-side parse failure must rank ahead of a benign
@@ -3533,6 +3535,19 @@ mod tests {
         let warnings: Vec<String> = vec![
             "zybooks: Midterm Reflection: uncategorised; using default importance".to_string(),
             "vhl: parse failed (server timeout); nothing changed".to_string(),
+        ];
+        let ranked = rank_warnings(&warnings);
+        assert_eq!(ranked[0], warnings[1]);
+    }
+
+    /// v0.4.4 D2.1: the account path's refusal of a VHL `base_url` carries none of the other
+    /// markers, so without its own it ranks as a note, and a run-level note pushed before the site
+    /// loop (the timezone fallback) would take the summary's one slot and hide it behind `(+1 more)`.
+    #[test]
+    fn a_refused_base_url_warning_sorts_as_a_failure() {
+        let warnings: Vec<String> = vec![
+            "bad timezone 'Mars/Olympus' (no time zone found with key Mars/Olympus); using America/Chicago".to_string(),
+            "vhl: base_url host not allowed; nothing changed".to_string(),
         ];
         let ranked = rank_warnings(&warnings);
         assert_eq!(ranked[0], warnings[1]);
