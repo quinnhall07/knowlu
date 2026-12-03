@@ -2372,7 +2372,9 @@ pub const COURSE_SLOTS: usize = 16;
 pub struct CourseEntry {
     /// The note's `id:` when it is an opaque id (`ids::is_id`, as `write` reads a note's id): what
     /// the page calls `set_fields` with to end a class or make it current (v0.4.3 D9). A slug is
-    /// never an object id. A note made by hand has none until the next `rank` gives it one.
+    /// never an object id. A note made by hand has none until the next `rank` gives it one, and
+    /// of two entries whose notes carry one id neither has it until `rank` re-ids the later note
+    /// ([`courses`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     /// `slug:`, else the file stem: the key a task's `course:` names (read as `grades` reads it).
@@ -2398,6 +2400,9 @@ pub struct CourseEntry {
 /// the first in file-name order is the course and the other is skipped, as
 /// `commitments::active_courses` keeps one note per slug.
 ///
+/// * **Id** (v0.4.3 D9). The note's `id:` when it is an opaque id. An id two entries carry is left
+///   off both: a write resolves an id to the first note by path, so the control on a copied note's
+///   page would end the other class. `rank` re-ids the later note, and each then carries its own.
 /// * **Slot** (v0.4.3 D8, T-21: a class keeps the colour it first had). The classes are ordered by
 ///   the date [`COURSE_ORDER_FILE`] gives each slug (its note's first `create` record), then by
 ///   slug; a slug the file lacks goes after the dated ones, by slug, and with no file (or one that
@@ -2435,6 +2440,18 @@ pub fn courses(vault: &Path, l: &Loaded, today: Date) -> Vec<CourseEntry> {
         .collect();
     if entries.is_empty() {
         return entries;
+    }
+    // An id two entries carry (a note copied by hand, until `rank` re-ids the later one) resolves
+    // to the first note by path alone, so neither entry carries it and the page draws no control
+    // for either, as for a note with no id.
+    let mut carried: BTreeMap<String, usize> = BTreeMap::new();
+    for id in entries.iter().filter_map(|e| e.id.as_ref()) {
+        *carried.entry(id.clone()).or_default() += 1;
+    }
+    for entry in &mut entries {
+        if entry.id.as_ref().is_some_and(|id| carried[id] > 1) {
+            entry.id = None;
+        }
     }
     // D8: the dated classes by (first-create date, slug), then the rest by slug.
     let dates = read_course_order(vault);
@@ -6605,6 +6622,31 @@ mod courses_tests {
             }
             assert_eq!(keys, want, "{slug}: {e}");
         }
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    /// Review M2 (contract-reviewer): two class notes carrying one opaque id, as a note copied by
+    /// hand does until `rank` re-ids the later one, give two entries with no `id` key, because the
+    /// id resolves to the first note by path alone and the control on the other's page would write
+    /// it. A third note with its own id keeps it, and once `ensure_ids` has run both carry their own.
+    #[test]
+    fn two_class_notes_with_one_id_carry_no_id_until_one_is_re_idd() {
+        let v = course_vault("t15-copied-id");
+        put_course(&v, "abc-101", "id: course_0000000101\ntitle: \"ABC 101\"\nslug: abc-101\nstatus: active\n");
+        put_course(&v, "abc-102", "id: course_0000000101\ntitle: \"AAA 102\"\nslug: abc-102\nstatus: active\n");
+        put_course(&v, "def-202", "id: course_0000000202\ntitle: \"DEF 202\"\n");
+        let got = entries(&v);
+        for slug in ["abc-101", "abc-102"] {
+            assert!(entry(&got, slug).get("id").is_none(), "{slug}: one id on two notes is neither's: {}", entry(&got, slug));
+        }
+        assert_eq!(entry(&got, "def-202")["id"], "course_0000000202", "a note with its own id keeps it");
+
+        // `rank`'s repair (`cli::run` calls it): the later path gets a fresh id, the first keeps its own.
+        crate::ids::ensure_ids(&v, None);
+        assert_eq!(id_of(&v, "abc-101"), "course_0000000101");
+        let copy = id_of(&v, "abc-102");
+        assert!(crate::ids::is_id(&copy) && copy != "course_0000000101", "{copy}");
+        assert_eq!(id_of(&v, "def-202"), "course_0000000202");
         let _ = std::fs::remove_dir_all(&v);
     }
 
