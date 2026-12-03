@@ -178,6 +178,7 @@ const STUDENT_MARGIN: usize = 512;
 /// (`credentials.rs`'s credential store, `main.rs`'s message boxes, `profiles.rs`'s process wait);
 /// this uses two more of its own feature flags (`app/Cargo.toml`), not a new crate. Falls back to
 /// `%OS%` only if the call itself fails, which nothing on record ever does on real Windows.
+#[cfg(windows)]
 fn os_build() -> String {
     use windows::Wdk::System::SystemServices::RtlGetVersion;
     use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
@@ -189,6 +190,12 @@ fn os_build() -> String {
     } else {
         std::env::var("OS").unwrap_or_else(|_| "unknown".to_string())
     }
+}
+
+/// Off Windows: the system's name only (sources spec D8.3). What a Mac report says is v0.4.23's.
+#[cfg(not(windows))]
+fn os_build() -> String {
+    std::env::consts::OS.to_string()
 }
 
 /// The fixed pieces of `preview_text` assembled back into one string: the header (never trimmed —

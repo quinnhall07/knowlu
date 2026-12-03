@@ -128,7 +128,12 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
                 std::thread::spawn(move || {
                     use knowlu_engine::childproc::NoConsole;
                     open_vault_folder_from_tray(&vault, &logs, |dir| {
-                        let _ = std::process::Command::new("explorer.exe").no_console().arg(dir.as_os_str()).spawn();
+                        // Off Windows, `open <folder>` (sources spec D8.3); Windows is as it was.
+                        #[cfg(windows)]
+                        let opener = "explorer.exe";
+                        #[cfg(not(windows))]
+                        let opener = "open";
+                        let _ = std::process::Command::new(opener).no_console().arg(dir.as_os_str()).spawn();
                     });
                 });
             }
