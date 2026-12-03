@@ -150,6 +150,9 @@ reply would let a buggy or compromised server write a link through `coursework`.
   deleted the same way. No card is filed: `link` is not amendable (`engine/src/approvals.rs:43`), and a link is not worth
   a slot in the day's 15. `ingest`'s title and due date have the same unjournaled-edit gap today (`ingest.rs:831-867`);
   that gap is not this release's.
+- *(Changed 2026-12-02, wave 1's contract review, M2: the guard asks `Journal::human_set`, not `human_edited`. A human
+  `create` whose record holds the `link` key blocks the source as a human `set` does; a human `create` with no `link` key
+  leaves the link to the source. Commit `40c5feae`.)*
 - **One function decides, for both sources.** T2 writes `links::source_may_set_link(journal, id, on_disk) -> bool` in
   `links.rs`, not in `journal.rs`, which is on the contract list. It covers `human_edited` and the comparison of the disk
   with `latest_by_field`, including how a YAML value on disk compares with the journal's JSON value. `ingest` (T3) and
@@ -175,6 +178,8 @@ uses it when it reads, and the app's opener uses it before the shell call. A lin
 - the port is absent or `:443`; an empty port (`https://learn.zybooks.com:/x`) is refused;
 - the host, lowercased, is two or more labels of `[a-z0-9-]`, each 1 to 63 characters, none starting or ending with `-`,
   with no trailing dot, at most 253 characters, and a last label that is not all digits (so never an IP literal);
+  *(Changed 2026-12-02, wave 1's contract review, M1: a last label of `0x` followed by zero or more hex digits is refused
+  too, because the browser's URL parser reads it as a number; `links.rs`'s `host_ok`, commit `7379d41f`.)*
 - the whole link is under 2048 characters, the cap `external_url_allowed` uses (`app/src/account.rs:2349-2351`).
 
 This is the sources spec's rule for one URL (`docs/specs/2026-12-01-sources-in-the-console-design.md:221-228`, itself

@@ -1028,9 +1028,27 @@ deploy of `/ingest-ics` and the tag are steps that wait for Quinn's word (§9), 
 
 ## 13. T0 findings
 
-Not run yet. The main session appends them here after T0, as shapes only (P15): for each question in T0, a yes, a no,
+The main session appends T0's findings here, as shapes only (P15): for each question in T0, a yes, a no,
 or a pattern with every value replaced by a placeholder. A question T0 could not answer is written "not answered,
 default taken" with the default (§4 T0).
+
+**2026-12-02: T0's live read has not run; every question takes its default** (§4 T0, "If T0 cannot answer" and its end
+condition: T2 is built and reviewed on the lane). Why not run: the zyBooks and VHL reads need the sign-in forms filled
+through the page, which was refused once before and waits for Quinn's word (asked 2026-12-02, not yet answered), and no
+development or test account with a Blackboard or Canvas feed is at hand. A later answer that differs from a default
+becomes a small follow-up task on the lane (§4 T0).
+
+| Question | Answer | Default taken |
+|---|---|---|
+| U1, U5 | not answered | no code change: a feed item with no `URL` gets no Open, and an item on another host shows D10's sentence 1 |
+| U2 | not answered | D2.1's rewrite only on an exact match; any other `URL` is kept as given |
+| U3 | not answered | the book page only |
+| U4, U7 | not answered | D6's two exact VHL hosts (T2, commit `b86e4847`; `engine/tests/task_links.rs::a_third_subdomain_of_vhlcentral_com_is_refused` pins it). N7: P17 as written |
+| U9 | not answered | the query is dropped from feed links, after D2.1 has read it |
+
+Not a live read, and noted only for whoever runs T0: the repository's made-up Blackboard feed sample carries no `URL`
+property on any event (`engine/tests/fixtures/blackboard.ics`), which agrees with U1's default and proves nothing about
+a live feed.
 
 ## 14. What round 1 changed
 
@@ -1104,3 +1122,24 @@ Re-review: `docs/reports/2026-12-02-v047-plan-rereview.md`, the last round. Appl
 - **M1:** applied. Under U4 "varies", `links.rs` keeps `*.vhlcentral.com` as its own opening-only extra beside
   `sites.rs`'s rows, and `SITES` is unchanged (§2, T0, R2's quoted line, T2's U6 and U4 bullets, stop condition 10,
   ledger).
+
+## 16. What wave 1's review changed (2026-12-02)
+
+Wave 1 (T1a, T1b, T2) was read by `contract-reviewer` and `reviewer`, twice each: `docs/reports/2026-12-02-v047-wave1-review.md`
+and `docs/reports/2026-12-02-v047-wave1-recheck.md`. The code differs from this plan's and the spec's words in two places,
+both by a review finding, and one limit is recorded.
+
+- **The guard asks `Journal::human_set`, not `human_edited`** (contract review M2; commit `40c5feae`). Where §1 P9, the
+  §2 table's `source_may_set_link` row and §4 T2 say `human_edited`, read `human_set`. A human `create` whose record
+  holds the `link` key now blocks the source, as a human `set` does; a human `create` with no `link` key leaves the link
+  to the source (D4: a hand-made task still gets its link filled in). A human record holding `link: null` or `link: ""`
+  blocks the source too, because the test is whether the key is present; a human `set` of null is pinned
+  (`a_human_deletion_on_record_blocks_the_source`), the `create` form is not, and T9 says whether a case is owed.
+- **`host_ok` also refuses a last label of `0x` followed by zero or more hex digits** (contract review M1; commit
+  `7379d41f`). The browser's URL parser reads such a label as a number, so the host would be an IP literal. Spec D5 says
+  "not all digits"; the rule is now "does not end in a number as the browser reads one".
+- **Three refusal constants beyond §2's table** exist in `links.rs` for T7's tests to name: `REFUSED_NO_SUCH_TASK`,
+  `REFUSED_NOT_A_TASK`, `REFUSED_NO_LINK` (T2's ruling).
+- **A limit of T1a's line pins, for T9:** a `.link` read after `&&` or `||` inside a call's argument, on a line that
+  holds an `if (` earlier, still counts as a check (`if (x) { openIt(ok && row.link); }`). So T9's reviewer reads every
+  `.link` line in `details.js` and `lockin.js` by eye; the pins alone do not prove them.
