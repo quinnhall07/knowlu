@@ -491,9 +491,10 @@ fact. The settings panel is an **overlay** over a running console, and nothing i
   [...]}}`: `expected_status` drops a due time before `at` unless its `HH:MM` is in `was` (the times kept
   without a break since before the last day's saves). With no file nothing changes.
 - **Each source's last read is not in `runs_panel`.** The console's `source_reads` command
-  (`runs::source_reads`) reads `config/ingest.yaml` and the last 14 days (`SOURCE_READ_DAYS`) of run
+  (`runs::source_reads_at`) reads `config/ingest.yaml` and the last 14 days (`SOURCE_READ_DAYS`) of run
   records when Settings opens, never on the poll, and returns `{kind, id, last_read}` per source
-  (`coursework` zyBooks and VHL when enabled, `calendar` each feed with an address, `lms`). A source with
+  (`coursework` zyBooks and VHL when enabled, `calendar` each feed with an address, `lms` when the config
+  has an `ics_url` or the window holds an `ingest` run record). A source with
   no good read in the window has `last_read: null`; the rules for what counts as a read are on
   `source_reads_at`'s doc comment. Read only, and not part of `State`.
 
@@ -594,7 +595,7 @@ fact. The settings panel is an **overlay** over a running console, and nothing i
 - **The slot rule** (v0.4.3 D8, T-21: a class keeps the colour it first had, with no new field in the note). Course notes are ordered by the vault-local date of each note's first `create` journal record (the wizard writes one per class), then by slug; a note with no date goes after the dated ones, by slug. In that order the class at position *i* owns `c((i mod 16)+1)`.
   - An **active** class (status absent or `active`) whose own slot an earlier active class holds takes the next slot after it, wrapping from `c16` to `c1`, that no earlier active class holds. With no such slot it keeps its own and shares a colour, as the seventeenth class does.
   - An **ended** class always keeps its own slot and holds none, so ending a class moves no colour in a vault of sixteen classes or fewer. In a vault of more than sixteen, ending a class can move a later class that shares a colour into the slot it frees, and setting it back to `active` gives every colour back.
-  - Wizard-made classes share one creation date, so they stay in slug order and keep exactly the colours they had; a class added later sorts after and moves no other colour. A note made by hand has no `create` record and sorts after the dated ones.
+  - Wizard-made classes share one creation date, so they stay in slug order and keep exactly the colours they had; a class added later sorts after and moves no other colour. A note made by hand is undated only until `rank` next runs. That run's id pass stamps its `id`, and `detect_external` then journals an `op: create` for it (`via: external`, stamped with the file's modified time), so from then on the order file dates it and it sorts by that date, then slug, like any class added that day. A copied note that already has a valid `id` and an older modified time sorts by that older date. It stays undated, after the dated ones, only where `detect_external` does not run (no `system:migration` record, or a bad `config/actor.yaml`).
   - **Where the order comes from:** `rank` writes a generated `state/course-order.json`, `{slug: "YYYY-MM-DD"}` through `ledger::dumps_value`, from the whole-journal read it already makes, beside-and-renamed so a crash leaves the old file whole (`surface::write_course_order`; the date is read through the note's `id`, else its path). It writes nothing when `courses/` holds no note, so no fixture vault gets one. `courses()` reads that one small file on each page build and never the journal; a slug the file lacks goes after the dated ones, and with no file (or one that does not read) the order is slug order. The file is a cache: `rank` rebuilds it from the journal every run, so deleting it changes nothing after the next slot.
 - **Order:** `(title lowercased, title, slug)`, as `grades::course_grades` orders. This is the order of the array; the slot order above is separate.
 - **Omitted when empty.** A vault with no `courses/` notes serialises with no `courses` key, so every older output, the three surface references included, is byte-identical.
@@ -607,10 +608,10 @@ fact. The settings panel is an **overlay** over a running console, and nothing i
 
 - **Computed by:** `surface::calendar_events → state.calendar_events`, over the snapshot every view already loads (`WeekCalendar`, from `state/calendar.md`). It reads no new file and writes nothing.
 - **Row** (`CalendarEventRow`): `date` (the day it is listed on), `start` and `end` (`"HH:MM"`, `"00:00"` for an all-day event), `title`, `all_day`. Rows go day by day from tomorrow, each day in `events_on` order; an all-day event has a row on every day it covers.
-- **Which days:** `today+1` to `today+27` (`calfeed::HORIZON_DAYS`, 28, less today). The snapshot ends 28 days from its fetch, and nothing before today is listed because the snapshot does not hold it.
+- **Which days:** `today+1` to `today+27` (`calfeed::HORIZON_DAYS`, 28, less today). The snapshot ends 28 days from its fetch, and nothing before tomorrow is listed: the rows start at `today+1`, whatever an older snapshot still holds.
 - **Which events, day by day:** `the_day`'s own rule, applied to each later day *d*. A timed event is left out when it has exactly the unclamped span of a commitment active on *d* whose span reaches into *d*'s window (`WeekCalendar::window`); a commitment wholly outside the window hides nothing (NEW-1, as §3.7). So a later day draws as it will on the day itself. Today stays `the_day`'s, untouched.
 - **Only on the four horizon views** (`overdue`, `week`, `later`, `all`), the ones that carry `list`. It is a `Vec` skipped when empty (`skip_serializing_if`), so the `today` view and every rail-only view serialise with no `calendar_events` key and the three `surface-today-*.json` references are byte-identical. (`list` itself is an `Option` with no skip, which is why the new region is not shaped like it.) The Calendar page polls view `all`, so the region rides every `all` poll (Tasks, Calendar, Classes, the class page) and enters `revision`; the snapshot changes only when `rank` rewrites it.
-- **The page:** `app/static/js/pages/calendar_data.js` turns the rows into blocks (`later`) and Due-lane lines (`allDayOn`); `calendar.js` draws them as it draws today's unconfirmed busy time, and drops a busy item that sits inside a commitment occurrence with the same title.
+- **The page:** `app/static/js/pages/calendar_data.js` turns the rows into blocks (`later`, which drops a busy item that sits inside a commitment occurrence with the same title) and Due-lane lines (`allDayOn`); `calendar.js` draws them as it draws today's unconfirmed busy time.
 - **Left out:** days before today, days past the snapshot, and any control: the calendar is read-only.
 
 ---
@@ -924,6 +925,7 @@ are used for reads: before touching a region's write path, find its row.
 | Done, Show earlier (§3.13) | none — the command's own `closed` rows (120 days; `closed_this_week` keeps 7) | `closed_tasks` (read-only) | none |
 | The Calendar's later days (§3.18) | `calendar_events` (horizon views only) | — (read-only) | none |
 | Sources' read times (§3.14) | none — the command's own `sources` rows | `source_reads` (read-only) | none |
+| Settings, This computer: update times and Export (v0.4.3) | none — `update_times`' own `times` | `set_update_times` (one line of `config/runners.yaml` and `state/schedule-changed.json`; no journal record), `export_vault` (one zip outside the vault, after `pick_folder`) | none |
 | The wizard (§2) | none — the vault does not exist yet; `launch_state` supplies the timezone, the Documents path and the campus list | `create_vault`, `adopt_vault`, `restore_vault`, `apply_profile_settings`, `store_credentials`, `retarget_credentials`, `pick_folder`, `finish_onboarding` | none |
 | The picker (§2) | none — `launch_state`'s profile list | `adopt_vault`, `open_profile`, `pick_folder` | none |
 | The settings overlay (§2) | none — `settings_context` (vault path, version, profile name) plus `get_settings` | `set_settings`, `set_profile_name`, `pick_folder`, `copy_text`, `copy_diagnostics`, `backup_now`, `switch_profile` | none (`backup_now` fires none here for the same reason it fires none on the sync line) |

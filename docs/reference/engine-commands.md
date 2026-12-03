@@ -267,7 +267,7 @@ Moved verbatim out of `CLAUDE.md` on 2026-09-29 so the file every session loads 
   `state/schedule-changed.json`, `{"local": {"at": <UTC ts>, "was": [...]}}`, which the app writes when the
   student saves new update times (`runs::set_local_times`; no CLI flag): a due time before `at` is dropped
   unless its `HH:MM` is in `was`, so moving a time does not read as a missed run. With no file the output
-  is what it was. `runs::source_reads` (each source's last read, from the last 14 days of records) is a
+  is what it was. `runs::source_reads_at` (each source's last read, from the last 14 days of records; `source_reads` is the same at the wall clock) is the
   library function the app's `source_reads` command calls, and writes nothing. A human `--actor` (and `--opened-by`/`--closed-by`)
   defaults to the vault's token (`config/actor.yaml`; absent means `quinn`); `write` refuses a human
   actor that differs from it, and a bad file exits 2 writing nothing.

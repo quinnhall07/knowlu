@@ -36,19 +36,22 @@ Moved verbatim out of `CLAUDE.md` on 2026-09-29 so the file every session loads 
   same `existing_folder` check (`tray::open_vault_folder_from_tray`); on a refusal it opens nothing
   and writes one file, `logs/open-folder-<stamp>.txt` in the profile's app data, holding the
   refusal sentence alone. Settings' Open folder writes nothing.
-- **Five read and export commands** (v0.4.3; note `docs/specs/2026-12-01-v043-shown-design.md`). All in
+- **Five console commands: three reads, the update-times setter and Export** (v0.4.3; note `docs/specs/2026-12-01-v043-shown-design.md`). All in
   `app/src/commands.rs`, each an `_inner` function plus a thin wrapper, in the console's list and not the
-  wizard's (one `app/tests/handler_lists.rs` test each; `commands_split_by_shell_and_console` holds the
+  wizard's (one `app/tests/handler_lists.rs` test each; `ui_shell::commands_split_by_shell_and_console` holds the
   count at 78). Each answers `{ok, error, <key>}`.
   - `source_reads` (key `sources`; F-17) runs `runs::source_reads_at` on the console's clock under
-    `cs.lock` and writes nothing: one `{kind, id, last_read}` per source the vault's config names, from the
+    `cs.lock` and writes nothing: one `{kind, id, last_read}` per source the vault's config names, plus the LMS feed when the last 14 days
+    hold an `ingest` run record (a cloud vault's address is in the account), from the
     last 14 days of run records. Settings asks for it when it opens, never on the poll.
   - `update_times` (key `times`; F-23) answers the `local` runner's times as `config/runners.yaml` holds
     them, through the scheduler's own reader (`scheduler::local_runner`), even ones a save would refuse; a
     missing file or `local` entry is no times.
   - `set_update_times(times)` (key `times`; F-23) calls `runs::set_local_times` under `vault_io` then
     `cs.lock`. It accepts one to three `HH:MM` times from 00:00 to 23:59, no repeats, at least three hours
-    apart counting across midnight, and refuses anything else by name having written nothing. A save
+    apart counting across midnight, and refuses anything else by name having written nothing. It also
+    refuses, by name, a file it cannot edit in place: no `config/runners.yaml`, no `local` entry, a `times:`
+    that is not one bracketed line, or an edit that would change more than the times. A save
     replaces only the `times:` line (its own line ending kept, written beside and renamed over, because
     the scheduler re-reads the file every tick) and first writes the generated
     `state/schedule-changed.json` marker (`docs/surface/anatomy.md` §3.14). No journal record and no
