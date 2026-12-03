@@ -357,8 +357,8 @@ fn class_page_ends_a_class_and_makes_it_current() {
     assert!(stays.contains("\"Its \" + n + \" open tasks stay on your list.\""), "more: {stays}");
 
     let end = fn_body(&page, "function endClass(");
-    assert!(end.contains("staysText(ST ? dueRows(ST).length : 0)"), "the count is the rows Due lists: {end}");
-    let ask = end.find("if (!window.confirm(").expect("End asks first");
+    assert!(end.contains("var stays = staysText(ST ? dueRows(ST).length : 0);"), "the count is the rows Due lists: {end}");
+    let ask = end.find("if (!window.confirm(\"End this class?\" + (stays ? \" \" + stays : \"\"))) { return; }").expect("End asks first, and the question carries what stays");
     let write = end.find("writeStatus(id, { status: \"archived\" }, \"Ended\", { status: \"active\" });").expect("End is status archived, its Undo status active");
     assert!(ask < write, "the confirm comes before the write: {end}");
     let current = fn_body(&page, "function makeCurrent(");
@@ -370,6 +370,8 @@ fn class_page_ends_a_class_and_makes_it_current() {
     assert_eq!(page.matches("\"set_fields\"").count(), 1, "the page's one note write");
     let (held, sent, freed) = (set.find("BUSY = true;").expect("held"), set.find("KnowluData.call(").unwrap(), set.find("BUSY = false;").expect("freed"));
     assert!(held < sent && sent < freed, "the control is held from before the call until it answers: {set}");
+    assert!(set[held..sent].contains("drawStatus();"), "the held control is drawn before the call goes out: {set}");
+    assert!(set[freed..].contains("drawStatus();"), "and drawn free when the call answers: {set}");
     assert!(set.contains("KnowluKit.toast(KnowluKit.refusal(env), null, null, true)"), "a refusal is said: {set}");
     assert!(set.contains("var was = statusOf(KnowluData.state(), id);") && set.find("var was = ").unwrap() < sent, "the status on screen, read before the call: {set}");
     assert!(set.contains("var now = statusOf(env.state, id);"), "the status in the state the call returns: {set}");
