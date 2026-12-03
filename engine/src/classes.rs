@@ -267,6 +267,7 @@ fn already_there(vault: &Path, class: &NewClass) -> Option<String> {
 /// as the student with `write::create` (D3, D2.2), the batch first deduplicated by base slug (D3.3
 /// row 3, first wins, as setup does); then attach the tasks that arrived before their class, as
 /// [`term::ACTOR`] (D5.4). `student_ctx` is the console's context; the agent writes keep its `via`.
+/// When a note cannot be made, the notes made before it are attached before the error is returned.
 pub fn add(
     vault: &Path,
     ended: &[String],
@@ -274,6 +275,30 @@ pub fn add(
     today: Date,
     student_ctx: &WriteContext,
     journal: &mut Journal,
+) -> Result<Added, String> {
+    add_with(vault, ended, new, today, student_ctx, journal, crate::write::create)
+}
+
+/// What makes a note for [`add_with`]: `write::create`'s own signature.
+type Create = fn(
+    &Path,
+    &str,
+    &str,
+    &WriteContext,
+    &mut Journal,
+    Option<&serde_json::Value>,
+) -> Result<std::path::PathBuf, crate::write::WriteError>;
+
+/// [`add`], with the function that makes each note: `write::create`, or in a test one that fails
+/// part-way through a batch, as a disk error would.
+fn add_with(
+    vault: &Path,
+    ended: &[String],
+    new: &[NewClass],
+    today: Date,
+    student_ctx: &WriteContext,
+    journal: &mut Journal,
+    create: Create,
 ) -> Result<Added, String> {
     if new.is_empty() {
         return Err("no classes to add".to_string());
@@ -306,8 +331,12 @@ pub fn add(
         let title = human.or(Some(name).filter(|n| !n.is_empty())).unwrap_or(class.code.trim());
         let name = if name.is_empty() { title } else { name };
         let text = note_text(title, name, &slug, class.code.trim(), &label, ends);
-        crate::write::create(vault, &format!("courses/{slug}.md"), &text, student_ctx, journal, None)
-            .map_err(|e| format!("courses/{slug}.md: not made ({e})"))?;
+        if let Err(e) = create(vault, &format!("courses/{slug}.md"), &text, student_ctx, journal, None) {
+            // The notes already made get D5.4's attachment now: a retry reads them as already
+            // current, so it would never attach them.
+            attach(vault, &made, &term_ctx, journal, &mut out);
+            return Err(format!("courses/{slug}.md: not made ({e})"));
+        }
         made.push((slug.clone(), fragments(Some(&class.code), title)));
         by_base.insert(base, slug.clone());
         out.created.push(slug);
@@ -630,6 +659,37 @@ id: {id}
         assert_eq!(
             (text_of(&all[0], "op"), text_of(&all[0], "actor"), text_of(&all[0], "via"), text_of(&all[0], "path")),
             ("create", "student", "dashboard", "courses/qx-101.md")
+        );
+    }
+
+    #[test]
+    fn a_note_that_cannot_be_made_still_leaves_the_earlier_notes_their_tasks() {
+        // A retry reads the notes already made as current classes and never attaches them, so the
+        // failed `add` must (D5.4).
+        let v = vault("add-fails");
+        task(&v, "a-first", "task_00000000a1", "QX 101 Homework 1", "", "2027-01-20");
+        task(&v, "b-second", "task_00000000b2", "ZZ 200 Essay", "", "2027-01-20");
+        let mut journal = Journal::new(v.to_path_buf());
+        let new = [typed("QX 101"), typed("ZZ 200"), typed("WY 300")];
+        let failed = add_with(&v, &[], &new, today(), &student(), &mut journal, |vault, rel, text, ctx, journal, evidence| {
+            if rel == "courses/zz-200.md" {
+                return Err(crate::write::WriteError::Io("invented disk error".to_string()));
+            }
+            crate::write::create(vault, rel, text, ctx, journal, evidence)
+        });
+        assert_eq!(failed, Err("courses/zz-200.md: not made (invented disk error)".to_string()));
+        assert!(v.join("courses").join("qx-101.md").exists());
+        assert!(!v.join("courses").join("zz-200.md").exists() && !v.join("courses").join("wy-300.md").exists());
+        assert!(read(&v, "tasks/a-first.md").contains("\ncourse: \"qx-101\"\n"), "the note that was made has its task");
+        assert!(read(&v, "tasks/b-second.md").contains("\ncourse: \n"));
+        let all = records(&mut journal);
+        let ops: Vec<(&str, &str, &str)> = all.iter().map(|r| (text_of(r, "op"), text_of(r, "path"), text_of(r, "actor"))).collect();
+        assert_eq!(
+            ops,
+            [
+                ("create", "courses/qx-101.md", crate::journal::HUMAN_ACTOR),
+                ("set", "tasks/a-first.md", crate::term::ACTOR),
+            ]
         );
     }
 
