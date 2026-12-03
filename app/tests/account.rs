@@ -1269,7 +1269,7 @@ fn account_rs_reads_the_session_through_the_credential_interface() {
 /// D11 item 3 (D8.3): opening a URL is gated by system. On Windows it is today's code, `ShellExecuteW`
 /// and then `rundll32.exe`; anywhere else it is `open <url>`. The web-address check runs first on every
 /// system, and every `windows::` path in the file is inside the Windows half. No test opens anything:
-/// this reads the source, as the `explorer.exe` pin above does.
+/// this reads the source, as `explorer_exe_never_opens_a_url_again_but_still_opens_the_vault_folder` below does.
 #[test]
 fn opening_a_url_is_gated_by_system() {
     let src = std::fs::read_to_string("src/account.rs").expect("src/account.rs");
