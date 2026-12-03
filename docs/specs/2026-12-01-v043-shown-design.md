@@ -292,6 +292,10 @@ is now `64e6b302`, with every v0.4.2 small fix merged; what that moved is §8, i
     (re-review N1).
   - A class note made by hand has no `create` record and goes after. A vault with one may see its other classes go back
     to the colours they had before it was added.
+    *(Changed 2026-12-02, T17's review: in a wizard-made vault this holds only until `rank` next runs. That run gives the
+    note its `id` and journals an `op: create` for it, stamped with the file's modified time, so from then on the order
+    file dates it like any class added that day; `docs/surface/anatomy.md` §3.17 has the rule as the code runs it. A
+    `rank` test that pins it is owed, and is built on this branch before the lane's pull request.)*
   - A stored colour would be a new course-note field (vault format, Contract): rejected.
 - **What else changes with it:** `the_seventeenth_course_wraps_to_c1` (`surface.rs:5796-5812`) passes unchanged:
   seventeen active classes leave no free slot, so the seventeenth keeps c1. The slot rule's doc comments
