@@ -198,19 +198,27 @@ impl RunSummary {
     pub fn engine_failed(&self) -> bool { !self.engine_ok && self.reason.is_none() }
 }
 
-/// `KNOWLU_ENGINE_EXE` if set (and non-empty), else a `knowlu-engine.exe` sitting beside the running
-/// exe, else `Err` naming both places so a friend's bug report says exactly what to check.
+/// The engine's file name for an executable suffix (sources spec D9.1): `knowlu-engine.exe` on
+/// Windows, `knowlu-engine` where the suffix is empty. Pure, so both are tested on any machine.
+pub fn engine_file_name(exe_suffix: &str) -> String {
+    format!("knowlu-engine{exe_suffix}")
+}
+
+/// `KNOWLU_ENGINE_EXE` if set (and non-empty), else the engine (`engine_file_name` with this
+/// system's suffix: `knowlu-engine.exe` on Windows) sitting beside the running exe, else `Err`
+/// naming both places so a friend's bug report says exactly what to check.
 pub fn engine_exe() -> Result<PathBuf, String> {
     if let Ok(p) = std::env::var("KNOWLU_ENGINE_EXE") {
         if !p.is_empty() {
             return Ok(PathBuf::from(p));
         }
     }
-    let sibling = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("knowlu-engine.exe")));
+    let name = engine_file_name(std::env::consts::EXE_SUFFIX);
+    let sibling = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(&name)));
     match sibling {
         Some(p) if p.is_file() => Ok(p),
         Some(p) => Err(format!("engine not found: {} (or set KNOWLU_ENGINE_EXE)", p.display())),
-        None => Err("engine not found: no sibling knowlu-engine.exe and KNOWLU_ENGINE_EXE unset".into()),
+        None => Err(format!("engine not found: no sibling {name} and KNOWLU_ENGINE_EXE unset")),
     }
 }
 

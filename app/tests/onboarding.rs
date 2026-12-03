@@ -1430,7 +1430,8 @@ fn a_child_that_fails_outright_surfaces_its_exit_status_and_stderr_in_error() {
 /// anywhere: the vault path is a throwaway temp folder nothing has ever signed into.
 #[test]
 fn discover_coursework_against_the_real_engine_names_the_missing_credential() {
-    let exe = std::path::Path::new("../target/debug/knowlu-engine.exe");
+    let exe = format!("../target/debug/knowlu-engine{}", std::env::consts::EXE_SUFFIX);
+    let exe = std::path::Path::new(&exe);
     assert!(exe.is_file(), "{}: build it first (`cargo build -p knowlu-engine`)", exe.display());
     let _guard = ENGINE_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _seam = EngineExeSeam::set(exe.as_os_str());

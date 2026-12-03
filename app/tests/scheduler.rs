@@ -1,5 +1,5 @@
 use knowlu::commands::attach_scheduler;
-use knowlu::scheduler::{device_ok, engine_exe, entitlement_state, has_ics_url, ics_state, ingest_included, judge_plan, lock, mode, prune_logs, run_child, run_slot_inner, should_retry, slot_argv, IcsState, JudgePlan, LiveSlot, Scheduler};
+use knowlu::scheduler::{device_ok, engine_exe, engine_file_name, entitlement_state, has_ics_url, ics_state, ingest_included, judge_plan, lock, mode, prune_logs, run_child, run_slot_inner, should_retry, slot_argv, IcsState, JudgePlan, LiveSlot, Scheduler};
 use knowlu::state::{quit_flush, ConsoleState};
 use knowlu_engine::schedule::SchedulerMode;
 use serde_json::{json, Value};
@@ -349,9 +349,19 @@ fn engine_exe_prefers_the_env_override_and_names_both_places_when_missing() {
     assert_eq!(engine_exe().unwrap(), PathBuf::from(r"C:\somewhere\knowlu-engine.exe"));
     unsafe { std::env::remove_var("KNOWLU_ENGINE_EXE"); }
     match engine_exe() {
-        Ok(p) => assert!(p.ends_with("knowlu-engine.exe")),
-        Err(e) => assert!(e.contains("KNOWLU_ENGINE_EXE") && e.contains("knowlu-engine.exe"), "{e}"),
+        Ok(p) => assert!(p.ends_with(engine_file_name(std::env::consts::EXE_SUFFIX))),
+        Err(e) => assert!(e.contains("KNOWLU_ENGINE_EXE") && e.contains(&engine_file_name(std::env::consts::EXE_SUFFIX)), "{e}"),
     }
+}
+
+/// Sources spec D9.1 (M-20): the engine's file name is `knowlu-engine` plus the system's executable
+/// suffix, so a Mac looks for `knowlu-engine` and Windows for today's `knowlu-engine.exe`. Both
+/// suffixes are checked here on any machine, through the pure helper `engine_exe` builds the name
+/// with.
+#[test]
+fn the_engines_file_name_is_knowlu_engine_plus_the_systems_executable_suffix() {
+    assert_eq!(engine_file_name(".exe"), "knowlu-engine.exe", "Windows: today's name, byte for byte");
+    assert_eq!(engine_file_name(""), "knowlu-engine", "a Mac: no suffix");
 }
 
 #[test]

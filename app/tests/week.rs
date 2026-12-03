@@ -114,7 +114,8 @@ fn commitment_proposals_with_no_engine_is_an_empty_list_and_a_reason() {
 /// `student` on a vault that says so (the test below is the legacy half, on a vault with no file).
 #[test]
 fn commitments_confirm_on_a_student_vault_journals_the_student() {
-    let exe = Path::new("../target/debug/knowlu-engine.exe");
+    let exe = format!("../target/debug/knowlu-engine{}", std::env::consts::EXE_SUFFIX);
+    let exe = Path::new(&exe);
     let len = std::fs::metadata(exe).map(|m| m.len()).unwrap_or(0);
     assert!(len > 0, "{}: run `cargo build -p knowlu-engine -j 2` first (build.rs leaves a zero-byte placeholder)", exe.display());
     let _guard = ENGINE_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -133,7 +134,8 @@ fn commitments_confirm_on_a_student_vault_journals_the_student() {
 
 #[test]
 fn commitments_confirm_against_the_real_engine_sets_the_planning_day_as_the_student() {
-    let exe = Path::new("../target/debug/knowlu-engine.exe");
+    let exe = format!("../target/debug/knowlu-engine{}", std::env::consts::EXE_SUFFIX);
+    let exe = Path::new(&exe);
     let len = std::fs::metadata(exe).map(|m| m.len()).unwrap_or(0);
     assert!(len > 0, "{}: run `cargo build -p knowlu-engine -j 2` first (build.rs leaves a zero-byte placeholder)", exe.display());
     let _guard = ENGINE_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -166,7 +168,7 @@ fn commitments_confirm_against_the_real_engine_sets_the_planning_day_as_the_stud
 /// The built engine, or a failed assertion naming the build step (`app/build.rs` leaves a
 /// zero-byte placeholder at the same path).
 fn real_engine() -> PathBuf {
-    let exe = std::path::absolute("../target/debug/knowlu-engine.exe").unwrap();
+    let exe = std::path::absolute(format!("../target/debug/knowlu-engine{}", std::env::consts::EXE_SUFFIX)).unwrap();
     let len = std::fs::metadata(&exe).map(|m| m.len()).unwrap_or(0);
     assert!(len > 0, "{}: run `cargo build -p knowlu-engine -j 2` first (build.rs leaves a zero-byte placeholder)", exe.display());
     exe

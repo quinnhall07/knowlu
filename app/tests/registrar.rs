@@ -37,7 +37,8 @@ impl Drop for Gone {
 static ENGINE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn real_engine() -> std::sync::MutexGuard<'static, ()> {
-    let exe = Path::new("../target/debug/knowlu-engine.exe");
+    let exe = format!("../target/debug/knowlu-engine{}", std::env::consts::EXE_SUFFIX);
+    let exe = Path::new(&exe);
     let len = std::fs::metadata(exe).map(|m| m.len()).unwrap_or(0);
     assert!(len > 0, "{}: run `cargo build -p knowlu-engine -j 2` first (build.rs leaves a zero-byte placeholder)", exe.display());
     let guard = ENGINE_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
