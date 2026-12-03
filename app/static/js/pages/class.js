@@ -24,8 +24,15 @@
                  ever on an undo list. Nothing is drawn until grades_status has answered.
      Meets       your_week's commitments and office-hours proposals whose course matches this class (N7), less any that
                  has ended: each with its kind, where and when, in the engine's own words.
-   Three columns from 1000px of center (Due, Grade, Meets), one below (D6). Writes nothing of its own: the kit writes a
-   check; set_settings and grades_refresh are the app's settings and capture commands, never a note. */
+     the foot    one control, and only for an entry that carries an id (v0.4.3 D9; a note made by hand has none until
+                 the next rank): "End this class" on a current class (KnowluCourses.active), "Make current" on one that
+                 is not. End asks first, in one line that says how many open tasks stay (the rows Due lists). Each is
+                 set_fields {status} on the class's own id, "archived" to end and "active" to make current; the control
+                 is held while its call is out, and the toast offers Undo unless the state the call returns shows the
+                 status unchanged. The id rides data-course-id, never data-id: a class is not an observed object
+                 (KnowluKit.watchSeen), and no ui_event carries it.
+   Three columns from 1000px of center (Due, Grade, Meets), one below (D6). Its one note write is the class's status;
+   the kit writes a check; set_settings and grades_refresh are the app's settings and capture commands, never a note. */
 (function () {
   "use strict";
 
@@ -45,11 +52,12 @@
     '<div class="cp-body" id="cp-grade"></div></section>' +
     '<section class="cp-sec cp-meets" aria-labelledby="cp-meets-h"><div class="cp-line"><h2 class="cp-nm" id="cp-meets-h">Meets</h2><p class="cp-fig" id="cp-meets-fig"></p></div>' +
     '<div class="cp-body" id="cp-meets"></div></section>' +
-    "</div></div></div>";
+    '</div><div id="cp-status"></div></div></div>';
 
   var ROOT = null, ST = null, SLUG = "", WEEK = null, WEEK_READ = false, NOTE = "", UNPOLL = null, SEQ = 0;
   var GRADES_OPEN = null;   /* the slug whose breakdown the panel shows, else null */
   var GRADE_SIG = "", BREAKDOWN_SIG = "";   /* what the Grade and the breakdown were last drawn from */
+  var BUSY = false, STATUS_SIG = "";   /* a status write is out; what the foot's control was last drawn as */
 
   function $(id) { return document.getElementById(id); }
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
@@ -292,6 +300,62 @@
       '<span class="cp-mwn">' + h(m.when) + "</span></li>";
   }
 
+  /* ---- End this class, Make current (v0.4.3 D9) ---- */
+  /* the status of the entry whose id this is, in a state's S.courses ("" for none set); null with no such entry */
+  function statusOf(st, id) {
+    var list = st && Array.isArray(st.courses) ? st.courses : [];
+    for (var i = 0; i < list.length; i++) { if (list[i].id === id) { return String(list[i].status == null ? "" : list[i].status); } }
+    return null;
+  }
+  /* what the confirm says stays: the class's open tasks, as Due lists them; nothing to say with none */
+  function staysText(n) {
+    if (!n) { return ""; }
+    return n === 1 ? "Its 1 open task stays on your list." : "Its " + n + " open tasks stay on your list.";
+  }
+  /* one control, and only for an entry with an id: End on a current class, Make current on one that is not */
+  function statusHtml(k) {
+    if (!k || !k.id) { return ""; }
+    var on = KnowluCourses.active(k);
+    return '<div class="cp-gl"><button class="obtn" type="button" data-course-id="' + h(k.id) + '"' + (BUSY ? " disabled" : "") +
+      (on ? " data-course-end>End this class" : " data-course-current>Make current") + "</button></div>";
+  }
+  /* redrawn only when it changed, so a repaint leaves the keyboard's focus on it */
+  function drawStatus() {
+    if (!ROOT) { return; }
+    var html = statusHtml(KnowluCourses.of(SLUG));
+    if (html === STATUS_SIG) { return; }
+    STATUS_SIG = html;
+    $("cp-status").innerHTML = html;
+  }
+  /* the one write: set_fields {status} on the class's own id, the control held while the call is out. A refusal is
+     said. A press (say) gets a toast with Undo, the other word written the same way and quietly; a write of the word
+     already there is a no-op (no record, no byte), seen as the entry's status in the state the call returns against
+     the one on screen before it, and then no Undo is offered. */
+  function writeStatus(id, fields, say, undo) {
+    var was = statusOf(KnowluData.state(), id);
+    BUSY = true;
+    drawStatus();
+    KnowluData.call("set_fields", { id: id, fields: fields }).then(function (env) {
+      BUSY = false;
+      drawStatus();
+      var next = say && ROOT ? ROOT.querySelector("[data-course-id]") : null;
+      if (next) { next.focus(); }
+      if (!env || !env.ok) { KnowluKit.toast(KnowluKit.refusal(env), null, null, true); return; }
+      if (!say) { return; }
+      var now = statusOf(env.state, id);
+      if (now === null || now === was) { KnowluKit.toast(say); return; }
+      KnowluKit.toast(say, "Undo", function () { writeStatus(id, undo); });
+    });
+  }
+  function endClass(id) {
+    var stays = staysText(ST ? dueRows(ST).length : 0);
+    if (!window.confirm("End this class?" + (stays ? " " + stays : ""))) { return; }
+    writeStatus(id, { status: "archived" }, "Ended", { status: "active" });
+  }
+  function makeCurrent(id) {
+    writeStatus(id, { status: "active" }, "Made current", { status: "archived" });
+  }
+
   /* ---- the page ---- */
   function drawHead() {
     var k = KnowluCourses.of(SLUG);
@@ -322,6 +386,7 @@
     $("cp-due").innerHTML = (ST ? dueHtml(rows, doneRows(ST)) : "");
     drawGrade();
     drawMeets();
+    drawStatus();
   }
   function readWeek() {
     var seq = SEQ;
@@ -340,6 +405,10 @@
     var show = t.closest("[data-grades-show]");
     if (show) { setHidden(false, show); return; }
     if (t.closest("[data-grades-open]")) { KnowluPanel.open("grades", SLUG); return; }
+    var end = t.closest("[data-course-end]");
+    if (end) { endClass(end.getAttribute("data-course-id")); return; }
+    var current = t.closest("[data-course-current]");
+    if (current) { makeCurrent(current.getAttribute("data-course-id")); return; }
     var open = t.closest("[data-open]");
     if (open) { KnowluPanel.open("task", open.getAttribute("data-open")); }
   }
@@ -355,6 +424,7 @@
       WEEK_READ = false;
       NOTE = "";
       GRADE_SIG = "";
+      STATUS_SIG = "";
       ROOT.addEventListener("click", onClick);
       draw();
       readWeek();
