@@ -4,24 +4,25 @@ Moved verbatim out of `CLAUDE.md` on 2026-09-29 so the file every session loads 
 `CLAUDE.md` keeps the rules; this file keeps the reference. Recount before quoting a number.
 
 - `app/src/commands.rs` computes nothing itself; every vault write goes through the engine's `write`
-  with `console_ctx(vault)` (`via: "dashboard"`; the actor is the vault's own token, read from `config/actor.yaml` on every write, and a bad file is the command's named `error` with nothing written). **Tauri commands, recounted 2026-12-01 by the same script (v0.4.2's F-24 added `open_folder::open_vault_folder` to the console list only: 73 / 30 / 92); earlier, 2026-11-21 (v0.4.1 added `account::checkout_offer` to both lists, one command in two windows: 72 / 30 / 91; the 2026-10-21 count was 71 / 29 / 90); earlier, 2026-10-03 (email forwarding: ten `mail::` commands; the 2026-10-01 recount gave 60 / 29 / 79; the 2026-09-30 recount, M2 editing after Gmail connect and M1 grades merged in, gave 59 / 29 / 78; the
+  with `console_ctx(vault)` (`via: "dashboard"`; the actor is the vault's own token, read from `config/actor.yaml` on every write, and a bad file is the command's named `error` with nothing written). **Tauri commands, recounted 2026-12-02 by the same script (v0.4.3 added `commands::source_reads`, `update_times`, `set_update_times`, `export_vault` and `closed_tasks` to the console list only: 78 / 30 / 97); earlier, 2026-12-01 (v0.4.2's F-24 added `open_folder::open_vault_folder` to the console list only: 73 / 30 / 92); earlier, 2026-11-21 (v0.4.1 added `account::checkout_offer` to both lists, one command in two windows: 72 / 30 / 91; the 2026-10-21 count was 71 / 29 / 90); earlier, 2026-10-03 (email forwarding: ten `mail::` commands; the 2026-10-01 recount gave 60 / 29 / 79; the 2026-09-30 recount, M2 editing after Gmail connect and M1 grades merged in, gave 59 / 29 / 78; the
   merge-time recount gave 54 / 29 / 73, the 2026-09-29 one 47 / 29 / 66)** (by script,
   over the two `generate_handler!` lists in `app/src/main.rs`; C3′ added none):
-  the console window registers **73** (2026-12-01; 72 on 2026-11-21; the 2026-10-21 recount, **71**, was by the same script when L7, carrying L4, merged into p3-registrar: L4 added `account::privacy_status` and `account::accept_privacy` to the console list, where the L4 branch alone counted 68 / 29 / 87; on 2026-10-20 main's runtime removal took out the four `inference` commands and the UA registrar added three `registrar::` ones, `open_registrar_window`, `capture_registrar` and `close_registrar_window`; the earlier build-up: email forwarding added the ten `mail::` commands; phase 2 added `answer_card`, `commitment_proposals`,
+  the console window registers **78** (2026-12-02; 73 on 2026-12-01; 72 on 2026-11-21; the 2026-10-21 recount, **71**, was by the same script when L7, carrying L4, merged into p3-registrar: L4 added `account::privacy_status` and `account::accept_privacy` to the console list, where the L4 branch alone counted 68 / 29 / 87; on 2026-10-20 main's runtime removal took out the four `inference` commands and the UA registrar added three `registrar::` ones, `open_registrar_window`, `capture_registrar` and `close_registrar_window`; the earlier build-up: email forwarding added the ten `mail::` commands; phase 2 added `answer_card`, `commitment_proposals`,
   `commitments_confirm`, `your_week`, `preview_window`; M1 added `grades::grades_status`,
   `grades_connect`, `grades_refresh`, `grades_forget`; Gmail connect added `account::google_status`,
   `account::google_connect` and `account::google_disconnect`; M2 added `set_body`, `profile`, `set_preferences`, `set_interests` and
   `dropped_events`; events added `remove_lane_date`), the vault-less picker/wizard window **30**
   (C2's hand-off H9 phase (a) added `account::google_connect_url`, `account::google_connected`,
   `account::open_external`; C1b's H1 removed `account::sign_up` and `account::sign_in` with the
-  password and added `account::google_sign_in` to both lists) — **92** distinct (2026-12-01; the two lists share 11 names). Commands live
+  password and added `account::google_sign_in` to both lists) — **97** distinct (2026-12-02; 92 on 2026-12-01; the two lists share 11 names). Commands live
   beside the module they serve (`commands.rs`, `week.rs`, `onboarding.rs`, `account.rs`,
   `report.rs`, `lms_link.rs`, `mail.rs`, `registrar.rs`, `grades.rs`, `open_folder.rs`), never all in one file. **Thirteen** mutate notes (`set_fields`, `set_body`, `set_preferences`, `set_interests`,
   `create_task`, `delete_note`, `decide`, `answer_card`, `commitments_confirm`, `close_info`,
   `open_issue`, `resolve_issue`, `sync` — the last applies another desktop's writes through `write`
   and can file a `kind: amend` card); `set_fields` edits a commitment's `kind`/`level` only as
-  `commitments::check_console_edit` allows; `backup_now` is the one command that moves the vault
-  without writing a note; `ui_event` writes the `state/events-ui/` ledger; everything else touches
+  `commitments::check_console_edit` allows; `backup_now` moves the vault without writing a note;
+  `set_update_times` rewrites one line of `config/runners.yaml` and writes `state/schedule-changed.json`,
+  and `export_vault` writes one zip outside the vault, neither a note; `ui_event` writes the `state/events-ui/` ledger; everything else touches
   app data, `profiles.json`, the clipboard, the process or the updater — never a note. Recount
   before quoting a number.
 - **Settings' Open folder** (v0.4.2, F-24; console list only). `open_folder::open_vault_folder` takes
@@ -35,6 +36,37 @@ Moved verbatim out of `CLAUDE.md` on 2026-09-29 so the file every session loads 
   same `existing_folder` check (`tray::open_vault_folder_from_tray`); on a refusal it opens nothing
   and writes one file, `logs/open-folder-<stamp>.txt` in the profile's app data, holding the
   refusal sentence alone. Settings' Open folder writes nothing.
+- **Five read and export commands** (v0.4.3; note `docs/specs/2026-12-01-v043-shown-design.md`). All in
+  `app/src/commands.rs`, each an `_inner` function plus a thin wrapper, in the console's list and not the
+  wizard's (one `app/tests/handler_lists.rs` test each; `commands_split_by_shell_and_console` holds the
+  count at 78). Each answers `{ok, error, <key>}`.
+  - `source_reads` (key `sources`; F-17) runs `runs::source_reads_at` on the console's clock under
+    `cs.lock` and writes nothing: one `{kind, id, last_read}` per source the vault's config names, from the
+    last 14 days of run records. Settings asks for it when it opens, never on the poll.
+  - `update_times` (key `times`; F-23) answers the `local` runner's times as `config/runners.yaml` holds
+    them, through the scheduler's own reader (`scheduler::local_runner`), even ones a save would refuse; a
+    missing file or `local` entry is no times.
+  - `set_update_times(times)` (key `times`; F-23) calls `runs::set_local_times` under `vault_io` then
+    `cs.lock`. It accepts one to three `HH:MM` times from 00:00 to 23:59, no repeats, at least three hours
+    apart counting across midnight, and refuses anything else by name having written nothing. A save
+    replaces only the `times:` line (its own line ending kept, written beside and renamed over, because
+    the scheduler re-reads the file every tick) and first writes the generated
+    `state/schedule-changed.json` marker (`docs/surface/anatomy.md` §3.14). No journal record and no
+    `note_write`: the file is not a note and never syncs. It answers the times as the file now holds them.
+  - `export_vault(dest)` (key `path`; F-25) calls `backup::export` into the folder the page picked with
+    `onboarding::pick_folder`, dated on the console's clock, under `vault_io`. A `dest` that is not an
+    absolute path is refused ("Choose a folder to export to."), and so is a folder inside the vault. The
+    zip is `Knowlu export <date>.zip` (` (2)`, ` (3)` when the name is taken, never overwritten) and holds
+    the note folders (`ids::NOTE_FOLDERS`) and `profile/`, never `config/` or `state/` (a vault with no
+    account keeps its feed addresses in `config/ingest.yaml`) and never an approval card of a
+    `commitments::LOCAL_CARD_KINDS` kind. A backup (`snapshot`) is different: it goes to the student's own
+    storage and copies both.
+  - `closed_tasks` (key `closed`; F-20) runs `surface::closed_tasks` on the console's clock under
+    `cs.lock` and writes nothing: the tasks closed in the last 120 days in `closed_this_week`'s row shape,
+    Undo included. Tasks, Done asks for it from **Show earlier**, never on the poll.
+  - `set_fields` gained a check, not a command: on a class note (a file directly in `courses/`) the
+    field `status` takes only `active` or `archived` (`commitments::check_course_status`); any other
+    value is refused by name before the engine is asked.
 - **The UA registrar (commitment model phase 3; spec `docs/specs/2026-09-26-commitment-model-phase3-design.md`).**
   Three console commands in `app/src/registrar.rs`, none in the wizard's list. `open_registrar_window`
   opens `lms_link`'s incognito, capability-less sign-in window on the school's registrar

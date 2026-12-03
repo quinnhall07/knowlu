@@ -424,9 +424,16 @@ fact. The settings panel is an **overlay** over a running console, and nothing i
 ### 3.13 CLOSED THIS WEEK
 
 - **Answers:** what got finished, and did I do it or did the system?
-- **Computed by:** `surface::closed_this_week → state.closed_this_week`, from the journal —
-  `progress → 100`, `status → done|archived`, or `op: delete`, last 7 days. One row per note, in
-  the order of each note's latest close.
+- **Computed by:** `surface::closed_within → state.closed_this_week`, from the journal —
+  `progress → 100`, `status → done|archived`, or `op: delete`, last 7 days
+  (`CLOSED_THIS_WEEK_DAYS`; `closed_within(vault, now, days, journal)` takes the span as an argument).
+  One row per note, in the order of each note's latest close.
+- **Show earlier** (v0.4.3, F-20). `State` keeps its 7 days: reading more of the journal on every poll
+  would cost more than anything else in it. The same function, run over `CLOSED_TASKS_DAYS` (120, a
+  16-week term) by `surface::closed_tasks`, answers the console's `closed_tasks` command: the same row
+  shape, Undo included, read only. Tasks, Done calls it from **Show earlier** at its foot and never on
+  the poll; while the earlier list is up it asks again when the week's closes change or after an Undo.
+  A vault that has nothing earlier reads "Nothing closed earlier."
 - **Tasks only** (v0.4.2, S-02/H-13/F-19): a closing record's path is followed through any later
   `move` or `delete` of a listed note, and the note is read where it lives now. It is listed only
   when it sits under `tasks/` or `archive/`, is a task by `ids::kind_for` (never an approval card, a
@@ -472,6 +479,23 @@ fact. The settings panel is an **overlay** over a running console, and nothing i
 - **The warnings block concatenates two sources, in order: `runs_panel.warnings` then the
   page-wide `state.warnings`** (Task 1's warnings channel) — a run-specific warning and a
   general one render in the same block rather than needing two.
+- **`ingest` has a run record of its own** (v0.4.3, F-17). Once its fetch has returned it writes a
+  `start`, one step named `lms` (it names no school) and an `end` under the runner name `ingest`: ok for
+  a parsed feed, WARN for a failed fetch (exit 1 as before; the message is the printed line). It writes
+  nothing when there was nothing to read (an unreadable config, no address and no account, or an account
+  with no LMS feed). So `recent` lists `ingest` runs, and a WARN one is an amber row and adds one to
+  `warn_count`. Nothing in `config/runners.yaml` names `ingest`, so `expected` never lists it as missing.
+- **A saved update time does not read as a miss** (v0.4.3, F-23). `expected_status` builds the last 24
+  hours of due times from the **current** times, so moving a time would leave an owed run "missing".
+  Saving times writes a generated `state/schedule-changed.json`, `{"local": {"at": <UTC ts>, "was":
+  [...]}}`: `expected_status` drops a due time before `at` unless its `HH:MM` is in `was` (the times kept
+  without a break since before the last day's saves). With no file nothing changes.
+- **Each source's last read is not in `runs_panel`.** The console's `source_reads` command
+  (`runs::source_reads`) reads `config/ingest.yaml` and the last 14 days (`SOURCE_READ_DAYS`) of run
+  records when Settings opens, never on the poll, and returns `{kind, id, last_read}` per source
+  (`coursework` zyBooks and VHL when enabled, `calendar` each feed with an address, `lms`). A source with
+  no good read in the window has `last_read: null`; the rules for what counts as a read are on
+  `source_reads_at`'s doc comment. Read only, and not part of `State`.
 
 ### 3.15 SCHEDULE ("Your week")
 
@@ -502,14 +526,15 @@ fact. The settings panel is an **overlay** over a running console, and nothing i
 - **Answers:** how am I doing in each course, and what is still to be graded? It is a strip on
   Today, **not a page**: the earlier "Grades" page (projected term GPA, needed-on-remainder) is gone,
   and term and cumulative GPA are a later phase (grades spec §12).
-- **Computed by:** `grades::course_grades → state.grades`, from the `grades/` notes and
-  `state/grades.json`; pure, and it writes nothing. A grade never enters `rank`.
+- **Computed by:** `grades::course_grades(vault, now) → state.grades`, from the `grades/` notes and
+  `state/grades.json`; pure, and it writes nothing. A grade never enters `rank`. `now` is the vault-local
+  wall time (v0.4.3), which decides what is missed for `reach` below.
 - **Absent, not empty:** `grades` is omitted from the payload when no course has grade notes
   (`skip_serializing_if`), so a vault that never connected serialises exactly as before and the
   three `surface-today-*.json` references are byte-identical.
 - **Per course** (`CourseGrade`), in the order of the course notes' titles: `course` (slug), `title`,
   `pct`, `basis`, `letter`, `family`, `earned`, `possible`, `graded`, `items`, `pending`,
-  `fetched_at`, `entries`. **`basis: overall`** when the course's `kind: overall` note is graded with
+  `fetched_at`, `entries`, then `reach` and `categories` (both left out when empty, below). **`basis: overall`** when the course's `kind: overall` note is graded with
   `possible > 0` (the ring shows Blackboard's own number); **`points`** otherwise (Σ score ÷ Σ
   possible over graded, counted items); **`none`** with `pct`, `letter` and `family` null when nothing
   is graded. `earned` and `possible` are the points-so-far sums whatever the basis, so an `overall`
@@ -520,7 +545,32 @@ fact. The settings panel is an **overlay** over a running console, and nothing i
   and the overall column are not entries.
 - **`fetched_at`** is the strip's "updated 2 h ago", read from `state/grades.json`; a missing or
   unreadable file leaves it null and nothing else changes.
-- **Left out:** any ranking weight, GPA and a per-course scale until a syllabus supplies one.
+- **`reach`, "Needed on the rest"** (v0.4.3, F-12). What the items not graded yet must average for each
+  letter, from points; left out (`skip_serializing_if`) when it cannot be worked out: basis `overall` or
+  `none`, nothing graded that counts, or no counting item left worth more than 0. Pure over the same
+  notes (`grades::reach`).
+  - **Left:** `needs-grading` and `in-progress` (turned in, waiting for a mark), and `not-submitted` whose
+    `due` has not passed. **Missed:** `not-submitted` whose `due` (vault-local wall time) is before `now`;
+    it counts as possible points with 0 earned, never as left. An item with no `due`, or one that does not
+    read, is not yet due. `exempt`, `removed`, an item that does not count and one worth 0 or with no
+    possible points never count.
+  - **The sum.** E is the points earned over graded counting items; P the points possible over those
+    plus the missed ones; R the points possible over the items left. The need for each floor *f* of the
+    default scale is (*f*·(P+R)/100 − E) ÷ R × 100, tested unrounded.
+  - **Carries:** `remaining` (items left), `missed` (0 when none), `letters` (a `{letter, need}` for each
+    need above 0 and at most 100, highest first, at most four, `need` to 0.1) and `secured` (the highest
+    letter whose need is 0 or less; the key is left out when none is). The ring still counts graded
+    items only; only this entry counts missed work.
+- **`categories`** (v0.4.3, F-13). One `{category, earned, possible, pct}` per category named by an item
+  that counts and is not `removed`, in byte order of the name, unweighted: `earned` and `possible` are
+  summed over its graded items worth more than 0 (to two places), `pct` is their percent, `null` when none
+  is graded (the page reads "Not graded"). A missed item is in no average. An item with no category is
+  left out of this list and still counts toward the class's grade. Shown whatever the basis; left out when
+  empty. The page draws it, and `reach` under it, on the class page; both are hidden with every other
+  figure when the student hides grades.
+- **Left out:** any ranking weight, GPA and a per-course scale until a syllabus supplies one. Weighted
+  category shares and a weighted "Needed on the rest" are v0.4.12's (the roadmap's release table), not built. Neither
+  `reach` nor `categories` can move a reference: no fixture vault has a `grades/` note.
 
 ---
 
@@ -529,18 +579,39 @@ fact. The settings panel is an **overlay** over a running console, and nothing i
 **The question it answers:** which classes does the student have, what colour is each, and how is each doing? The sidebar, the domain row, the Classes list and every class colour read it, so no page derives a slot or a code of its own.
 
 - **Where it comes from:** `surface::courses`, one entry per readable `courses/*.md` note, serialised as the top-level `courses` array of every view's payload. It reads only.
-- **Entry fields**, all always present (`null` or `[]` when there is nothing):
+- **Entry fields**, all always present (`null` or `[]` when there is nothing) except `id`:
+  - `id` (v0.4.3): the note's own `id:` when it is an opaque id (`ids::is_id`), the object id the page
+    calls `set_fields` with to end a class or make it current. The key is skipped when the note has none
+    (a note made by hand has none until `rank`'s id pass stamps one), so such an entry keeps the older
+    key set. A slug is never an object id;
   - `slug`: `slug:`, else the file stem (the key a task's `course:` names);
   - `title`: `title:`, else the slug (the code, "ABC 101");
   - `name`: `name:`, the school's own name, or `null`;
-  - `status`: `status:` trimmed, or `null` (absent or blank reads as active, as `commitments::active_courses` reads it);
-  - `slot`: `c1` to `c16`, the course's position in slug (byte) order, wrapping after sixteen. By slug, not title, because a title can be edited; so up to sixteen classes get distinct colours, and the page's `--c1` to `--c16` follow it;
+  - `status`: `status:` trimmed, or `null` (absent or blank reads as active, as `commitments::active_courses` reads it). On a class note `set_fields` takes only `active` or `archived` (v0.4.3 D9, "End this class": unquoted, one `set` record; any other word is refused by name and nothing is written, `commitments::check_course_status`). The page has no control that sends it yet;
+  - `slot`: `c1` to `c16`, the colour the class first had, by the rule below, so up to sixteen classes get distinct colours, and the page's `--c1` to `--c16` follow it;
   - `standing`: the vault-wide status word's rule over this course's open tasks alone, or `null` with none;
   - `codes`: the compact codes `commitments::code_table` maps to this slug, in its sorted order. The table's warnings (a code two courses claim) stay where `code_table`'s other callers put them.
-- **Order:** `(title lowercased, title, slug)`, as `grades::course_grades` orders.
+- **The slot rule** (v0.4.3 D8, T-21: a class keeps the colour it first had, with no new field in the note). Course notes are ordered by the vault-local date of each note's first `create` journal record (the wizard writes one per class), then by slug; a note with no date goes after the dated ones, by slug. In that order the class at position *i* owns `c((i mod 16)+1)`.
+  - An **active** class (status absent or `active`) whose own slot an earlier active class holds takes the next slot after it, wrapping from `c16` to `c1`, that no earlier active class holds. With no such slot it keeps its own and shares a colour, as the seventeenth class does.
+  - An **ended** class always keeps its own slot and holds none, so ending a class moves no colour in a vault of sixteen classes or fewer. In a vault of more than sixteen, ending a class can move a later class that shares a colour into the slot it frees, and setting it back to `active` gives every colour back.
+  - Wizard-made classes share one creation date, so they stay in slug order and keep exactly the colours they had; a class added later sorts after and moves no other colour. A note made by hand has no `create` record and sorts after the dated ones.
+  - **Where the order comes from:** `rank` writes a generated `state/course-order.json`, `{slug: "YYYY-MM-DD"}` through `ledger::dumps_value`, from the whole-journal read it already makes, beside-and-renamed so a crash leaves the old file whole (`surface::write_course_order`; the date is read through the note's `id`, else its path). It writes nothing when `courses/` holds no note, so no fixture vault gets one. `courses()` reads that one small file on each page build and never the journal; a slug the file lacks goes after the dated ones, and with no file (or one that does not read) the order is slug order. The file is a cache: `rank` rebuilds it from the journal every run, so deleting it changes nothing after the next slot.
+- **Order:** `(title lowercased, title, slug)`, as `grades::course_grades` orders. This is the order of the array; the slot order above is separate.
 - **Omitted when empty.** A vault with no `courses/` notes serialises with no `courses` key, so every older output, the three surface references included, is byte-identical.
 - **A duplicate slug keeps the first note in file-name order**, and the other is skipped and takes no slot. A note whose frontmatter does not read is skipped too, as `grades` skips it.
 - **Left out:** a term (there is no term field, so Classes groups Current and Not current by `status`), and any colour value: the engine names the slot, the stylesheet owns the colour.
+
+## 3.18 CALENDAR EVENTS (the `calendar_events` region, v0.4.3)
+
+**The question it answers:** what is on the calendar on the days after today that no commitment already shows? Today's own answer is THE DAY's busy blocks (§3.7); this is the same answer for every later day the calendar snapshot holds.
+
+- **Computed by:** `surface::calendar_events → state.calendar_events`, over the snapshot every view already loads (`WeekCalendar`, from `state/calendar.md`). It reads no new file and writes nothing.
+- **Row** (`CalendarEventRow`): `date` (the day it is listed on), `start` and `end` (`"HH:MM"`, `"00:00"` for an all-day event), `title`, `all_day`. Rows go day by day from tomorrow, each day in `events_on` order; an all-day event has a row on every day it covers.
+- **Which days:** `today+1` to `today+27` (`calfeed::HORIZON_DAYS`, 28, less today). The snapshot ends 28 days from its fetch, and nothing before today is listed because the snapshot does not hold it.
+- **Which events, day by day:** `the_day`'s own rule, applied to each later day *d*. A timed event is left out when it has exactly the unclamped span of a commitment active on *d* whose span reaches into *d*'s window (`WeekCalendar::window`); a commitment wholly outside the window hides nothing (NEW-1, as §3.7). So a later day draws as it will on the day itself. Today stays `the_day`'s, untouched.
+- **Only on the four horizon views** (`overdue`, `week`, `later`, `all`), the ones that carry `list`. It is a `Vec` skipped when empty (`skip_serializing_if`), so the `today` view and every rail-only view serialise with no `calendar_events` key and the three `surface-today-*.json` references are byte-identical. (`list` itself is an `Option` with no skip, which is why the new region is not shaped like it.) The Calendar page polls view `all`, so the region rides every `all` poll (Tasks, Calendar, Classes, the class page) and enters `revision`; the snapshot changes only when `rank` rewrites it.
+- **The page:** `app/static/js/pages/calendar_data.js` turns the rows into blocks (`later`) and Due-lane lines (`allDayOn`); `calendar.js` draws them as it draws today's unconfirmed busy time, and drops a busy item that sits inside a commitment occurrence with the same title.
+- **Left out:** days before today, days past the snapshot, and any control: the calendar is read-only.
 
 ---
 
@@ -850,6 +921,9 @@ are used for reads: before touching a region's write path, find its row.
 | Info close (GOOD TO KNOW) | `good_to_know` | `close_info` | none |
 | The sync line (§4.7) | `topline.{sync,backup,auto_sync,startup_missed,engine_newer,last_slot,scheduler}` | `sync`, `backup_now` | `sync_run` (fires when `sync` completes; `backup_now` fires none) |
 | The Runs view (§3.14) | `runs_panel` | — (read-only) | none |
+| Done, Show earlier (§3.13) | none — the command's own `closed` rows (120 days; `closed_this_week` keeps 7) | `closed_tasks` (read-only) | none |
+| The Calendar's later days (§3.18) | `calendar_events` (horizon views only) | — (read-only) | none |
+| Sources' read times (§3.14) | none — the command's own `sources` rows | `source_reads` (read-only) | none |
 | The wizard (§2) | none — the vault does not exist yet; `launch_state` supplies the timezone, the Documents path and the campus list | `create_vault`, `adopt_vault`, `restore_vault`, `apply_profile_settings`, `store_credentials`, `retarget_credentials`, `pick_folder`, `finish_onboarding` | none |
 | The picker (§2) | none — `launch_state`'s profile list | `adopt_vault`, `open_profile`, `pick_folder` | none |
 | The settings overlay (§2) | none — `settings_context` (vault path, version, profile name) plus `get_settings` | `set_settings`, `set_profile_name`, `pick_folder`, `copy_text`, `copy_diagnostics`, `backup_now`, `switch_profile` | none (`backup_now` fires none here for the same reason it fires none on the sync line) |
