@@ -13,7 +13,7 @@
 //! **Three properties this module exists to hold.**
 //!
 //! - *The session token never reaches a string anyone can read.* It comes out of Credential
-//!   Manager through `wincred`, exactly as a portal password does, and every error text this
+//!   Manager through `credstore`, exactly as a portal password does, and every error text this
 //!   module produces goes through `zybooks::scrub` first. `state/runner-log.md` is written from
 //!   those strings.
 //! - *A failure says which failure it was.* Ruling R-3a-25's standing question — "does the failure
@@ -135,9 +135,13 @@ pub fn load(vault: &Path) -> Option<CloudConfig> {
 /// refreshes at fewer than 120 seconds remaining and rewrites the entry — so this reads and never
 /// writes, and an expired token is reported as `no session` rather than refreshed here. A device
 /// that refreshed on its own would race the app's own refresh and could invalidate it.
-#[cfg(windows)]
-fn session_token(cfg: &CloudConfig) -> Result<String, Unavailable> {
-    let credential = crate::wincred::read_credential(&cfg.session_credential_target)
+///
+/// Read through `store` (v0.4.4 spec D7 item 3). Where there is no credential store, the store's
+/// own answer is the reason: "credential store unavailable on this platform", so such a build has
+/// no way to authenticate and says so rather than pretending there is no account.
+fn session_token(cfg: &CloudConfig, store: &dyn crate::credstore::CredStore) -> Result<String, Unavailable> {
+    let credential = store
+        .read(&cfg.session_credential_target)
         .map_err(|err| Unavailable::NoSession(format!("{err}")))?;
     let blob: serde_json::Value = serde_json::from_str(credential.password.expose())
         .map_err(|_| Unavailable::NoSession("the credential is not the JSON the app writes".to_string()))?;
@@ -152,18 +156,19 @@ fn session_token(cfg: &CloudConfig) -> Result<String, Unavailable> {
     Ok(token.to_string())
 }
 
-/// The credential store is Windows-only (spec §6.5), so a cloud build still compiles and simply
-/// has no way to authenticate — and says so rather than pretending there is no account.
-#[cfg(not(windows))]
-fn session_token(_cfg: &CloudConfig) -> Result<String, Unavailable> {
-    Err(Unavailable::NoSession("credential store unavailable on this platform".to_string()))
-}
-
 /// The client for this vault, or the reason there is none. Resolved **once per run**, never per
 /// item: fifty items must not each re-read Credential Manager.
 pub fn resolve(vault: &Path) -> Result<CloudClient, Unavailable> {
+    resolve_with(vault, crate::credstore::system())
+}
+
+/// [`resolve`] with the credential store the session is read from exposed (v0.4.4 plan P7).
+/// `resolve` passes this system's store; the coursework run passes the store it was handed, so a
+/// test's store decides whether the run has an account. A vault with no `config/cloud.yaml` reads
+/// nothing from the store.
+pub fn resolve_with(vault: &Path, store: &dyn crate::credstore::CredStore) -> Result<CloudClient, Unavailable> {
     let cfg = load(vault).ok_or(Unavailable::NoConfig)?;
-    let token = session_token(&cfg)?;
+    let token = session_token(&cfg, store)?;
     Ok(CloudClient::new(&cfg, &token))
 }
 
@@ -1602,5 +1607,127 @@ mod tests {
             assert_eq!(pull.went_quiet, want, "{value:?}");
             handle.join().expect("the listener thread did not panic");
         }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // v0.4.4 T4b: the session is read through the credential store the caller hands in (D7 item 3).
+    // -----------------------------------------------------------------------------------------
+
+    /// A credential store for a test: it holds the blobs it is given, answers "not found" (1168, the
+    /// ordinary missing login) for any other target, and records every read. Nothing here touches
+    /// the real Credential Manager, and resolving a session never writes or deletes a login.
+    struct FakeStore {
+        held: Vec<(String, String)>,
+        reads: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl FakeStore {
+        fn empty() -> FakeStore {
+            FakeStore { held: Vec::new(), reads: std::sync::Mutex::new(Vec::new()) }
+        }
+
+        fn holding(target: &str, blob: &str) -> FakeStore {
+            FakeStore { held: vec![(target.to_string(), blob.to_string())], ..FakeStore::empty() }
+        }
+
+        fn reads(&self) -> Vec<String> {
+            self.reads.lock().unwrap().clone()
+        }
+    }
+
+    impl crate::credstore::CredStore for FakeStore {
+        fn read(&self, target: &str) -> Result<crate::credstore::Credential, crate::credstore::CredError> {
+            self.reads.lock().unwrap().push(target.to_string());
+            match self.held.iter().find(|(held, _)| held == target) {
+                Some((_, blob)) => Ok(crate::credstore::Credential {
+                    username: "acct-1".to_string(),
+                    password: crate::credstore::Secret::new(blob.clone()),
+                }),
+                None => Err(crate::credstore::CredError::NotFound { target: target.to_string(), code: 1168 }),
+            }
+        }
+        fn write(&self, _target: &str, _user: &str, _secret: &str) -> Result<(), crate::credstore::CredError> {
+            panic!("resolving a session never writes a login")
+        }
+        fn exists(&self, target: &str) -> bool {
+            self.held.iter().any(|(held, _)| held == target)
+        }
+        fn delete(&self, _target: &str) -> Result<(), crate::credstore::CredError> {
+            panic!("resolving a session never deletes a login")
+        }
+    }
+
+    /// A scratch vault whose `config/cloud.yaml` names `target` as its session. The `api_base` is
+    /// never called: resolving a client makes no request.
+    fn vault_naming_session(tag: &str, target: &str) -> std::path::PathBuf {
+        let vault = std::env::temp_dir().join(format!("qo-cloudmodel-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&vault);
+        std::fs::create_dir_all(vault.join("config")).expect("a scratch vault");
+        std::fs::write(
+            vault.join("config").join("cloud.yaml"),
+            format!(
+                "api_base: http://127.0.0.1:9/functions/v1\nanon_key: anon-not-a-secret\n\
+                 session_credential_target: {target}\naccount_id: acct-1\n"
+            ),
+        )
+        .expect("the scratch cloud.yaml");
+        vault
+    }
+
+    /// D7 item 3 (plan P7): `resolve_with` reads the session at the target the vault names, through
+    /// the store it is handed and no other. A store with no session there is "no session" in today's
+    /// words, the store's own error inside them; a vault with no account reads nothing at all.
+    #[test]
+    fn resolve_with_reads_the_session_through_the_store_it_is_given() {
+        let target = format!("knowlu/t4b-{}/session", std::process::id());
+        let vault = vault_naming_session("t4b-store", &target);
+        let store = FakeStore::holding(
+            &target,
+            r#"{"access_token":"jwt-not-a-secret","refresh_token":"refresh-not-a-secret","expires_at":0,"email":"student@example.invalid"}"#,
+        );
+        let Ok(client) = resolve_with(&vault, &store) else { panic!("the store's session did not resolve") };
+        assert_eq!(client.token, "jwt-not-a-secret");
+        assert_eq!(store.reads(), [target.clone()]);
+
+        let empty = FakeStore::empty();
+        assert_eq!(
+            resolve_with(&vault, &empty).err(),
+            Some(Unavailable::NoSession(format!("no credential '{target}' in Credential Manager (error 1168)")))
+        );
+        assert_eq!(empty.reads(), [target]);
+
+        std::fs::remove_file(vault.join("config").join("cloud.yaml")).expect("the scratch cloud.yaml goes");
+        let untouched = FakeStore::empty();
+        assert_eq!(resolve_with(&vault, &untouched).err(), Some(Unavailable::NoConfig));
+        assert!(untouched.reads().is_empty(), "no account, so nothing to read: {:?}", untouched.reads());
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// D7.4: with no credential store (the answer off Windows) a vault that has an account still has
+    /// no way to read its session, and the reason keeps the words the off-Windows stub used before it
+    /// went. Run with the stub handed in, so the words are held on every system.
+    #[test]
+    fn with_no_credential_store_the_session_is_missing_in_the_stubs_words() {
+        let vault = vault_naming_session("t4b-nostore", "knowlu/t4b-test/session");
+        let why = resolve_with(&vault, &crate::credstore::Unavailable).err().expect("no store, so no client");
+        assert_eq!(why, Unavailable::NoSession("credential store unavailable on this platform".to_string()));
+        assert_eq!(why.label(), "no session");
+        assert_eq!(
+            why.to_string(),
+            "no session in Credential Manager (credential store unavailable on this platform); sign in again"
+        );
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// Off Windows, `resolve` is `resolve_with` over this system's store, which is the stub.
+    #[cfg(not(windows))]
+    #[test]
+    fn off_windows_resolve_finds_no_session_in_the_stubs_words() {
+        let vault = vault_naming_session("t4b-offwin", "knowlu/t4b-test/session");
+        assert_eq!(
+            resolve(&vault).err(),
+            Some(Unavailable::NoSession("credential store unavailable on this platform".to_string()))
+        );
+        let _ = std::fs::remove_dir_all(&vault);
     }
 }
